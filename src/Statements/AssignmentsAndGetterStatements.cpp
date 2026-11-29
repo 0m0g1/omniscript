@@ -239,8 +239,10 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     std::shared_ptr<Type> symbolType = expr->getType();
 
     // If the stored expression is the assignment node itself, use its declared (qualified) name.
+    // The node's name can still be empty at this point (a module-level `let G: char* = ""` is stored as the
+    // assignment itself); keep the name we looked it up under rather than building an access to ''.
     if (auto va = std::dynamic_pointer_cast<VariableAssignment>(expr)) {
-        resolvedName = va->getName();
+        if (!va->getName().empty()) resolvedName = va->getName();
     }
 
     if (type) {
@@ -687,6 +689,33 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         !std::dynamic_pointer_cast<NullableType>(type) &&
         type->toString() != result->getType()->toString()) {
         assignment->type = type;
+    }
+    // `let G: char* = "";` at module level: the initializer is a string literal whose type is String (or a
+    // pointer to String), and the scope entry is that literal, so every use of `G` saw a String and `G[0]`
+    // yielded a String ("Expected 'Int32', Got 'String'"). A local `let l: char* = ...` keeps its declared
+    // type, so only globals were affected. Pointers were excluded from the scalar rule above, so handle
+    // string-literal initializers of a declared pointer here: the declared type wins, and the symbol table
+    // holds the typed assignment node (GetVariable already supports that) instead of the bare literal.
+    if (isGlobal && !isReassign && !isExtern && type && type->isPointer() && result && result->getType() &&
+        type->toString() != result->getType()->toString()) {
+        // Match by kind OR by printed name: the literal's String type may carry no bit width, in which case
+        // isString(8/16/32) is false even though the type prints as `String` (seen as `* String` in the log).
+        auto isStringKind = [](const std::shared_ptr<Type>& t) {
+            return t && (t->isString(8) || t->isString(16) || t->isString(32) || t->toString() == "String");
+        };
+        auto initType = result->getType();
+        const bool stringInit = isStringKind(initType) ||
+            (initType->isPointer() && isStringKind(initType->getPointeeType()));
+        DEBUG_LOG("Global '" + variable + "' declared '" + type->toString() + "', initializer '" +
+                  initType->toString() + "', keeping declared type: " + (stringInit ? "yes" : "no"));
+        if (stringInit) {
+            assignment->type = type;
+            if (isConstant) {
+                scope->setConstant(variable, assignment);
+            } else {
+                scope->setVariable(variable, assignment);
+            }
+        }
     }
     assignment->isStatic = isStatic;
     assignment->isGlobal = isGlobal;

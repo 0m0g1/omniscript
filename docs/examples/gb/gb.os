@@ -34,6 +34,63 @@ let RTCL: int[8];      // MBC3 live clock: S M H DL DH
 let RTCT: int[8];      // MBC3 latched clock
 let HEXD: char* = "0123456789ABCDEF";
 
+// ---------------------------------------------------------------- save states (helpers: little-endian cursor writer / reader)
+const SS31: i64 = 2147483648;
+const SS32: i64 = 4294967296;
+let SSP: int = 0;
+
+function ssPut(b: u8*, v: i64, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) {
+        b[SSP + i] = ((v >> (i * 8)) & 255) as u8;
+    }
+    SSP = SSP + n;
+}
+
+function ssGet(b: u8*, n: int) => i64 {
+    let v: i64 = 0;
+    for (let i: int = 0; i < n; i = i + 1) {
+        v = v | ((b[SSP + i] as i64) << (i * 8));
+    }
+    SSP = SSP + n;
+    return v;
+}
+
+function ssInt(b: u8*, v: int) => void { ssPut(b, v as i64, 4); }
+function ssI64(b: u8*, v: i64) => void { ssPut(b, v, 8); }
+function ssBool(b: u8*, v: bool) => void {
+    let t: i64 = 0;
+    if (v) { t = 1; }
+    ssPut(b, t, 1);
+}
+function ssGetInt(b: u8*) => int {
+    let v: i64 = ssGet(b, 4);
+    if (v >= SS31) { v = v - SS32; }
+    return v as int;
+}
+function ssGetI64(b: u8*) => i64 { return ssGet(b, 8); }
+function ssGetBool(b: u8*) => bool { return ssGet(b, 1) != 0; }
+
+function ssPutU8(b: u8*, a: u8*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { b[SSP + i] = a[i]; }
+    SSP = SSP + n;
+}
+function ssGetU8(b: u8*, a: u8*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = b[SSP + i]; }
+    SSP = SSP + n;
+}
+function ssPutInts(b: u8*, a: int*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { ssInt(b, a[i]); }
+}
+function ssGetInts(b: u8*, a: int*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = ssGetInt(b); }
+}
+function ssPutI64s(b: u8*, a: i64*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { ssI64(b, a[i]); }
+}
+function ssGetI64s(b: u8*, a: i64*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = ssGetI64(b); }
+}
+
 struct GameBoy {
     a: int = 0;
     f: int = 0;
@@ -124,6 +181,229 @@ struct GameBoy {
     hdmaDst: int = 0;
     hdmaBlocks: int = 0;
     hdmaOn: bool = false;
+
+    // ---- save state: 88 fields + 11 arrays, 83097 bytes. Header: magic, total length, kind, stamp (i64).
+    // Generated from the field list: when you add a field or array, add it here too (the length check rejects old files).
+    saveState(b: u8*, stamp: i64) => int {
+        SSP = 0;
+        ssInt(b, 1330795348);
+        ssInt(b, 83097);
+        ssInt(b, 1);
+        ssI64(b, stamp);
+        ssInt(b, this.a);
+        ssInt(b, this.f);
+        ssInt(b, this.b);
+        ssInt(b, this.c);
+        ssInt(b, this.d);
+        ssInt(b, this.e);
+        ssInt(b, this.h);
+        ssInt(b, this.l);
+        ssInt(b, this.sp);
+        ssInt(b, this.pc);
+        ssBool(b, this.ime);
+        ssInt(b, this.imeCount);
+        ssBool(b, this.halted);
+        ssBool(b, this.haltBug);
+        ssInt(b, this.ie);
+        ssInt(b, this.iff);
+        ssInt(b, this.ly);
+        ssInt(b, this.dots);
+        ssBool(b, this.lineDrawn);
+        ssBool(b, this.statLine);
+        ssInt(b, this.wl);
+        ssBool(b, this.wyHit);
+        ssBool(b, this.frameDone);
+        ssInt(b, this.div16);
+        ssInt(b, this.tima);
+        ssInt(b, this.tma);
+        ssInt(b, this.tac);
+        ssBool(b, this.doctor);
+        ssInt(b, this.mbc);
+        ssInt(b, this.romBanks);
+        ssInt(b, this.ramBytes);
+        ssBool(b, this.battery);
+        ssBool(b, this.ramEn);
+        ssInt(b, this.bankLo);
+        ssInt(b, this.bank2);
+        ssInt(b, this.mode);
+        ssInt(b, this.serN);
+        ssBool(b, this.rtc);
+        ssBool(b, this.rtcDirty);
+        ssInt(b, this.ramSel);
+        ssInt(b, this.rtcLatch);
+        ssBool(b, this.apuOn);
+        ssInt(b, this.fsCnt);
+        ssInt(b, this.fsStep);
+        ssInt(b, this.sAcc);
+        ssInt(b, this.sumL);
+        ssInt(b, this.sumR);
+        ssInt(b, this.sumN);
+        ssInt(b, this.hpL);
+        ssInt(b, this.hpR);
+        ssInt(b, this.aCnt);
+        ssBool(b, this.c1On);
+        ssInt(b, this.c1Len);
+        ssInt(b, this.c1Tim);
+        ssInt(b, this.c1Pos);
+        ssInt(b, this.c1Vol);
+        ssInt(b, this.c1Env);
+        ssInt(b, this.sSh);
+        ssInt(b, this.sTim);
+        ssBool(b, this.sEn);
+        ssBool(b, this.c2On);
+        ssInt(b, this.c2Len);
+        ssInt(b, this.c2Tim);
+        ssInt(b, this.c2Pos);
+        ssInt(b, this.c2Vol);
+        ssInt(b, this.c2Env);
+        ssBool(b, this.c3On);
+        ssInt(b, this.c3Len);
+        ssInt(b, this.c3Tim);
+        ssInt(b, this.c3Pos);
+        ssBool(b, this.c4On);
+        ssInt(b, this.c4Len);
+        ssInt(b, this.c4Tim);
+        ssInt(b, this.c4Vol);
+        ssInt(b, this.c4Env);
+        ssInt(b, this.c4Lfsr);
+        ssBool(b, this.cgb);
+        ssInt(b, this.vbk);
+        ssInt(b, this.svbk);
+        ssInt(b, this.speed);
+        ssBool(b, this.keyPrep);
+        ssInt(b, this.dsAcc);
+        ssInt(b, this.bcps);
+        ssInt(b, this.ocps);
+        ssInt(b, this.hdmaSrc);
+        ssInt(b, this.hdmaDst);
+        ssInt(b, this.hdmaBlocks);
+        ssBool(b, this.hdmaOn);
+        ssPutU8(b, CRAM, 32768);
+        ssPutU8(b, VRAM, 16384);
+        ssPutU8(b, WRAM, 32768);
+        ssPutU8(b, OAM, 160);
+        ssPutU8(b, HRAM, 128);
+        ssPutU8(b, IORAM, 128);
+        ssPutU8(b, BGPAL, 64);
+        ssPutU8(b, OBPAL, 64);
+        ssPutInts(b, AR, 64);
+        ssPutInts(b, RTCL, 8);
+        ssPutInts(b, RTCT, 8);
+        ssInt(b, 1330795348);
+        return SSP;
+    }
+
+    loadState(b: u8*, n: int) => bool {
+        if (n != 83097) { return false; }
+        SSP = 0;
+        if (ssGetInt(b) != 1330795348) { return false; }
+        if (ssGetInt(b) != 83097) { return false; }
+        if (ssGetInt(b) != 1) { return false; }
+        SSP = n - 4;
+        if (ssGetInt(b) != 1330795348) { return false; }
+        SSP = 20;
+        this.a = ssGetInt(b);
+        this.f = ssGetInt(b);
+        this.b = ssGetInt(b);
+        this.c = ssGetInt(b);
+        this.d = ssGetInt(b);
+        this.e = ssGetInt(b);
+        this.h = ssGetInt(b);
+        this.l = ssGetInt(b);
+        this.sp = ssGetInt(b);
+        this.pc = ssGetInt(b);
+        this.ime = ssGetBool(b);
+        this.imeCount = ssGetInt(b);
+        this.halted = ssGetBool(b);
+        this.haltBug = ssGetBool(b);
+        this.ie = ssGetInt(b);
+        this.iff = ssGetInt(b);
+        this.ly = ssGetInt(b);
+        this.dots = ssGetInt(b);
+        this.lineDrawn = ssGetBool(b);
+        this.statLine = ssGetBool(b);
+        this.wl = ssGetInt(b);
+        this.wyHit = ssGetBool(b);
+        this.frameDone = ssGetBool(b);
+        this.div16 = ssGetInt(b);
+        this.tima = ssGetInt(b);
+        this.tma = ssGetInt(b);
+        this.tac = ssGetInt(b);
+        this.doctor = ssGetBool(b);
+        this.mbc = ssGetInt(b);
+        this.romBanks = ssGetInt(b);
+        this.ramBytes = ssGetInt(b);
+        this.battery = ssGetBool(b);
+        this.ramEn = ssGetBool(b);
+        this.bankLo = ssGetInt(b);
+        this.bank2 = ssGetInt(b);
+        this.mode = ssGetInt(b);
+        this.serN = ssGetInt(b);
+        this.rtc = ssGetBool(b);
+        this.rtcDirty = ssGetBool(b);
+        this.ramSel = ssGetInt(b);
+        this.rtcLatch = ssGetInt(b);
+        this.apuOn = ssGetBool(b);
+        this.fsCnt = ssGetInt(b);
+        this.fsStep = ssGetInt(b);
+        this.sAcc = ssGetInt(b);
+        this.sumL = ssGetInt(b);
+        this.sumR = ssGetInt(b);
+        this.sumN = ssGetInt(b);
+        this.hpL = ssGetInt(b);
+        this.hpR = ssGetInt(b);
+        this.aCnt = ssGetInt(b);
+        this.c1On = ssGetBool(b);
+        this.c1Len = ssGetInt(b);
+        this.c1Tim = ssGetInt(b);
+        this.c1Pos = ssGetInt(b);
+        this.c1Vol = ssGetInt(b);
+        this.c1Env = ssGetInt(b);
+        this.sSh = ssGetInt(b);
+        this.sTim = ssGetInt(b);
+        this.sEn = ssGetBool(b);
+        this.c2On = ssGetBool(b);
+        this.c2Len = ssGetInt(b);
+        this.c2Tim = ssGetInt(b);
+        this.c2Pos = ssGetInt(b);
+        this.c2Vol = ssGetInt(b);
+        this.c2Env = ssGetInt(b);
+        this.c3On = ssGetBool(b);
+        this.c3Len = ssGetInt(b);
+        this.c3Tim = ssGetInt(b);
+        this.c3Pos = ssGetInt(b);
+        this.c4On = ssGetBool(b);
+        this.c4Len = ssGetInt(b);
+        this.c4Tim = ssGetInt(b);
+        this.c4Vol = ssGetInt(b);
+        this.c4Env = ssGetInt(b);
+        this.c4Lfsr = ssGetInt(b);
+        this.cgb = ssGetBool(b);
+        this.vbk = ssGetInt(b);
+        this.svbk = ssGetInt(b);
+        this.speed = ssGetInt(b);
+        this.keyPrep = ssGetBool(b);
+        this.dsAcc = ssGetInt(b);
+        this.bcps = ssGetInt(b);
+        this.ocps = ssGetInt(b);
+        this.hdmaSrc = ssGetInt(b);
+        this.hdmaDst = ssGetInt(b);
+        this.hdmaBlocks = ssGetInt(b);
+        this.hdmaOn = ssGetBool(b);
+        ssGetU8(b, CRAM, 32768);
+        ssGetU8(b, VRAM, 16384);
+        ssGetU8(b, WRAM, 32768);
+        ssGetU8(b, OAM, 160);
+        ssGetU8(b, HRAM, 128);
+        ssGetU8(b, IORAM, 128);
+        ssGetU8(b, BGPAL, 64);
+        ssGetU8(b, OBPAL, 64);
+        ssGetInts(b, AR, 64);
+        ssGetInts(b, RTCL, 8);
+        ssGetInts(b, RTCT, 8);
+        return true;
+    }
+
 
     // ---------------------------------------------------------------- setup
     reset() => void {

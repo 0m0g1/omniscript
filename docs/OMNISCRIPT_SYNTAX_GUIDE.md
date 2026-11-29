@@ -1,4 +1,4 @@
-# OmniScript syntax guide (v7, compact)
+# OmniScript syntax guide (v8, compact)
 
 ## 0. Rules for the AI
 - Write complete, runnable `.os` files. State assumptions in one line.
@@ -203,7 +203,7 @@ $mods | ForEach-Object {
 - For the AI: send `apis.txt` and the full text of any error. Do not paste signatures into this guide.
 
 ## 13. Quirks checklist
-1. `[N]T` global with `char*` fields may fail: use a local. 2. Module-qualified fn as handler fails. 3. `try/catch` is unimplemented (compile error). 4. `Http.Response.finalUrl` leaks (small). 5. `listen` fails silently unless checked. 6. `nullptr` for `T*`, `null` for `T?`. 7. `new T(arg)` without a constructor inits fields. 8. `import "*.h"` = include. 9. `i8` literal truncation. 10. Block `module` last in file. 11. Prefer string import paths. 12. `T&` params: use pointers. 13. Bare-literal calls tie across `int`/`i64` overloads: type the argument. 14. User variadics drop their args. 15. Generic calls infer from arguments; conflicting types are a compile error, and a type parameter that no argument mentions needs `f<T>(..)`. 16. Postfix `T[N]` only. 17. [?] Returns are allowed in loop bodies!!!. Safe: set a flag or result variable, `break`, return after the loop.
+1. `[N]T` global with `char*` fields may fail: use a local. 2. Module-qualified fn as handler fails. 3. `try/catch` is unimplemented (compile error). 4. `Http.Response.finalUrl` leaks (small). 5. `listen` fails silently unless checked. 6. `nullptr` for `T*`, `null` for `T?`. 7. `new T(arg)` without a constructor inits fields. 8. `import "*.h"` = include. 9. `i8` literal truncation. 10. Block `module` last in file. 11. Prefer string import paths. 12. `T&` params: use pointers. 13. Bare-literal calls tie across `int`/`i64` overloads: type the argument. 14. User variadics drop their args. 15. Generic calls infer from arguments; conflicting types are a compile error, and a type parameter that no argument mentions needs `f<T>(..)`. 16. Postfix `T[N]` only. 17. `return` inside `while` / `for` / `do-while` bodies is accepted [author, 2026-11-29]. Use it directly (early exit from a search loop, `return i;` when found). The old flag + `break` workaround is no longer needed; existing code that uses it still works. If a return inside a loop fails to compile, report a minimal repro as a compiler bug.
 
 18. Fixed in the compiler, no workaround needed: `T[N]`→`T*` decay, `int & literal` typing, case-insensitive keyword matching. If old code or notes use `&A[0]`, `FLAG_N` or int temporaries only for these reasons, they can go back to the plain form.
 
@@ -211,7 +211,7 @@ $mods | ForEach-Object {
 `docs/examples/gb/gb.os` (Game Boy core) compiles and `test_gb.os` passes (loadRom, LD/LDH/ADD/CALL/RET, serial capture, frame loop reaching VBlank). Constructs it relies on:
 - Global fixed storage `let ROM: u8[2097152];` (no initializer; zero it yourself, zeroing is not documented) and a global `let HEXD: char* = "...";`.
 - One struct with ~70 scalar fields (defaults) and ~70 methods, calling each other as `this.m(..)`; `let gb: Mod.GameBoy;` default-constructs it from another file.
-- `switch (int)` with hex cases + `break`; ternary inside bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` field; `char*` `==`; flag variable plus `break`-free `while` instead of `return` inside loops.
+- `switch (int)` with hex cases + `break`; ternary inside bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` field; `char*` `==`; flag variable plus `break`-free `while` (written before returns in loops were accepted; plain `return` in a loop is fine now, see §13 item 17).
 - Module import of a sibling file from the test file, run from the project root (file under `docs/examples/gb/`). Whether `import "gb.os"` resolves from the launch dir or from the importing file was not recorded: if it fails, use the project-root path.
 
 ## 14. Open probes [?]

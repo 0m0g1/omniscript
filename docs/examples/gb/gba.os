@@ -3,6 +3,7 @@
 /// a high-level BIOS subset (no BIOS file needed) and the LCD for BG modes 0, 1 (text layers), 3, 4 and 5.
 /// Also DMA 0-3 (immediate, VBlank and HBlank start; transfers take no emulated time), timers 0-3, 128K flash save memory, Direct Sound A/B.
 /// Also sprites (normal and affine).
+/// Save states: saveState / loadState (whole machine, same idea as gb.os; needs a 589824 byte buffer).
 /// Also rotation/scaling BGs (modes 1 and 2), windows (WIN0, WIN1, OBJ window), alpha blending and brightness fades,
 /// semi-transparent sprites, and the four PSG sound channels (two squares with sweep/envelope, wave, noise).
 /// Not done yet: mosaic, SRAM/EEPROM saves, save-type detection.
@@ -58,7 +59,7 @@ let EVC: int[8];
 let W7: i64[160];              // debug: ring of the last 20 writes to the struct fields (8 values each)
 let EV5L: i64[16];
 let SWIH: int[256];            // debug: swi call histogram
-let QDBG: int = 0;             // 1 = enable the old chatty start-up logs
+let QDBG: int = 0;             // debug mode: 1 = print the chatty logs (set with GameBoyAdvance.setDebug)
 let IWWF: int[256];            // debug: frame of that write
 let EBITS: int[96];              // EEPROM serial bit buffer for the request being received
 let REFX: int[2];                // affine BG2 / BG3 reference points for the current line
@@ -136,6 +137,62 @@ function umul64(a: i64, b: i64) => i64 {
     let low: i64 = p0 + ((p1 & 65535) << 16);
     MULHI = ((p1 >> 16) + (low >> 32)) & M32;
     return low & M32;
+}
+
+// ---------------------------------------------------------------- save states (helpers: little-endian cursor writer / reader)
+const GSMAGIC: int = 1396785735;   // "GBAS"
+let GSP: int = 0;
+
+function gsPut(b: u8*, v: i64, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) {
+        b[GSP + i] = ((v >> (i * 8)) & 255) as u8;
+    }
+    GSP = GSP + n;
+}
+
+function gsGet(b: u8*, n: int) => i64 {
+    let v: i64 = 0;
+    for (let i: int = 0; i < n; i = i + 1) {
+        v = v | ((b[GSP + i] as i64) << (i * 8));
+    }
+    GSP = GSP + n;
+    return v;
+}
+
+function gsInt(b: u8*, v: int) => void { gsPut(b, v as i64, 4); }
+function gsI64(b: u8*, v: i64) => void { gsPut(b, v, 8); }
+function gsBool(b: u8*, v: bool) => void {
+    let t: i64 = 0;
+    if (v) { t = 1; }
+    gsPut(b, t, 1);
+}
+function gsGetInt(b: u8*) => int {
+    let v: i64 = gsGet(b, 4);
+    if (v >= B31) { v = v - B32; }
+    return v as int;
+}
+function gsGetI64(b: u8*) => i64 { return gsGet(b, 8); }
+function gsGetBool(b: u8*) => bool { return gsGet(b, 1) != 0; }
+
+function gsPutU8(b: u8*, a: u8*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { b[GSP + i] = a[i]; }
+    GSP = GSP + n;
+}
+function gsGetU8(b: u8*, a: u8*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = b[GSP + i]; }
+    GSP = GSP + n;
+}
+function gsPutInts(b: u8*, a: int*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { gsInt(b, a[i]); }
+}
+function gsGetInts(b: u8*, a: int*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = gsGetInt(b); }
+}
+function gsPutI64s(b: u8*, a: i64*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { gsI64(b, a[i]); }
+}
+function gsGetI64s(b: u8*, a: i64*, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) { a[i] = gsGetI64(b); }
 }
 
 struct GameBoyAdvance {
@@ -236,6 +293,203 @@ struct GameBoyAdvance {
     t2c: int = 0;                // layer below it
     t2l: int = 0;
 
+    // ---------------------------------------------------------------- save states
+    // Whole machine (CPU, RAM, video, I/O, timers, DMA, sound, flash/EEPROM save memory). The ROM is not part of it.
+    // Header: magic, total length, kind (2 = GBA), stamp (i64), layout version, ROM length. The length of a state is
+    // about 530 KB, so the caller's buffer must hold at least 589824 bytes. Debug counters are not saved.
+    // When you add a field or array below, add it to both saveState and loadState, in the same order, and bump the layout version.
+    saveState(b: u8*, stamp: i64) => int {
+        GSP = 0;
+        gsInt(b, GSMAGIC);
+        gsInt(b, 0);
+        gsInt(b, 2);
+        gsI64(b, stamp);
+        gsInt(b, 1);
+        gsInt(b, this.romLen);
+        gsInt(b, this.flN);
+        gsInt(b, this.flZ);
+        gsInt(b, this.flC);
+        gsInt(b, this.flV);
+        gsInt(b, this.ctl);
+        gsInt(b, this.shc);
+        gsInt(b, this.ac);
+        gsInt(b, this.av);
+        gsBool(b, this.halted);
+        gsBool(b, this.waiting);
+        gsInt(b, this.waitFlags);
+        gsInt(b, this.iff);
+        gsInt(b, this.lineCyc);
+        gsInt(b, this.ly);
+        gsBool(b, this.hbl);
+        gsBool(b, this.frameDone);
+        gsBool(b, this.battery);
+        gsInt(b, this.flStep);
+        gsBool(b, this.flId);
+        gsBool(b, this.flErase);
+        gsBool(b, this.flProg);
+        gsBool(b, this.flSel);
+        gsInt(b, this.flBank);
+        gsInt(b, this.saveType);
+        gsInt(b, this.eepN);
+        gsInt(b, this.eepBits);
+        gsInt(b, this.eepPos);
+        gsInt(b, this.eepAddr);
+        gsInt(b, this.audAcc);
+        gsInt(b, this.lfsr);
+        gsInt(b, this.sFreq);
+        gsInt(b, this.sT);
+        gsBool(b, this.sEn);
+        gsInt(b, this.fsAcc);
+        gsInt(b, this.fsPos);
+        gsInt(b, this.hpLi);
+        gsInt(b, this.hpLo);
+        gsInt(b, this.hpRi);
+        gsInt(b, this.hpRo);
+        gsInt(b, this.psgL);
+        gsInt(b, this.psgR);
+        gsInt(b, this.irqDepth);
+        gsPutU8(b, GEWRAM, 262144);
+        gsPutU8(b, GIWRAM, 32768);
+        gsPutU8(b, GIO, 1024);
+        gsPutU8(b, GPAL, 1024);
+        gsPutU8(b, GVRAM, 98304);
+        gsPutU8(b, GOAM, 1024);
+        gsPutU8(b, GSAVE, 131072);
+        gsPutI64s(b, R, 16);
+        gsPutI64s(b, BR13, 6);
+        gsPutI64s(b, BR14, 6);
+        gsPutI64s(b, BSPSR, 6);
+        gsPutI64s(b, USRHI, 5);
+        gsPutI64s(b, FIQHI, 5);
+        gsPutI64s(b, DSRC, 4);
+        gsPutI64s(b, DDST, 4);
+        gsPutInts(b, TCNT, 4);
+        gsPutInts(b, TSUB, 4);
+        gsPutU8(b, FIFO, 64);
+        gsPutInts(b, FHEAD, 2);
+        gsPutInts(b, FLEN, 2);
+        gsPutInts(b, FCUR, 2);
+        gsPutInts(b, PON, 4);
+        gsPutInts(b, PVOL, 4);
+        gsPutInts(b, PENVT, 4);
+        gsPutInts(b, PLEN, 4);
+        gsPutInts(b, PPH, 4);
+        gsPutU8(b, WAVE, 32);
+        gsPutInts(b, REFX, 2);
+        gsPutInts(b, REFY, 2);
+        gsPutInts(b, RDIRTY, 2);
+        gsPutInts(b, EBITS, 96);
+        let total: int = GSP + 4;
+        GSP = 4;
+        gsInt(b, total);
+        GSP = total - 4;
+        gsInt(b, GSMAGIC);
+        return GSP;
+    }
+
+    // Returns false (and leaves the machine alone) when the data is not a GBA state of this ROM and layout.
+    loadState(b: u8*, n: int) => bool {
+        if (n < 40) { return false; }
+        GSP = 0;
+        if (gsGetInt(b) != GSMAGIC) { return false; }
+        if (gsGetInt(b) != n) { return false; }
+        if (gsGetInt(b) != 2) { return false; }
+        GSP = n - 4;
+        if (gsGetInt(b) != GSMAGIC) { return false; }
+        GSP = 20;
+        if (gsGetInt(b) != 1) { return false; }
+        if (gsGetInt(b) != this.romLen) { return false; }
+        this.flN = gsGetInt(b);
+        this.flZ = gsGetInt(b);
+        this.flC = gsGetInt(b);
+        this.flV = gsGetInt(b);
+        this.ctl = gsGetInt(b);
+        this.shc = gsGetInt(b);
+        this.ac = gsGetInt(b);
+        this.av = gsGetInt(b);
+        this.halted = gsGetBool(b);
+        this.waiting = gsGetBool(b);
+        this.waitFlags = gsGetInt(b);
+        this.iff = gsGetInt(b);
+        this.lineCyc = gsGetInt(b);
+        this.ly = gsGetInt(b);
+        this.hbl = gsGetBool(b);
+        this.frameDone = gsGetBool(b);
+        this.battery = gsGetBool(b);
+        this.flStep = gsGetInt(b);
+        this.flId = gsGetBool(b);
+        this.flErase = gsGetBool(b);
+        this.flProg = gsGetBool(b);
+        this.flSel = gsGetBool(b);
+        this.flBank = gsGetInt(b);
+        this.saveType = gsGetInt(b);
+        this.eepN = gsGetInt(b);
+        this.eepBits = gsGetInt(b);
+        this.eepPos = gsGetInt(b);
+        this.eepAddr = gsGetInt(b);
+        this.audAcc = gsGetInt(b);
+        this.lfsr = gsGetInt(b);
+        this.sFreq = gsGetInt(b);
+        this.sT = gsGetInt(b);
+        this.sEn = gsGetBool(b);
+        this.fsAcc = gsGetInt(b);
+        this.fsPos = gsGetInt(b);
+        this.hpLi = gsGetInt(b);
+        this.hpLo = gsGetInt(b);
+        this.hpRi = gsGetInt(b);
+        this.hpRo = gsGetInt(b);
+        this.psgL = gsGetInt(b);
+        this.psgR = gsGetInt(b);
+        this.irqDepth = gsGetInt(b);
+        gsGetU8(b, GEWRAM, 262144);
+        gsGetU8(b, GIWRAM, 32768);
+        gsGetU8(b, GIO, 1024);
+        gsGetU8(b, GPAL, 1024);
+        gsGetU8(b, GVRAM, 98304);
+        gsGetU8(b, GOAM, 1024);
+        gsGetU8(b, GSAVE, 131072);
+        gsGetI64s(b, R, 16);
+        gsGetI64s(b, BR13, 6);
+        gsGetI64s(b, BR14, 6);
+        gsGetI64s(b, BSPSR, 6);
+        gsGetI64s(b, USRHI, 5);
+        gsGetI64s(b, FIQHI, 5);
+        gsGetI64s(b, DSRC, 4);
+        gsGetI64s(b, DDST, 4);
+        gsGetInts(b, TCNT, 4);
+        gsGetInts(b, TSUB, 4);
+        gsGetU8(b, FIFO, 64);
+        gsGetInts(b, FHEAD, 2);
+        gsGetInts(b, FLEN, 2);
+        gsGetInts(b, FCUR, 2);
+        gsGetInts(b, PON, 4);
+        gsGetInts(b, PVOL, 4);
+        gsGetInts(b, PENVT, 4);
+        gsGetInts(b, PLEN, 4);
+        gsGetInts(b, PPH, 4);
+        gsGetU8(b, WAVE, 32);
+        gsGetInts(b, REFX, 2);
+        gsGetInts(b, REFY, 2);
+        gsGetInts(b, RDIRTY, 2);
+        gsGetInts(b, EBITS, 96);
+        if (GSP != n - 4) {
+            // the layout did not match after all: start the game over instead of running on garbage
+            this.reset();
+            return false;
+        }
+        this.audN = 0;
+        this.frameDone = false;
+        this.cyc = 0;
+        this.expectPc = R[15];
+        this.prevPc = R[15];
+        this.saveDirty = true;
+        // the keys held right now belong to the player, not to the state
+        let inv: int = (~this.keys) & 0x3FF;
+        GIO[0x130] = (inv & 255) as u8;
+        GIO[0x131] = ((inv >> 8) & 3) as u8;
+        return true;
+    }
+
     // ---------------------------------------------------------------- setup
     reset() => void {
         for (let i: int = 0; i < 16; i = i + 1) { R[i] = 0; }
@@ -335,6 +589,10 @@ struct GameBoyAdvance {
     }
 
     // Finds the save library tag the SDK links into the ROM ("FLASH1M_V", "EEPROM_V", "SRAM_V" ...).
+    setDebug(on: bool) => void {
+        if (on) { QDBG = 1; } else { QDBG = 0; }
+    }
+
     detectSave() => void {
         let hasFlash: bool = false;
         let hasEep: bool = false;
@@ -356,10 +614,12 @@ struct GameBoyAdvance {
         this.saveType = 0;
         if (!hasFlash && hasEep) { this.saveType = 2; }
         if (!hasFlash && !hasEep && hasSram) { this.saveType = 1; }
-        Console.print("save type: ");
-        if (this.saveType == 0) { Console.println("flash 128K (or none found)"); }
-        if (this.saveType == 1) { Console.println("SRAM 32K"); }
-        if (this.saveType == 2) { Console.println("EEPROM"); }
+        if (QDBG == 1) {
+            Console.print("save type: ");
+            if (this.saveType == 0) { Console.println("flash 128K (or none found)"); }
+            if (this.saveType == 1) { Console.println("SRAM 32K"); }
+            if (this.saveType == 2) { Console.println("EEPROM"); }
+        }
     }
 
     // ---------------------------------------------------------------- EEPROM (serial, accessed with DMA3 at 0x0D000000)
@@ -2237,7 +2497,7 @@ struct GameBoyAdvance {
             this.clobN = this.clobN + 1; this.clobSwi = this.swiCnt;
             this.clobR0 = R[0]; this.clobR1 = R[1]; this.clobR2 = R[2]; this.clobLr = R[14]; this.clobSp = R[13];
         }
-        if ((n == 0x0B || n == 0x0C) && R[1] == 50331904 && this.clobN == 1) {
+        if (QDBG == 1 && (n == 0x0B || n == 0x0C) && R[1] == 50331904 && this.clobN == 1) {
             Console.print("FIRST CLOBBER: swiCnt "); Console.print(this.swiCnt); Console.print(" lr "); Console.print(R[14]); Console.print(" struct 0x02027EC0 words (EC0..EFC):");
             for (let q: int = 0; q < 16; q = q + 1) { Console.print(" "); Console.print(this.get32(33717952 + q * 4)); }
             Console.println("");
@@ -2364,7 +2624,7 @@ struct GameBoyAdvance {
     // debug: struct field writes: first 20 go to the event log (kind 7), the last 20 stay in a ring (W7)
     w7(pc: i64, off: i64, v: i64, lr: i64, sp: i64, bits: i64) => void {
         if (v == 0) { return; }
-        if (off == 163532 && this.w7P < 3) {
+        if (QDBG == 1 && off == 163532 && this.w7P < 3) {
             this.w7P = this.w7P + 1;
             Console.print("PTR WRITE regs r0-r12 sp lr pc, swiCnt "); Console.print(this.swiCnt); Console.print(":");
             for (let q: int = 0; q < 16; q = q + 1) { Console.print(" "); Console.print(R[q]); }

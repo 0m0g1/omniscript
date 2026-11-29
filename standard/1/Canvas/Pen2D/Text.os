@@ -87,12 +87,12 @@
                             if (ch < 32 || ch > 126) ch = 63;
                             if (ch != 32) {
                                 let gi: int = ch - 32;
-                                // inset the UVs by a hair so NEAREST never picks a texel from the neighbouring glyph
+                                // the atlas cell is CELL_W x CELL_H texels (2x the logical GLYPH_W x GLYPH_H advance); inset the UVs by a hair so LINEAR never picks a texel from the neighbouring glyph
                                 let eu: float = 0.02 / aw; let ev: float = 0.02 / ah;
-                                let u0: float = ((gi % 16) * F.GLYPH_W) as float / aw + eu;
-                                let v0: float = ((gi / 16) * F.GLYPH_H) as float / ah + ev;
-                                let u1: float = u0 - eu + (F.GLYPH_W as float) / aw - eu;
-                                let v1: float = v0 - ev + (F.GLYPH_H as float) / ah - ev;
+                                let u0: float = ((gi % 16) * F.CELL_W) as float / aw + eu;
+                                let v0: float = ((gi / 16) * F.CELL_H) as float / ah + ev;
+                                let u1: float = u0 - eu + (F.CELL_W as float) / aw - eu;
+                                let v1: float = v0 - ev + (F.CELL_H as float) / ah - ev;
                                 // snap each glyph to whole pixels (width = difference of snapped edges, so no gaps)
                                 let sx0: float = snap(px); let sy0: float = snap(py);
                                 let sx1: float = snap(px + gw); let sy1: float = snap(py + gh);

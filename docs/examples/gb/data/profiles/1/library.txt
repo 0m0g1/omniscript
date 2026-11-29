@@ -1,0 +1,72 @@
+0|0|0|0|4ddaf52f1d97ee56|C:\dev\omniscript\omniscript\docs\examples\gb\roms/dmg-acid2.gb
+0|0|0|0|7d6b15f8e753b55e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/games/2048.gb
+2|6|1795961131|0|1911caaa900791d3|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/cgb_sound.gb
+0|0|0|0|b5e28e6b89a7353b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/01-registers.gb
+0|0|0|0|2a897ce8b8e9d60b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/02-len ctr.gb
+0|0|0|0|3e28e20a1087ef70|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/03-trigger.gb
+0|0|0|0|511bfb9b3e0c0722|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/04-sweep.gb
+0|0|0|0|58428cbe21b6081f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/05-sweep details.gb
+0|0|0|0|9ac21528940b0242|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/06-overflow on trigger.gb
+0|0|0|0|75f98edb16cdf07d|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/07-len sweep period sync.gb
+0|0|0|0|20109f8af24e12fa|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/08-len ctr during power.gb
+0|0|0|0|9d75aa93310e7bc7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/09-wave read while on.gb
+0|0|0|0|58908b5be7d4b630|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/10-wave trigger while on.gb
+0|0|0|0|243685eb5bc5ef46|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/11-regs after power.gb
+0|0|0|0|b7a1993d6717dcee|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/rom_singles/12-wave.gb
+0|0|0|0|fd550958fc23d39d|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/cpu_instrs.gb
+0|0|0|0|15e8c808fa459971|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/01-special.gb
+0|0|0|0|26460d8c305e1d2c|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/02-interrupts.gb
+0|0|0|0|a16b62e4e0c1dfb1|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/03-op sp,hl.gb
+0|0|0|0|7eebbb1921424d51|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/04-op r,imm.gb
+0|0|0|0|2b3047fb20036909|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/05-op rp.gb
+0|0|0|0|f586e49cf19ecb6c|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/06-ld r,r.gb
+0|0|0|0|60abd451527ef896|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/07-jr,jp,call,ret,rst.gb
+0|0|0|0|642f81b67186fd1b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/08-misc instrs.gb
+0|0|0|0|5bda34fc9d5bae4f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/09-op r,r.gb
+0|0|0|0|1088125f91c91009|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/10-bit ops.gb
+0|0|0|0|74be2973141ee6d5|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cpu_instrs/individual/11-op a,(hl).gb
+0|0|0|0|07e14d2706639bea|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/dmg_sound.gb
+0|0|0|0|7eaf2393fea3fa5b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/01-registers.gb
+0|0|0|0|b7b07af0c6ed188a|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/02-len ctr.gb
+0|0|0|0|f8243642ef0dd798|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/03-trigger.gb
+0|0|0|0|6e2c9d431539a441|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/04-sweep.gb
+0|0|0|0|b20c7ef6ff0982f4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/05-sweep details.gb
+0|0|0|0|9bfc7040083d4323|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/06-overflow on trigger.gb
+0|0|0|0|ebf88a537ca6afc7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/07-len sweep period sync.gb
+0|0|0|0|4cc87634e11c8d4a|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/08-len ctr during power.gb
+0|0|0|0|8ee10d44008f5dd4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/09-wave read while on.gb
+0|0|0|0|6a12495f8bb26566|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/10-wave trigger while on.gb
+0|0|0|0|cd352348e37ad4b5|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/11-regs after power.gb
+0|0|0|0|895e308c33ef9c87|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/dmg_sound/rom_singles/12-wave write while on.gb
+0|0|0|0|38d3a47a237130bb|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/halt_bug.gb
+0|0|0|0|3801fd41c5225c9b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/instr_timing/instr_timing.gb
+0|0|0|0|072131b8742ffd93|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/interrupt_time/interrupt_time.gb
+0|0|0|0|a6847a27f1ff8ab9|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing/individual/01-read_timing.gb
+0|0|0|0|faef193886941873|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing/individual/02-write_timing.gb
+0|0|0|0|7e85f768d020bc88|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing/individual/03-modify_timing.gb
+0|0|0|0|f8783815281f1ef9|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing/mem_timing.gb
+0|0|0|0|07fb4bba9b8ae0e1|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing-2/mem_timing.gb
+0|0|0|0|802796b32e3dc0e5|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing-2/rom_singles/01-read_timing.gb
+0|0|0|0|0f36a89fee8f4c4f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing-2/rom_singles/02-write_timing.gb
+0|0|0|0|9ef1c5321b132e26|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/mem_timing-2/rom_singles/03-modify_timing.gb
+0|0|0|0|168101b5fb40700d|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/oam_bug.gb
+0|0|0|0|3bbb9ba0d276f83f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/1-lcd_sync.gb
+0|0|0|0|d39980a6311faa82|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/2-causes.gb
+0|0|0|0|be0d24d72c79957d|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/3-non_causes.gb
+0|0|0|0|288648529b73d1a7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/4-scanline_timing.gb
+0|0|0|0|ba0e5d2947e45ec7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/5-timing_bug.gb
+0|0|0|0|229f39597bc9f8d4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/6-timing_no_bug.gb
+0|0|0|0|23214fc217ebce10|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/7-timing_effect.gb
+0|0|0|0|eb05e4c277c6d93b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/8-instr_effect.gb
+0|0|0|0|f538621c64d2ab0b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Grand Theft Auto Advance/Grand Theft Auto Advance (USA).gba
+0|0|0|0|7d6b15f8e753b55e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/hhdb/entries/2048gb/2048.gb
+4|99|1795961278|0|90109861f3b514a4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Legend of Zelda, The - Oracle of Ages (USA, Australia).gbc
+0|0|0|0|84b41503d26fa1d7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Legend of Zelda, The_ The Minish Cap/Legend of Zelda, The - The Minish Cap (USA).gba
+0|0|0|0|172a9b7fe728706c|C:\dev\omniscript\omniscript\docs\examples\gb\roms/pakupakugb.gb
+0|0|0|0|578589bf6ab49f27|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc
+0|0|0|0|cf31a2d098190c36|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon Trading Card Game (USA, Australia) (SGB Enhanced) (GB Compatible).gbc
+0|0|0|0|bee89e9a1865270e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon_ FireRed Version/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba
+5|195|1795961677|0|58bb17b811f8e34f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Summon Night_ Swordcraft Story/Summon Night - Swordcraft Story (USA).gba
+0|0|0|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\docs\examples\gb\roms/tobutobugirl/tobutobugirl/tobu.gb
+0|0|0|0||--debug
+0|0|0|0||--debug

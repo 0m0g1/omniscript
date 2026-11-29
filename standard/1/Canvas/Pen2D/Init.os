@@ -21,8 +21,8 @@
         let px: u8* = F.buildAtlas();
         let t: OGL.Texture;
         t.fromRGBA(px, F.ATLAS_W, F.ATLAS_H, false);
-        GL.glTexParameteri(OGL.TEXTURE_2D, OGL.TEXTURE_MAG_FILTER, OGL.NEAREST);
-        GL.glTexParameteri(OGL.TEXTURE_2D, OGL.TEXTURE_MIN_FILTER, OGL.NEAREST);
+        GL.glTexParameteri(OGL.TEXTURE_2D, OGL.TEXTURE_MAG_FILTER, OGL.LINEAR);     // the atlas is anti-aliased at 2x: LINEAR gives smooth text at every size
+        GL.glTexParameteri(OGL.TEXTURE_2D, OGL.TEXTURE_MIN_FILTER, OGL.LINEAR);
         CMem.free(px as void*);
         this.atlas = t.id;
         this.clipStack = CMem.malloc(64 * 4) as int*;

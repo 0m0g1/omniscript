@@ -63,7 +63,7 @@ module std {
     public module Path = import "standard/1/Path.os";
     public module Fs = import "standard/1/Fs.os";
     public module FileIo = import "standard/1/FileIo.os";
-    public module Dialog = import "standard/1/Dialog.os";
+    public module Dialogs = import "standard/1/Dialogs.os";
     public module Fp = import "standard/1/FilePicker.os";
     public module Process = import "standard/1/Process.os";
     public module Log = import "standard/1/Log.os";
@@ -98,7 +98,8 @@ module std {
     public module Font = import "standard/1/Font.os";
     public module Audio = import "standard/1/Audio.os";
     public module Video = import "standard/1/Video.os";          
-    public module Gui = import "standard/1/Gui.os";              
+    public module Ui = import "standard/1/Ui.os";                         
+    public module TB = import "standard/1/TitleBar.os";              
 
     // ---------------- Tier 8: language tooling and interop ----------------
     public module Ffi = import "standard/1/Ffi.os";
