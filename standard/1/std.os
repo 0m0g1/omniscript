@@ -62,6 +62,9 @@ module std {
     public module Sys = import "standard/1/Sys.os";
     public module Path = import "standard/1/Path.os";
     public module Fs = import "standard/1/Fs.os";
+    public module FileIo = import "standard/1/FileIo.os";
+    public module Dialog = import "standard/1/Dialog.os";
+    public module Fp = import "standard/1/FilePicker.os";
     public module Process = import "standard/1/Process.os";
     public module Log = import "standard/1/Log.os";
     public module Cli = import "standard/1/Cli.os";

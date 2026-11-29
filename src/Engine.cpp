@@ -477,9 +477,16 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
 
-        // Everything after "--", or after the first source file, belongs to the script.
-        if (arg == "--" || fileSpecified) {
-            for (int j = (arg == "--" ? i + 1 : i); j < argc; ++j)
+        // Once a source file is given, every remaining token belongs to the script, including a "--"
+        // (`os main.os -- -n file` must hand "--" to the script so it can end its own options).
+        if (fileSpecified) {
+            for (int j = i; j < argc; ++j)
+                config.scriptArgs.emplace_back(argv[j]);
+            break;
+        }
+        // Before any source file, "--" ends the engine's own options: what follows is the script's.
+        if (arg == "--") {
+            for (int j = i + 1; j < argc; ++j)
                 config.scriptArgs.emplace_back(argv[j]);
             break;
         }

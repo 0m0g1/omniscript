@@ -636,6 +636,22 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         }
     }
 
+    // A reassignment must not retype the variable either: `r = GIO[o];` (u8 element) used to store the
+    // u8 expression in scope, so `r` became UInt8 from there on and a later `r = this.iff & 255`
+    // was rejected ("Int32 not compatible with UInt8"). Keep the variable's existing numeric type.
+    if (isReassign && result && result->getType()) {
+        auto prev = scope->get(variable);
+        auto prevType = prev ? prev->getType() : nullptr;
+        if (prevType && !isConstant &&
+            (prevType->isInteger() || prevType->isFloat()) &&
+            (result->getType()->isInteger() || result->getType()->isFloat()) &&
+            prevType->toString() != result->getType()->toString()) {
+            auto cast = std::make_shared<CastExpression>(result, prevType);
+            cast->setSpan(this->getSpan());
+            result = cast;
+        }
+    }
+
     // A local `let x: int = <u8 expression>` must be an int, not a u8. The scope entry and the assignment
     // node both took the initializer's type, so later uses (`x * 16`, `x & m`, `x = ... + n`) were typed UInt8:
     // arithmetic wrapped silently, or an Int32 operand was rejected as "not compatible with UInt8".

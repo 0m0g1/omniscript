@@ -1,19 +1,19 @@
 // docs/examples/gb/gameboy.os
-// Game Boy and Game Boy Advance emulator application. The core is picked by file extension:
+// Game Boy, Game Boy Color and Game Boy Advance emulator application. The core is picked by file extension:
 // ".gba" uses gba.os, anything else uses gb.os.
 //
 // Run:    .\bin\Release-windows-x86_64\Osengine.exe docs/examples/gb/gameboy.os
-//         (set ROM_PATH below, or pass the ROM as an argument to the built program)
+//         (set ROM_PATH below, pass a ROM as an argument, or type a path in the window and press Enter)
 // Build:  .\bin\Release-windows-x86_64\Osengine.exe docs/examples/gb/gameboy.os --make -o gameboy.exe
 //         then drop a .gb / .gba file onto gameboy.exe, or run: gameboy.exe game.gba
 //
 // Keys:   Arrows = d-pad, Z = A, X = B, Enter = Start, Backspace = Select, A = L, S = R (GBA)
-//         P pause, R reset, Tab (hold) fast-forward, C colour palette (GB), M mute (GB), Esc quit
+//         P pause, R reset, Tab (hold) fast-forward, C colour palette (GB), M mute, Esc quit
 // Saves:  GB battery-backed games keep their save RAM in "<rom path>.sav" next to the ROM
 //         (MBC3 games with a clock also store the clock and catch up on the real time that passed).
-//         GBA saves are not supported by the core yet.
-// Sound:  GB only. Four-channel APU, 44.1 kHz stereo through OpenAL (gbsound_al.os).
-// Carts:  GB: no mapper, MBC1, MBC2, MBC3 (+clock), MBC5, up to 2 MB. GBA: up to 32 MB.
+//         GBA games use 128K flash, kept in "<rom path>.sav" the same way.
+// Sound:  44.1 kHz stereo through OpenAL (gbsound_al.os). GB: four-channel APU. GBA: Direct Sound only.
+// Carts:  GB / GBC: no mapper, MBC1, MBC2, MBC3 (+clock), MBC5, up to 2 MB (GBC mode when header 0x143 bit 7 is set). GBA: up to 32 MB.
 module Console = import "standard/1/Console.os";
 module IO = import "standard/1/IO.os";
 module Str = import "standard/1/String.os";
@@ -21,19 +21,29 @@ module Time = import "standard/1/Time.os";
 module C = import "standard/1/Canvas.os";
 module GB = import "gb.os";
 module GBA = import "gba.os";
+module UI = import "standard/1/Ui.os";
 module SND = import "gbsound_al.os";
 
 // ---- settings ----
 // used when no argument is given; "" = none
+// let ROM_PATH: char* = r"docs\examples\gb\roms\tobutobugirl\tobutobugirl\tobu.gb";
+let ROM_PATH: char* = r"docs\examples\gb\roms\Legend of Zelda, The - Oracle of Ages (USA, Australia).gbc";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Pokemon Trading Card Game (USA, Australia) (SGB Enhanced) (GB Compatible).gbc";
 // let ROM_PATH: char* = r"docs\examples\gb\roms\pakupakugb.gb";
-let ROM_PATH: char* = r"docs\examples\gb\roms\Pokemon_ FireRed Version\Pokemon - FireRed Version (USA, Europe) (Rev 1).gba";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Pokemon_ FireRed Version\Pokemon - FireRed Version (USA, Europe) (Rev 1).gba";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Grand Theft Auto Advance\Grand Theft Auto Advance (USA).gba";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Summon Night_ Swordcraft Story\Summon Night - Swordcraft Story (USA).gba";
+// let ROM_PATH: char* = r"docs\examples\gb\roms\Legend of Zelda, The_ The Minish Cap\Legend of Zelda, The - The Minish Cap (USA).gba";
 let SCALE: int = 3;
+let BAR_H: int = 52;          // toolbar height in pixels
 
 let RBUF: u8[2097152];
 let SAVEBUF: u8[131072];
 let RTCB: u8[16];
 let PIX: u8[92160];
 let PAL: u8[48];
+let FFB: i16[8192];           // fast-forward audio: every 6th stereo sample of the frames run in one tick
 
 function setPal(p: int, s: int, r: int, g: int, b: int) => void {
     let i: int = (p * 4 + s) * 3;
@@ -168,6 +178,42 @@ function syncSave(gb: GB.GameBoy*, path: char*, force: bool) => void {
     }
 }
 
+// Loads a GBA .sav file into the core's flash, if there is one.
+function loadGbaSave(adv: GBA.GameBoyAdvance*, path: char*) => void {
+    let f: IO.File;
+    if (f.open(path, IO.MODE_READ)) {
+        let sz: i64 = f.size();
+        if (sz > 131072) { sz = 131072; }
+        if (sz > 0) { f.readBytes(adv.savePtr() as void*, sz as u64); }
+        f.close();
+    }
+}
+
+// Writes the GBA flash to disk if the game changed it.
+function syncGbaSave(adv: GBA.GameBoyAdvance*, path: char*) => void {
+    if (adv.saveDirty) {
+        let f: IO.File;
+        if (f.open(path, IO.MODE_WRITE)) {
+            f.writeBytes(adv.savePtr() as void*, 131072 as u64);
+            f.close();
+            adv.saveDirty = false;
+        }
+    }
+}
+
+// Appends every step-th stereo frame of p[0..na) to FFB (after n frames already there). Returns the new count.
+function decimate(p: i16*, na: int, step: int, n: int) => int {
+    let cnt: int = n;
+    for (let j: int = 0; j < na; j = j + step) {
+        if (cnt < 4000) {
+            FFB[cnt * 2] = p[j * 2];
+            FFB[cnt * 2 + 1] = p[j * 2 + 1];
+            cnt = cnt + 1;
+        }
+    }
+    return cnt;
+}
+
 // GLFW key code for GB joypad index 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start.
 function keyCode(idx: int) => int {
     let k: int = 0;
@@ -198,96 +244,94 @@ function gbaKeyCode(idx: int) => int {
     return k;
 }
 
+// Loads a ROM into the matching core. Returns 0 = failed, 1 = GB, 2 = GBA. Sets savePath.
+function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePath: Str.String*) => int {
+    let kind: int = 0;
+    savePath.set(path);
+    savePath.append(".sav");
+    if (isGbaPath(path)) {
+        let n: int = loadGbaFile(adv, path);
+        if (n > 0) {
+            if (adv.romReady(n)) {
+                loadGbaSave(adv, savePath.cstr());
+                kind = 2;
+            }
+        }
+    } else {
+        let n: int = loadFile(path);
+        if (n > 0) {
+            if (gb.loadRom(RBUF, n)) {
+                // don't carry the previous game's cart RAM over
+                let p: u8* = gb.ramPtr();
+                for (let i: int = 0; i < gb.ramBytes; i = i + 1) { p[i] = 0 as u8; }
+                loadSave(gb, savePath.cstr());
+                kind = 1;
+            }
+        }
+    }
+    return kind;
+}
+
+function flushSave(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, kind: int, path: char*, force: bool) => void {
+    if (kind == 1) { syncSave(gb, path, force); }
+    if (kind == 2) { syncGbaSave(adv, path); }
+}
+
 function main(argc: int, argv: char**) => int {
     initPalettes();
-    let romPath: char* = ROM_PATH;
-    if (argc > 1) { romPath = argv[1]; }
-    let haveRom: bool = false;
-    let msg: char* = "";
-    let loaded: bool = false;
-    let isGba: bool = isGbaPath(romPath);
+    let startPath: char* = ROM_PATH;
+    if (argc > 1) { startPath = argv[1]; }
 
     let gb: GB.GameBoy;
     let adv: GBA.GameBoyAdvance;
     let savePath: Str.String;
-    let winTitle: Str.String;
-    winTitle.set("Game Boy");
-    if (isGba) { winTitle.set("Game Boy Advance"); }
-
-    if (romPath[0] != 0 as char) {
-        haveRom = true;
-        if (isGba) {
-            let n: int = loadGbaFile(&adv, romPath);
-            if (n <= 0) {
-                msg = "Could not read the ROM file.";
-            } else if (!adv.romReady(n)) {
-                msg = "Unsupported GBA ROM.";
-            } else {
-                loaded = true;
-                let name: char* = adv.title();
-                if (name[0] != 0 as char) {
-                    winTitle.append(" - ");
-                    winTitle.append(name);
-                }
-            }
-        } else {
-            let n: int = loadFile(romPath);
-            if (n <= 0) {
-                msg = "Could not read the ROM file.";
-            } else if (!gb.loadRom(RBUF, n)) {
-                msg = "Unsupported ROM (needs no mapper, MBC1/2/3/5, max 2 MB).";
-            } else {
-                loaded = true;
-                savePath.set(romPath);
-                savePath.append(".sav");
-                loadSave(&gb, savePath.cstr());
-                if (gb.title()[0] != 0 as char) {
-                    winTitle.append(" - ");
-                    winTitle.append(gb.title());
-                }
-            }
-        }
-    }
-
-    // screen size and button count of the selected machine
-    let scrW: int = 160;
-    let scrH: int = 144;
-    let nkeys: int = 8;
-    if (isGba) {
-        scrW = 240;
-        scrH = 160;
-        nkeys = 10;
-    }
+    let pending: Str.String;       // ROM to load on the next frame, empty = none
+    pending.set(startPath);
 
     let app: C.Canvas;
     if (!app.init()) { return 2; }
-    let win: C.Win* = app.createWindowEx(winTitle.cstr(), scrW * SCALE, scrH * SCALE, C.API_GL);
+    let win: C.Win* = app.createWindow("Game Boy", 240 * SCALE, 160 * SCALE + BAR_H);
     if (win == nullptr) {
         app.quit();
         return 3;
     }
 
+    let ui: UI.Ui;
+    ui.init(win);
+    let root: UI.Node* = ui.root();
+    root.style("background-color: #111118;");
+    let bar: UI.Node* = root.row();
+    bar.gap = 6.0;
+    bar.padding = 8.0;
+    let pathIn: UI.Node* = bar.input();
+    pathIn.grow = 1.0;
+    pathIn.setValue(startPath);
+    let openB: UI.Node* = bar.button("Open");
+    let pauseB: UI.Node* = bar.button("Pause");
+    let resetB: UI.Node* = bar.button("Reset");
+    let muteB: UI.Node* = bar.button("Mute");
+    let fastB: UI.Node* = bar.button("Fast");
+    let palB: UI.Node* = bar.button("Colour");
+
     let snd: SND.PcmOut;
-    let sndOk: bool = false;
-    if (!isGba) { sndOk = snd.open(44100); }
+    let sndOk: bool = snd.open(44100);
+    let kind: int = 0;             // 0 none, 1 GB, 2 GBA
     let mute: bool = false;
+    let paused: bool = false;
+    let fastOn: bool = false;
+    let pal: int = 0;
     let prevKeys: int = 0;
     let img: u32 = 0;
     let acc: double = 0.0;
     let rtcAcc: double = 0.0;
     let saveAcc: double = 0.0;
-    let helpT: double = 6.0;
-    let toast: char* = "";
-    let toastT: double = 0.0;
-    let paused: bool = false;
-    let pal: int = 0;
+    let status: char* = "Type a .gb or .gba path above and press Enter.";
     let last: u64 = Time.monotonicNs();
     let frameS: double = 0.0167427;          // same frame time on both machines
-    let w: float = (scrW * SCALE) as float;
-    let h: float = (scrH * SCALE) as float;
 
     while (app.frame()) {
         if (win.isOpen) {
+            ui.frame();
             let pen: C.Pen2D* = win.context2d();
 
             let now: u64 = Time.monotonicNs();
@@ -296,15 +340,38 @@ function main(argc: int, argv: char**) => int {
             if (dt > 0.1) { dt = 0.1; }
 
             if (win.keyPressed(256)) { win.close(); }
+            let typing: bool = pathIn.focus;
 
-            if (loaded) {
-                if (win.keyPressed(80)) {
-                    paused = !paused;
-                    if (paused) { toast = "Paused"; } else { toast = "Resumed"; }
-                    toastT = 1.5;
+            if (openB.pressed || pathIn.submitted) { pending.set(pathIn.getValue()); }
+
+            if (pending.len > 0) {
+                flushSave(&gb, &adv, kind, savePath.cstr(), true);
+                kind = loadGame(&gb, &adv, pending.cstr(), &savePath);
+                pending.clear();
+                gb.audioClear();
+                adv.audioClear();
+                prevKeys = 0;
+                paused = false;
+                pauseB.setText("Pause");
+                acc = 0.0;
+                if (img != 0) { pen.freeImage(img); img = 0; }
+                if (kind == 0) {
+                    status = "Could not load that ROM.";
+                    win.setTitle("Game Boy");
+                } else if (kind == 1) {
+                    win.setTitle("Game Boy");
+                } else {
+                    win.setTitle("Game Boy Advance");
                 }
-                if (win.keyPressed(82)) {
-                    if (isGba) {
+            }
+
+            if (kind != 0) {
+                if (pauseB.pressed || (!typing && win.keyPressed(80))) {
+                    paused = !paused;
+                    if (paused) { pauseB.setText("Resume"); } else { pauseB.setText("Pause"); }
+                }
+                if (resetB.pressed || (!typing && win.keyPressed(82))) {
+                    if (kind == 2) {
                         adv.reset();
                     } else {
                         syncSave(&gb, savePath.cstr(), false);
@@ -315,31 +382,50 @@ function main(argc: int, argv: char**) => int {
                         }
                     }
                     prevKeys = 0;
-                    toast = "Reset";
-                    toastT = 1.5;
                 }
-                if (!isGba && win.keyPressed(67)) {
-                    pal = (pal + 1) % 4;
-                    toast = paletteName(pal);
-                    toastT = 1.5;
-                }
-                if (!isGba && win.keyPressed(77)) {
-                    mute = !mute;
-                    if (mute) { toast = "Sound off"; } else { toast = "Sound on"; }
-                    toastT = 1.5;
-                }
+            }
+            if (muteB.pressed || (!typing && win.keyPressed(77))) {
+                mute = !mute;
+                if (mute) { muteB.setText("Unmute"); } else { muteB.setText("Mute"); }
+            }
+            if (fastB.pressed) {
+                fastOn = !fastOn;
+                if (fastOn) { fastB.setText("Normal"); } else { fastB.setText("Fast"); }
+            }
+            if (palB.pressed || (!typing && win.keyPressed(67))) { pal = (pal + 1) % 4; }
 
-                // joypad: only send changes
+            // picture size: largest fit under the toolbar
+            let scrW: int = 160;
+            let scrH: int = 144;
+            if (kind == 2) { scrW = 240; scrH = 160; }
+            let areaW: float = win.width() as float;
+            let areaH: float = (win.height() - BAR_H) as float;
+            let sc: float = areaW / (scrW as float);
+            let scY: float = areaH / (scrH as float);
+            if (scY < sc) { sc = scY; }
+            let w: float = (scrW as float) * sc;
+            let h: float = (scrH as float) * sc;
+            let ox: float = (areaW - w) / 2.0;
+            let oy: float = (BAR_H as float) + (areaH - h) / 2.0;
+
+            if (kind != 0) {
+                if (kind == 2 && !typing && win.keyPressed(68)) { adv.dumpOam(); }
+                if (kind == 2 && !typing && win.keyPressed(75)) { adv.dumpState(); }
+                if (kind == 2 && !typing && win.keyPressed(73)) { Console.print("last missing swi: "); Console.print(adv.lastSwi); Console.print("  missed calls: "); Console.println(adv.swiMiss); }
+                let nkeys: int = 8;
+                if (kind == 2) { nkeys = 10; }
                 let cur: int = 0;
-                for (let i: int = 0; i < nkeys; i = i + 1) {
-                    let code: int = keyCode(i);
-                    if (isGba) { code = gbaKeyCode(i); }
-                    if (win.keyDown(code)) { cur = cur | (1 << i); }
+                if (!typing) {
+                    for (let i: int = 0; i < nkeys; i = i + 1) {
+                        let code: int = keyCode(i);
+                        if (kind == 2) { code = gbaKeyCode(i); }
+                        if (win.keyDown(code)) { cur = cur | (1 << i); }
+                    }
                 }
                 for (let i: int = 0; i < nkeys; i = i + 1) {
                     let m: int = 1 << i;
                     if ((cur & m) != (prevKeys & m)) {
-                        if (isGba) {
+                        if (kind == 2) {
                             adv.setKey(i, (cur & m) != 0);
                         } else {
                             gb.setKey(i, (cur & m) != 0);
@@ -348,126 +434,103 @@ function main(argc: int, argv: char**) => int {
                 }
                 prevKeys = cur;
 
-                // emulation: how many frames to run now
+                let fast: bool = fastOn || (!typing && win.keyDown(258));
                 let todo: int = 0;
-                if (!paused) {
-                    if (win.keyDown(258)) {
-                        todo = 6;
-                        acc = 0.0;
-                    } else {
-                        acc = acc + dt;
-                        if (acc > 0.1) { acc = 0.1; }
-                        while (acc >= frameS && todo < 4) {
-                            acc = acc - frameS;
-                            todo = todo + 1;
-                        }
-                    }
-                } else {
+                if (paused) {
                     acc = 0.0;
+                } else if (fast) {
+                    todo = 6;
+                    acc = 0.0;
+                } else {
+                    acc = acc + dt;
+                    if (acc > 0.1) { acc = 0.1; }
+                    while (acc >= frameS && todo < 4) {
+                        acc = acc - frameS;
+                        todo = todo + 1;
+                    }
                 }
+                let ffN: int = 0;
                 for (let k: int = 0; k < todo; k = k + 1) {
-                    if (isGba) {
+                    if (kind == 2) {
                         adv.runFrame(280896);          // 228 lines of 1232 clocks
                     } else {
                         gb.runFrame(70224);
                     }
+                    if (fast) {
+                        // fast-forward: keep every 6th sample so the sound plays sped up instead of being dropped
+                        if (kind == 2) {
+                            ffN = decimate(adv.audioPtr(), adv.audioCount(), 6, ffN);
+                            adv.audioClear();
+                        } else {
+                            ffN = decimate(gb.audioPtr(), gb.audioCount(), 6, ffN);
+                            gb.audioClear();
+                        }
+                    }
                 }
+                if (fast && ffN > 0 && sndOk && !mute) { snd.push(FFB, ffN); }
 
-                if (!isGba) {
-                    // sound: hand this frame's samples to the output device (dropped when muted, paused or fast-forwarding)
+                let play: bool = sndOk && !mute && !paused && !fast;
+                if (kind == 2) {
+                    let ga: int = adv.audioCount();
+                    if (ga > 0) {
+                        if (play) { snd.push(adv.audioPtr(), ga); }
+                        adv.audioClear();
+                    }
+                } else {
                     let na: int = gb.audioCount();
                     if (na > 0) {
-                        if (sndOk && !mute && !paused && !win.keyDown(258)) { snd.push(gb.audioPtr(), na); }
+                        if (play) { snd.push(gb.audioPtr(), na); }
                         gb.audioClear();
                     }
-
-                    // MBC3 real-time clock follows the wall clock
                     rtcAcc = rtcAcc + dt;
                     if (rtcAcc >= 1.0) {
                         let secs: int = rtcAcc as int;
                         gb.rtcAdvance(secs);
                         rtcAcc = rtcAcc - (secs as double);
                     }
-
-                    // battery save every 5 seconds when the RAM changed
-                    saveAcc = saveAcc + dt;
-                    if (saveAcc >= 5.0) {
-                        saveAcc = 0.0;
-                        syncSave(&gb, savePath.cstr(), false);
+                    if (!gb.cgb) {
+                        let fb: u8* = gb.framebuffer();
+                        let po: int = pal * 12;
+                        for (let i: int = 0; i < 23040; i = i + 1) {
+                            let s: int = fb[i];
+                            let o: int = i * 4;
+                            let q: int = po + s * 3;
+                            PIX[o] = PAL[q];
+                            PIX[o + 1] = PAL[q + 1];
+                            PIX[o + 2] = PAL[q + 2];
+                            PIX[o + 3] = 255 as u8;
+                        }
                     }
+                }
 
-                    // framebuffer shades -> RGBA using the chosen palette
-                    let fb: u8* = gb.framebuffer();
-                    let po: int = pal * 12;
-                    for (let i: int = 0; i < 23040; i = i + 1) {
-                        let s: int = fb[i];
-                        let o: int = i * 4;
-                        let q: int = po + s * 3;
-                        PIX[o] = PAL[q];
-                        PIX[o + 1] = PAL[q + 1];
-                        PIX[o + 2] = PAL[q + 2];
-                        PIX[o + 3] = 255 as u8;
-                    }
+                saveAcc = saveAcc + dt;
+                if (saveAcc >= 5.0) {
+                    saveAcc = 0.0;
+                    flushSave(&gb, &adv, kind, savePath.cstr(), false);
                 }
 
                 // the previous frame's image was already presented: free it, then make this one
                 if (img != 0) { pen.freeImage(img); }
-                if (isGba) {
+                if (kind == 2) {
                     img = pen.createImage(adv.framebuffer(), 240, 160);   // already RGBA
+                } else if (gb.cgb) {
+                    img = pen.createImage(gb.framebufferRgba(), 160, 144);   // Game Boy Color: already RGBA
                 } else {
                     img = pen.createImage(PIX, 160, 144);
                 }
-            }
-
-            pen.clear(0.0, 0.0, 0.0, 1.0);
-            if (loaded) {
-                pen.image(img, 0.0, 0.0, w, h);
-                if (paused) {
-                    pen.fillRect(0.0, 0.0, w, 26.0, 0x000000B0);
-                    pen.textScaled(10.0, 5.0, "PAUSED", 0xFFFFFFFF, 2.0);
-                } else if (toastT > 0.0) {
-                    pen.fillRect(0.0, 0.0, w, 26.0, 0x000000B0);
-                    pen.textScaled(10.0, 5.0, toast, 0xFFFFFFFF, 2.0);
-                }
-                if (helpT > 0.0) {
-                    pen.fillRect(0.0, h - 34.0, w, 34.0, 0x000000B0);
-                    pen.text(8.0, h - 30.0, "Arrows  Z=A  X=B  Enter=Start  Bksp=Select", 0xFFFFFFFF);
-                    if (isGba) {
-                        pen.text(8.0, h - 16.0, "A=L  S=R  P pause  R reset  Tab fast  Esc quit", 0xFFFFFFFF);
-                    } else {
-                        pen.text(8.0, h - 16.0, "P pause  R reset  Tab fast  C colours  M mute  Esc quit", 0xFFFFFFFF);
-                    }
-                }
+                pen.image(img, ox, oy, w, h);
+                if (paused) { pen.textScaled(ox + 10.0, oy + 8.0, "PAUSED", 0xFFFFFFFF, 2.0); }
             } else {
-                pen.textScaled(20.0, 40.0, "Game Boy", 0xE0F8D0FF, 3.0);
-                if (haveRom) {
-                    pen.textScaled(20.0, 110.0, msg, 0xFF6666FF, 2.0);
-                    pen.text(20.0, 150.0, romPath, 0xAAAAAAFF);
-                } else {
-                    pen.textScaled(20.0, 110.0, "No ROM loaded.", 0xFFFFFFFF, 2.0);
-                    pen.text(20.0, 150.0, "Drop a .gb or .gba file onto gameboy.exe,", 0xAAAAAAFF);
-                    pen.text(20.0, 166.0, "or run:  gameboy.exe game.gba", 0xAAAAAAFF);
-                }
+                pen.text(20.0, (BAR_H + 30) as float, status, 0xFFFFFFFF);
+                pen.text(20.0, (BAR_H + 56) as float, "Arrows  Z=A  X=B  Enter=Start  Bksp=Select  A=L  S=R", 0xAAAAAAFF);
             }
-            if (toastT > 0.0) { toastT = toastT - dt; }
-            if (helpT > 0.0) { helpT = helpT - dt; }
         }
         app.present();
     }
 
-    if (loaded && !isGba) { syncSave(&gb, savePath.cstr(), true); }
-    // report what the GBA core could not handle
-    if (loaded && isGba) {
-        Console.print("undefined instructions: ");
-        Console.println(adv.badOps);
-        Console.print("unimplemented BIOS calls: ");
-        Console.println(adv.swiMiss);
-        Console.print("last unimplemented BIOS call: ");
-        Console.println(adv.lastSwi);
-        Console.print("PC: ");
-        Console.println(adv.getPc());
-    }
+    flushSave(&gb, &adv, kind, savePath.cstr(), true);
     snd.close();
+    ui.destroy();
     app.quit();
     return 0;
 }

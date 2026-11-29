@@ -625,6 +625,17 @@ void LLVMJITBackend::executeFunction(const std::string& functionName, const Conf
         llvm::errs().flush();
     }
 
+#ifdef _WIN32
+    // Same as the AOT main: binary stdio so '\n' is not rewritten to '\r\n'. Resolved through the JIT so
+    // it hits the same CRT (ucrtbase) the JIT'd program's fwrite/stdout use.
+    if (auto setModeSym = jit->lookup("_setmode")) {
+        auto setMode = setModeSym->toPtr<int(int, int)>();
+        for (int fd = 0; fd <= 2; ++fd) setMode(fd, 0x8000);   // _O_BINARY
+    } else {
+        llvm::consumeError(setModeSym.takeError());
+    }
+#endif
+
     auto runStart = std::chrono::steady_clock::now();
     std::vector<std::string> argStore;
     argStore.push_back(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile);

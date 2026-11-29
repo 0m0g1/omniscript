@@ -927,6 +927,60 @@ void copyRuntimeDlls(const std::string& exeFile,
     }
 }
 
+#ifdef _WIN32
+namespace {
+
+// Builds a .res file containing a manifest that sets the process's active code
+// page to UTF-8. The MinGW/UCRT narrow argv is then decoded as UTF-8, so
+// `café` / `日本語` reach the program as UTF-8 bytes (JIT already delivers
+// these, so AOT and JIT stay consistent). Requires Windows 10 1903+.
+// Returns the .res path, or "" if windres is unavailable (then the build
+// proceeds without the manifest — argv decoding is the old ACP behaviour).
+std::string buildUtf8ManifestRes(const std::string& exeFile) {
+    std::error_code ec;
+    const fs::path exePath(exeFile);
+    const fs::path dir = exePath.parent_path();
+    if (dir.empty()) return {};
+    const std::string stem = exePath.stem().string();
+    const fs::path manifest = dir / (stem + ".manifest");
+    const fs::path rcFile   = dir / (stem + ".manifest.rc");
+    const fs::path resFile  = dir / (stem + ".manifest.res");
+
+    {
+        std::ofstream out(manifest);
+        if (!out) return {};
+        out << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Omniscript.AOT" version="1.0.0.0"/>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+)";
+    }
+    {
+        std::ofstream out(rcFile);
+        if (!out) return {};
+        out << "1 24 \"" << manifest.filename().string() << "\"\n";   // RT_MANIFEST = 24, ID 1
+    }
+
+    const std::string cmd =
+        "windres \"" + rcFile.string() + "\" -O coff -o \"" + resFile.string() + "\"";
+    if (std::system(cmd.c_str()) != 0) {
+        fs::remove(manifest, ec);
+        fs::remove(rcFile,  ec);
+        return {};
+    }
+    fs::remove(manifest, ec);
+    fs::remove(rcFile,  ec);
+    return resFile.string();
+}
+
+} // namespace
+#endif
+
 } // namespace
 
 void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::string& exeFile, const Config& config) {
@@ -940,6 +994,12 @@ void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::strin
             if (tail == ".dll") lib.resize(lib.size() - 4);
         }
     }
+
+#ifdef _WIN32
+    const std::string manifestRes = buildUtf8ManifestRes(exeFile);
+    if (!manifestRes.empty()) additionalLibs.push_back("\"" + manifestRes + "\"");
+#endif
+
     // clang++ and g++ (MinGW or MSVC-targeting clang) want `-l<name>`; only MSVC's link.exe takes `<name>.lib`
     // file names. Passing `user32.lib` to a MinGW ld fails with "cannot find user32.lib".
     std::vector<std::string> defaultLibs = 

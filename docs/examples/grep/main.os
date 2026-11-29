@@ -34,9 +34,10 @@ function usage(o: O.Out*) => void {
     o.e.write("Patterns:\n");
     o.e.write("  -e PATTERN   use PATTERN (may start with '-'; may be given several times)\n");
     o.e.write("  -f FILE      read patterns from FILE, one per line ('-' = standard input)\n");
-    o.e.write("  -E           PATTERNs are regular expressions (default: literal text)\n");
+    o.e.write("  -E           PATTERNs are extended regular expressions (default: literal text)\n");
+    o.e.write("  -G           PATTERNs are POSIX basic regular expressions (\\( \\) \\{ \\} \\|; no back-references)\n");
     o.e.write("  -F           PATTERNs are literal text (default)\n");
-    o.e.write("  -i, -y       ignore case (ASCII)\n");
+    o.e.write("  -i, -y       ignore case (ASCII);  --no-ignore-case cancels it\n");
     o.e.write("  -w           match whole words only\n");
     o.e.write("  -x           match whole lines only\n");
     o.e.write("  -v           select non-matching lines\n");
@@ -48,19 +49,30 @@ function usage(o: O.Out*) => void {
     o.e.write("  -s           hide messages about unreadable files\n");
     o.e.write("  -m NUM       stop after NUM selected lines per file\n");
     o.e.write("  -n           prefix lines with line number\n");
+    o.e.write("  -b           prefix lines with the byte offset of the line (of the match with -o)\n");
     o.e.write("  -H / -h      always / never prefix lines with the file name\n");
-    o.e.write("  -A NUM, -B NUM, -C NUM   print NUM lines of context after / before / around matches\n");
-    o.e.write("  --color      highlight matches (ANSI)\n");
+    o.e.write("  -A NUM, -B NUM, -C NUM, -NUM   print NUM lines of context after / before / around matches\n");
+    o.e.write("  --group-separator=SEP, --no-group-separator   what is printed between context groups (default --)\n");
+    o.e.write("  -Z, --null  print NUL after a file name instead of ':' / newline (for xargs -0)\n");
+    o.e.write("  -z, --null-data   records end at NUL instead of newline (input and output)\n");
+    o.e.write("  -T           put a tab after the name / line number / offset prefix\n");
+    o.e.write("  --label=NAME name shown for standard input\n");
+    o.e.write("  --line-buffered   flush output after every line\n");
+    o.e.write("  --color[=WHEN]    highlight matches (ANSI); WHEN = always | never | auto (auto = off, no tty check); GREP_COLORS honoured\n");
     o.e.write("Files:\n");
     o.e.write("  -r, -R       search directories recursively (no FILE = current directory)\n");
-    o.e.write("  --include=GLOB, --exclude=GLOB, --exclude-dir=GLOB   filter files / folders by base name\n");
+    o.e.write("  --include=GLOB, --exclude=GLOB, --exclude-dir=GLOB   filter files / folders by base name (command-line files: any name suffix)\n");
+    o.e.write("  --exclude-from=FILE   read --exclude globs from FILE, one per line\n");
+    o.e.write("  -d ACTION    read | skip | recurse for directories (--directories=ACTION)\n");
     o.e.write("  -a           treat binary files as text\n");
-    o.e.write("Long forms: --ignore-case --invert-match --line-number --count --files-with-matches\n");
+    o.e.write("  -I           skip binary files silently;  --binary-files=binary|without-match|text\n");
+    o.e.write("Long forms: --ignore-case --invert-match --line-number --byte-offset --count --files-with-matches\n");
     o.e.write("  --files-without-match --regexp= --file= --extended-regexp --fixed-strings --with-filename\n");
     o.e.write("  --no-filename --recursive --word-regexp --line-regexp --only-matching --quiet --silent\n");
     o.e.write("  --no-messages --max-count= --after-context= --before-context= --context= --text\n");
     o.e.write("  --version  --help\n");
-    o.e.write("Binary files (NUL in the first 8 KB) are skipped. No FILE = read standard input.\n");
+    o.e.write("Binary files (NUL in the first 8 KB): a match prints 'grep: FILE: binary file matches' on stderr.\n");
+    o.e.write("No FILE = read standard input.\n");
 }
 
 function die(o: O.Out*, msg: char*) => void {
@@ -92,6 +104,7 @@ struct Opts {
     icase: bool = false;
     invert: bool = false;
     lineNums: bool = false;
+    byteOffset: bool = false;
     count: bool = false;
     filesOnly: bool = false;
     listMissing: bool = false;
@@ -100,12 +113,21 @@ struct Opts {
     noName: bool = false;
     color: bool = false;
     regex: bool = false;
+    basic: bool = false;             // -G
     word: bool = false;
     whole: bool = false;
     onlyMatching: bool = false;
     quiet: bool = false;
     silent: bool = false;
     textMode: bool = false;
+    binSkip: bool = false;           // -I / --binary-files=without-match
+    initialTab: bool = false;        // -T
+    nullName: bool = false;          // -Z
+    nullData: bool = false;          // -z
+    lineBuf: bool = false;           // --line-buffered
+    noGsep: bool = false;            // --no-group-separator
+    gsepSet: bool = false;
+    dirAction: int = 0;              // 0 read, 1 skip, 2 recurse
     hasMax: bool = false;
     maxCount: i64 = 0;
     after: i64 = 0;
@@ -117,6 +139,8 @@ struct Opts {
     inc: Str.String;                 // --include globs
     exc: Str.String;                 // --exclude globs
     exd: Str.String;                 // --exclude-dir globs
+    gsep: Str.String;                // --group-separator text
+    label: Str.String;               // --label text
 }
 
 function addPattern(o: Opts*, text: char*) => void {
@@ -153,8 +177,24 @@ function readPatterns(o: Opts*, path: char*, out: O.Out*) => void {
     if (!fromStdin) f.close();
 }
 
+// --exclude-from=FILE: one glob per line (blank lines ignored) appended to the --exclude list.
+function readGlobs(o: Opts*, path: char*, out: O.Out*) => void {
+    let f: IO.File;
+    if (!f.open(path, IO.MODE_READ)) {
+        O.error(out, path, "No such file or directory");
+        Sys.exit(2);
+    }
+    let line: Str.String;
+    while (f.readLine(&line)) {
+        if (line.len > 0 && (line.data[line.len - 1] as int) == 13) line.truncate(line.len - 1);
+        if (line.len > 0) S.addGlob(&o.exc, line.cstr());
+    }
+    line.free();
+    f.close();
+}
+
 function takesValue(ch: char) => bool {
-    return ch == 'e' || ch == 'f' || ch == 'A' || ch == 'B' || ch == 'C' || ch == 'm';
+    return ch == 'e' || ch == 'f' || ch == 'A' || ch == 'B' || ch == 'C' || ch == 'm' || ch == 'd';
 }
 
 // The value of an option that takes one: the rest of the cluster ("-A2") or the next argument ("-A 2").
@@ -177,26 +217,33 @@ function setFlag(o: Opts*, ch: char) => bool {
     if (ch == 'i' || ch == 'y') o.icase = true;
     else if (ch == 'v') o.invert = true;
     else if (ch == 'n') o.lineNums = true;
+    else if (ch == 'b') o.byteOffset = true;
     else if (ch == 'c') o.count = true;
     else if (ch == 'l') o.filesOnly = true;
     else if (ch == 'L') o.listMissing = true;
     else if (ch == 'r' || ch == 'R') o.recursive = true;
-    else if (ch == 'E') o.regex = true;
-    else if (ch == 'F') o.regex = false;
+    else if (ch == 'E') { o.regex = true; o.basic = false; }
+    else if (ch == 'F') { o.regex = false; o.basic = false; }
+    else if (ch == 'G') { o.basic = true; o.regex = false; }
+    else if (ch == 'T') o.initialTab = true;
+    else if (ch == 'Z') o.nullName = true;
+    else if (ch == 'z') o.nullData = true;
+    else if (ch == 'u' || ch == 'U') { }                          // -u / -U: Windows byte-offset / binary-mode switches, no-ops here
     else if (ch == 'w') o.word = true;
     else if (ch == 'x') o.whole = true;
     else if (ch == 'o') o.onlyMatching = true;
     else if (ch == 'q') o.quiet = true;
     else if (ch == 's') o.silent = true;
-    else if (ch == 'a') o.textMode = true;
-    else if (ch == 'I') o.textMode = false;
+    else if (ch == 'a') { o.textMode = true; o.binSkip = false; }
+    else if (ch == 'I') { o.binSkip = true; o.textMode = false; }
     else if (ch == 'H') { o.forceName = true; o.noName = false; }
     else if (ch == 'h') { o.noName = true; o.forceName = false; }
     else return false;
     return true;
 }
 
-// Options with a value. 'N' = --include, 'X' = --exclude, 'D' = --exclude-dir (long options only).
+// Options with a value. 'N' = --include, 'X' = --exclude, 'D' = --exclude-dir, 'Y' = --exclude-from, 'G' = --group-separator,
+// 'M' = --label, 't' = --binary-files (long options only); 'd' = -d / --directories.
 function applyValue(o: Opts*, ch: char, v: Str.String*, out: O.Out*) => void {
     let n: i64 = 0;
     if (ch == 'e') {
@@ -206,6 +253,24 @@ function applyValue(o: Opts*, ch: char, v: Str.String*, out: O.Out*) => void {
         o.patFromE = true;
         if (v.len == 0) die(out, "option requires a file name -- 'f'");
         readPatterns(o, v.cstr(), out);
+    } else if (ch == 'Y') {
+        if (v.len == 0) die(out, "option requires a file name -- 'exclude-from'");
+        readGlobs(o, v.cstr(), out);
+    } else if (ch == 'G') {
+        o.gsep.set(v.cstr());
+        o.gsepSet = true;
+    } else if (ch == 'M') {
+        o.label.set(v.cstr());
+    } else if (ch == 't') {
+        if (eq(v.cstr(), "binary")) { o.textMode = false; o.binSkip = false; }
+        else if (eq(v.cstr(), "without-match")) { o.binSkip = true; o.textMode = false; }
+        else if (eq(v.cstr(), "text")) { o.textMode = true; o.binSkip = false; }
+        else die(out, "unknown binary-files type");
+    } else if (ch == 'd') {
+        if (eq(v.cstr(), "read")) o.dirAction = 0;
+        else if (eq(v.cstr(), "skip")) o.dirAction = 1;
+        else if (eq(v.cstr(), "recurse")) { o.dirAction = 2; o.recursive = true; }
+        else die(out, "invalid argument for --directories (use read, skip or recurse)");
     } else if (ch == 'N' || ch == 'X' || ch == 'D') {
         if (v.len > 0) {
             if (ch == 'N') S.addGlob(&o.inc, v.cstr());
@@ -215,9 +280,16 @@ function applyValue(o: Opts*, ch: char, v: Str.String*, out: O.Out*) => void {
     } else {
         if (v.len == 0) die(out, "invalid argument");
         if (ch == 'm') {
-            if (!parseNum(v.cstr(), &n)) die(out, "invalid max count");
-            o.hasMax = true;
-            o.maxCount = n;
+            let ms: char* = v.cstr();
+            if ((ms[0] as int) == 45) {                                  // -m -N: negative = no limit, like GNU
+                let rest: char* = ((ms as u64) + 1) as char*;
+                if (!parseNum(rest, &n)) die(out, "invalid max count");
+                o.hasMax = false;
+            } else {
+                if (!parseNum(ms, &n)) die(out, "invalid max count");
+                o.hasMax = true;
+                o.maxCount = n;
+            }
         } else {
             if (!parseNum(v.cstr(), &n)) die(out, "invalid context length argument");
             o.ctxGiven = true;
@@ -232,6 +304,7 @@ function longFlag(nm: char*) => char {
     if (eq(nm, "ignore-case")) return 'i';
     if (eq(nm, "invert-match")) return 'v';
     if (eq(nm, "line-number")) return 'n';
+    if (eq(nm, "byte-offset")) return 'b';
     if (eq(nm, "count")) return 'c';
     if (eq(nm, "files-with-matches")) return 'l';
     if (eq(nm, "files-without-match")) return 'L';
@@ -248,6 +321,12 @@ function longFlag(nm: char*) => char {
     if (eq(nm, "silent")) return 'q';
     if (eq(nm, "no-messages")) return 's';
     if (eq(nm, "text")) return 'a';
+    if (eq(nm, "basic-regexp")) return 'G';
+    if (eq(nm, "initial-tab")) return 'T';
+    if (eq(nm, "null")) return 'Z';
+    if (eq(nm, "null-data")) return 'z';
+    if (eq(nm, "unix-byte-offsets")) return 'u';
+    if (eq(nm, "binary")) return 'U';
     return '?';
 }
 
@@ -262,6 +341,11 @@ function longValue(nm: char*) => char {
     if (eq(nm, "include")) return 'N';
     if (eq(nm, "exclude")) return 'X';
     if (eq(nm, "exclude-dir")) return 'D';
+    if (eq(nm, "exclude-from")) return 'Y';
+    if (eq(nm, "group-separator")) return 'G';
+    if (eq(nm, "label")) return 'M';
+    if (eq(nm, "binary-files")) return 't';
+    if (eq(nm, "directories")) return 'd';
     return '?';
 }
 
@@ -309,8 +393,23 @@ function main(argc: int, argv: char**) => int {
                     Sys.exit(0);
                 } else if (eq(nm, "color") || eq(nm, "colour")) {
                     known = true;
-                    op.color = true;
-                    if (hasVal && argVal.len > 0 && eq(argVal.cstr(), "never")) op.color = false;
+                    op.color = true;                                       // bare --color = always (as before)
+                    if (hasVal) {
+                        let cv: char* = argVal.cstr();
+                        if (eq(cv, "always") || eq(cv, "yes") || eq(cv, "force")) op.color = true;
+                        else if (eq(cv, "never") || eq(cv, "no") || eq(cv, "none")) op.color = false;
+                        else if (eq(cv, "auto") || eq(cv, "tty") || eq(cv, "if-tty")) op.color = false;   // no tty check yet: auto = off
+                        else die(&out, "invalid argument for --color (use always, never or auto)");
+                    }
+                } else if (eq(nm, "no-ignore-case")) {
+                    known = true;
+                    op.icase = false;
+                } else if (eq(nm, "line-buffered")) {
+                    known = true;
+                    op.lineBuf = true;
+                } else if (eq(nm, "no-group-separator")) {
+                    known = true;
+                    op.noGsep = true;
                 } else if (fc != '?') {
                     known = true;
                     if (hasVal) die(&out, "option doesn't allow an argument");
@@ -336,6 +435,7 @@ function main(argc: int, argv: char**) => int {
             // ---- short options, may be clustered: -inr, -A2, -ne PATTERN
             let k: u64 = 1;
             let stop: bool = false;
+            let ctxAcc: i64 = 0;                                 // -NUM: digits in a cluster build one number
             while (!stop && (a[k] as int) != 0) {
                 let ch: char = a[k];
                 if (takesValue(ch)) {
@@ -352,6 +452,11 @@ function main(argc: int, argv: char**) => int {
                     out.f.write("grep (OmniScript) 1.1\n");
                     out.f.flush();
                     Sys.exit(0);
+                } else if ((ch as int) >= 48 && (ch as int) <= 57) {
+                    ctxAcc = ctxAcc * 10 + (((ch as int) - 48) as i64);
+                    op.ctxGiven = true;
+                    op.after = ctxAcc;
+                    op.before = ctxAcc;
                 } else if (!setFlag(&op, ch)) {
                     let msg2: Str.String;
                     msg2.append("invalid option -- '");
@@ -372,9 +477,16 @@ function main(argc: int, argv: char**) => int {
         fileStart = 1;
     }
     out.color = op.color;
+    if (op.color) O.loadEnvColors(&out);
+    out.lineBuf = op.lineBuf;
+    out.initialTab = op.initialTab;
+    out.nullName = op.nullName;
+    if (op.nullData) out.eol = 0;
+    out.noGsep = op.noGsep;
+    if (op.gsepSet) out.gsep.set(op.gsep.cstr());
 
     let m: M.Matcher;
-    if (!M.init(&m, op.pats.cstr(), op.npats, op.regex, op.icase, op.word, op.whole)) die(&out, "invalid regular expression");
+    if (!M.init(&m, op.pats.cstr(), op.npats, op.regex || op.basic, op.icase, op.word, op.whole, op.basic)) die(&out, "invalid regular expression");
 
     let nfiles: u64 = files.len - fileStart;
 
@@ -387,10 +499,14 @@ function main(argc: int, argv: char**) => int {
     s.filesOnly = op.filesOnly;
     s.listMissing = op.listMissing;
     s.lineNumbers = op.lineNums;
+    s.byteOffsets = op.byteOffset;
     s.onlyMatching = op.onlyMatching;
     s.quiet = op.quiet;
     s.silent = op.silent;
     s.textMode = op.textMode;
+    s.binSkip = op.binSkip;
+    s.nullData = op.nullData;
+    if (op.label.len > 0) s.label.set(op.label.cstr());
     s.hasMax = op.hasMax;
     s.maxCount = op.maxCount;
     s.after = op.after;
@@ -415,8 +531,8 @@ function main(argc: int, argv: char**) => int {
                 S.searchStdin(&s);
             } else if (Fs.isDirectory(p)) {
                 if (op.recursive) W.walk(&s, p, false);
-                else S.reportError(&s, p, "Is a directory");
-            } else if (S.fileAllowed(&s, p)) {
+                else if (op.dirAction != 1) S.reportError(&s, p, "Is a directory");
+            } else if (S.cmdFileAllowed(&s, p)) {
                 S.searchFile(&s, p);
             }
             idx = idx + 1;
@@ -436,6 +552,8 @@ function main(argc: int, argv: char**) => int {
     op.inc.free();
     op.exc.free();
     op.exd.free();
+    op.gsep.free();
+    op.label.free();
     argName.free();
     argVal.free();
     Sys.exit(code);                                          // also sets the exit code when run under JIT

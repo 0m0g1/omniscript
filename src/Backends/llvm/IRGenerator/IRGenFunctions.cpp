@@ -97,6 +97,17 @@ void IRGenerator::addMainFunction() {
     llvm::BasicBlock* mainEntry = llvm::BasicBlock::Create(*Context, "entry", mainFn);
     Builder->SetInsertPoint(mainEntry);
     
+    // Windows opens stdin/stdout/stderr in text mode, which turns every '\n' written into '\r\n'.
+    // That corrupts records containing embedded newlines (grep -z). Force binary mode like GNU tools do.
+    if (configs.resolveTargetOS() == TargetOS::Windows) {
+        llvm::Type* i32 = llvm::Type::getInt32Ty(*Context);
+        llvm::FunctionCallee setMode = Module->getOrInsertFunction(
+            "_setmode", llvm::FunctionType::get(i32, {i32, i32}, false));
+        for (int fd = 0; fd <= 2; ++fd) {
+            Builder->CreateCall(setMode, {Builder->getInt32(fd), Builder->getInt32(0x8000)}); // _O_BINARY
+        }
+    }
+
     // CHANGE: Call the top-level function and return its result
     llvm::Value* topLevelResult = Builder->CreateCall(topFunc);
     Builder->CreateRet(topLevelResult);
@@ -474,9 +485,21 @@ llvm::Function* IRGenerator::createExternFunction(
     std::shared_ptr<FunctionExpression> func,
     SymbolTableType scope
 ) {
-    
     std::string& name = func->mangledName;
     std::string& externName = func->externName;
+
+    // Reuse an existing declaration of this extern. A C symbol has exactly one
+    // linker-visible name; creating a second llvm::Function with the same
+    // externName gets auto-suffixed to "foo.1", "foo.2" ... which are not real
+    // exports and break the AOT link. Types may differ between declarations;
+    // the C ABI does not care, so the first one wins.
+    if (llvm::Function* existing = Module->getFunction(externName)) {
+        activeScope->set(name, existing);
+        if (!externName.empty() && externName != name) {
+            activeScope->set(externName, existing);
+        }
+        return existing;
+    }
     
     // Resolve platform-specific library paths
     auto targetOS = configs.resolveTargetOS();
@@ -1090,6 +1113,16 @@ void IRGenerator::generateFunctionBody(
 
     if (name == "main") {
         DEBUG_LOG("Inserting call to __top_level__ inside main");
+
+        // Binary stdio on Windows (see addMainFunction): a user-defined main reaches here instead.
+        if (configs.resolveTargetOS() == TargetOS::Windows && configs.mode != CompileMode::JIT) {
+            llvm::Type* i32 = llvm::Type::getInt32Ty(*Context);
+            llvm::FunctionCallee setMode = Module->getOrInsertFunction(
+                "_setmode", llvm::FunctionType::get(i32, {i32, i32}, false));
+            for (int fd = 0; fd <= 2; ++fd) {
+                Builder->CreateCall(setMode, {Builder->getInt32(fd), Builder->getInt32(0x8000)});
+            }
+        }
     
         std::vector<llvm::Value*> topLevelArgs; // no arguments
         llvm::Value* topLevelCall = createCall("__top_level__", topLevelArgs, entry);

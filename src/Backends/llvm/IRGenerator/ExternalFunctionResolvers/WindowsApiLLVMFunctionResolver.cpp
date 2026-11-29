@@ -16,43 +16,39 @@ WindowsAPIResolver::WindowsAPIResolver(const std::string& libraryPath)
 llvm::Function* WindowsAPIResolver::resolve(IRGenerator& generator, const std::string& name, 
                                           llvm::FunctionType* funcType, LinkDependencies& deps) {
     if (PlatformInfo::getCurrentPlatform() != PlatformInfo::Windows) {
-        return nullptr; // Only resolve on Windows
+        return nullptr;
     }
-    
-    // Determine the library name - use specified path if available, otherwise auto-detect
+
     std::string libName;
     if (!specifiedLibraryPath.empty()) {
-        // Extract library name from path
         std::filesystem::path path(specifiedLibraryPath);
-        libName = path.stem().string(); // Remove .lib/.dll extension
+        libName = path.stem().string();
     } else {
         libName = getRequiredLibraryForFunction(name);
     }
-    
-    // Create the function
-    llvm::Function* func = llvm::Function::Create(
-        funcType, llvm::Function::ExternalLinkage, name, generator.getCurrentModule()
-    );
-    
-    // Set calling convention based on architecture
-    if (sizeof(void*) == 8) {
-        // x64 Windows uses unified calling convention
-        func->setCallingConv(llvm::CallingConv::C);
-        // func->setCallingConv(llvm::CallingConv::X86_StdCall);
-    } else {
-        // x86 Windows - most Win32 API uses stdcall
-        func->setCallingConv(llvm::CallingConv::X86_StdCall);
+
+    llvm::Module* mod = generator.getCurrentModule();
+
+    // A C symbol has exactly one linker-visible name. Reusing the existing
+    // declaration prevents LLVM from appending .1 .2 .3 .4 to the symbol, which
+    // is what produced `undefined reference to 'GetActiveProcessorCount.4'`.
+    llvm::Function* func = mod->getFunction(name);
+    if (!func) {
+        func = llvm::Function::Create(
+            funcType, llvm::Function::ExternalLinkage, name, mod
+        );
+        if (sizeof(void*) == 8) {
+            func->setCallingConv(llvm::CallingConv::C);
+        } else {
+            func->setCallingConv(llvm::CallingConv::X86_StdCall);
+        }
     }
 
-    // Add DLL import storage class for better linking
-    // func->setDLLStorageClass(llvm::GlobalValue::DLLImportStorageClass);
-
-    // Add library dependency
     LinkDependencies::LibraryInfo info;
     info.name = libName;
-    info.isSystemLib = true;
+    info.isSystemLib = (specifiedLibraryPath.empty()) || isWindowsSystemLibrary(specifiedLibraryPath);
     deps.addRequiredLibrary(libName, info);
-    
+
     return func;
 }
 
@@ -90,7 +86,15 @@ std::string WindowsAPIResolver::getRequiredLibraryForFunction(const std::string&
         
         // Advapi32.dll functions
         {"RegOpenKeyEx", "advapi32"}, {"RegOpenKeyExA", "advapi32"}, {"RegOpenKeyExW", "advapi32"},
-        {"RegCloseKey", "advapi32"}, {"RegQueryValueEx", "advapi32"}, {"RegQueryValueExA", "advapi32"}, {"RegQueryValueExW", "advapi32"}
+        {"RegCloseKey", "advapi32"}, {"RegQueryValueEx", "advapi32"}, {"RegQueryValueExA", "advapi32"}, {"RegQueryValueExW", "advapi32"},
+
+        {"CopyFile",   "kernel32"}, {"CopyFileA",  "kernel32"}, {"CopyFileW",  "kernel32"},
+        {"CopyFileEx", "kernel32"}, {"CopyFileExA", "kernel32"},
+        {"MoveFile",   "kernel32"}, {"MoveFileA",  "kernel32"}, {"MoveFileW",  "kernel32"},
+        {"MoveFileEx", "kernel32"}, {"MoveFileExA", "kernel32"},
+        {"RemoveDirectory",  "kernel32"},
+        {"RemoveDirectoryA", "kernel32"},
+        {"RemoveDirectoryW", "kernel32"},
     };
     
     auto it = functionToLibrary.find(name);
@@ -120,7 +124,8 @@ bool WindowsAPIResolver::isLikelyWindowsAPIFunction(const std::string& name) {
     static const std::vector<std::string> windowsApiPrefixes = {
         "Get", "Set", "Create", "Delete", "Open", "Close", "Read", "Write",
         "Find", "Load", "Free", "Query", "Reg", "Shell", "Show", "Update",
-        "Message", "Window", "File", "Handle", "Process", "Thread", "WSA"
+        "Message", "Window", "File", "Handle", "Process", "Thread", "WSA",
+        "Copy", "Move", "Remove", "Rename"
     };
     
     for (const auto& prefix : windowsApiPrefixes) {

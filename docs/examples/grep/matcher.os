@@ -1,16 +1,18 @@
 /// grep matcher: decides whether a line matches, and where.
 /// Two engines behind one small interface (init / matches / findFrom):
 ///   literal  - naive substring search (default, -F)
-///   regex    - standard/1/Regex.os (-E)
+///   regex    - standard/1/Regex.os (-E; -G rewrites a POSIX basic regex into the same dialect first)
 /// Several patterns (-e a -e b, -f file) are kept in one string, one pattern per '\n'-separated segment.
 /// Literal mode tries every segment; regex mode hands the engine "(p1)|(p2)|...".
 /// -x (whole line) and -w (whole word) are applied on top of either engine.
 /// Case-insensitive (-i) works by lower-casing the patterns once and a scratch copy of every line (ASCII only).
-/// NEXT STEPS: Boyer-Moore-Horspool for litFindAt; a precompiled regex once Regex.os offers one.
+/// litFindAt skips to the next first-byte candidate with memchr. NEXT STEPS: Boyer-Moore-Horspool; a precompiled regex once Regex.os offers one.
 
 module Str = import "standard/1/String.os";
 module L = import "standard/1/List.os";
 module RX = import "standard/1/Regex.os";
+
+extern "C" fn memchr(p: void*, c: int, n: u64) => void*;
 
 struct Matcher {
     pat: Str.String;                 // all patterns, '\n' separated (lower-cased when icase)
@@ -46,8 +48,85 @@ function lowerPattern(m: Matcher*) => void {
     out.free();
 }
 
+// -G: rewrites BRE into the ERE dialect Regex.os understands. In BRE \( \) \{ \} \| \+ \? are the operators and
+// bare ( ) { } | + ? are literals; '*' is literal at the start of an expression, '^' / '$' are anchors only at the
+// ends of an expression. Back-references (\1..\9) are not supported by the engine: returns false (invalid).
+function breConvert(m: Matcher*) => bool {
+    let out: Str.String;
+    let ok: bool = true;
+    let atStart: bool = true;
+    let i: u64 = 0;
+    let n: u64 = m.pat.len;
+    while (ok && i < n) {
+        let c: int = m.pat.data[i] as int;
+        let nx: int = 0;
+        if (i + 1 < n) nx = m.pat.data[i + 1] as int;
+        if (c == 92) {
+            if (i + 1 >= n) {
+                out.appendChar(92 as char);                      // trailing backslash: Regex.validate rejects it
+                i = i + 1;
+            } else if (nx >= 49 && nx <= 57) {
+                ok = false;                                      // back-reference
+            } else {
+                if (nx == 40 || nx == 41 || nx == 123 || nx == 125 || nx == 124 || nx == 43 || nx == 63) {
+                    out.appendChar(nx as char);                  // \( -> (  etc.
+                    atStart = (nx == 40 || nx == 124);
+                } else {
+                    out.appendChar(92 as char);
+                    out.appendChar(nx as char);
+                    atStart = false;
+                }
+                i = i + 2;
+            }
+        } else if (c == 91) {
+            let bl: u64 = RX.bracketEnd(((m.pat.data as u64) + i) as char*);
+            if (bl == 0) {
+                out.appendChar(91 as char);                      // unclosed: validate reports it
+                i = i + 1;
+            } else {
+                let q: u64 = 0;
+                while (q < bl) { out.appendChar(m.pat.data[i + q]); q = q + 1; }
+                i = i + bl;
+            }
+            atStart = false;
+        } else if (c == 42) {
+            if (atStart) out.appendChar(92 as char);
+            out.appendChar(42 as char);
+            atStart = false;
+            i = i + 1;
+        } else if (c == 94) {
+            if (!atStart) out.appendChar(92 as char);
+            out.appendChar(94 as char);
+            i = i + 1;                                           // atStart stays as it was: "^*" keeps a literal star
+        } else if (c == 36) {
+            let last: bool = (i + 1 >= n) || nx == 10;
+            if (!last && nx == 92 && i + 2 < n) {
+                let n2: int = m.pat.data[i + 2] as int;
+                if (n2 == 41 || n2 == 124) last = true;
+            }
+            if (!last) out.appendChar(92 as char);
+            out.appendChar(36 as char);
+            atStart = false;
+            i = i + 1;
+        } else if (c == 40 || c == 41 || c == 123 || c == 125 || c == 124 || c == 43 || c == 63) {
+            out.appendChar(92 as char);                          // bare ( ) { } | + ? are literal in BRE
+            out.appendChar(c as char);
+            atStart = false;
+            i = i + 1;
+        } else {
+            out.appendChar(c as char);
+            atStart = (c == 10);
+            i = i + 1;
+        }
+    }
+    if (ok) m.pat.set(out.cstr());
+    out.free();
+    return ok;
+}
+
 // patterns: '\n'-separated list, `count` of them. false = the regex is invalid (caller prints the error, exits 2).
-function init(m: Matcher*, patterns: char*, count: u64, regex: bool, icase: bool, word: bool, whole: bool) => bool {
+// basic = -G: `regex` is true as well and the patterns are POSIX BRE.
+function init(m: Matcher*, patterns: char*, count: u64, regex: bool, icase: bool, word: bool, whole: bool, basic: bool) => bool {
     m.regex = regex;
     m.icase = icase;
     m.word = word;
@@ -55,6 +134,7 @@ function init(m: Matcher*, patterns: char*, count: u64, regex: bool, icase: bool
     if (count == 0) { m.noPats = true; return true; }
     m.pat.set(patterns);
     if (icase) lowerPattern(m);
+    if (basic && !breConvert(m)) return false;
 
     // split into segments
     let i: u64 = 0;
@@ -73,6 +153,21 @@ function init(m: Matcher*, patterns: char*, count: u64, regex: bool, icase: bool
     }
 
     if (regex) {
+        // Each pattern must be valid on its own: `a)(b` would look balanced once it is wrapped as "(a)(b)".
+        let vk: u64 = 0;
+        let segOk: bool = true;
+        while (segOk && vk < m.lens.len) {
+            let seg: Str.String;
+            let vo: u64 = m.starts.at(vk);
+            let vl: u64 = m.lens.at(vk);
+            let vj: u64 = 0;
+            while (vj < vl) { seg.appendChar(m.pat.data[vo + vj]); vj = vj + 1; }
+            if (!RX.validate(seg.cstr())) segOk = false;
+            seg.free();
+            vk = vk + 1;
+        }
+        if (!segOk) return false;
+
         let nseg: u64 = m.lens.len;
         if (whole) { m.rx.appendChar(94 as char); m.rx.appendChar(40 as char); }          // ^(
         let k: u64 = 0;
@@ -128,11 +223,14 @@ function litFindAt(hay: char*, hlen: u64, nee: char*, off: u64, nlen: u64, from:
     let last: u64 = hlen - nlen;
     let i: u64 = from;
     while (i <= last) {
-        if ((hay[i] as int) == first) {
-            let j: u64 = 1;
-            while (j < nlen && (hay[i + j] as int) == (nee[off + j] as int)) { j = j + 1; }
-            if (j == nlen) { start[0] = i; return true; }
-        }
+        // jump to the next occurrence of the first byte with the C library's (vectorised) memchr
+        let at: char* = ((hay as u64) + i) as char*;
+        let hit: char* = memchr(at as void*, first, last - i + 1) as char*;
+        if (hit == nullptr) return false;
+        i = (hit as u64) - (hay as u64);
+        let j: u64 = 1;
+        while (j < nlen && (hay[i + j] as int) == (nee[off + j] as int)) { j = j + 1; }
+        if (j == nlen) { start[0] = i; return true; }
         i = i + 1;
     }
     return false;

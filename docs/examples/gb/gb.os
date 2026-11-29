@@ -1,6 +1,8 @@
 // docs/examples/gb/gb.os
-/// Game Boy (DMG) core: CPU, bus, PPU, timers, interrupts, mappers (none, MBC1, MBC2, MBC3 + RTC, MBC5),
+/// Game Boy (DMG) and Game Boy Color (CGB) core: CPU, bus, PPU, timers, interrupts, mappers (none, MBC1, MBC2, MBC3 + RTC, MBC5),
 /// four-channel APU with 44.1 kHz stereo output, serial capture, Gameboy Doctor trace.
+/// CGB (header flag 0x143 bit 7): 2 VRAM banks, 8 WRAM banks, colour palettes, tile attributes, double speed, HDMA/GDMA.
+/// CGB games draw into an RGBA framebuffer (framebufferRgba); DMG games keep the 4-shade framebuffer.
 /// The core never prints. Registers are plain int fields, always kept masked (8 or 16 bit).
 module Str = import "standard/1/String.os";
 
@@ -11,12 +13,16 @@ const FC: int = 0x10;
 
 let ROM: u8[2097152];
 let CRAM: u8[32768];
-let VRAM: u8[8192];
-let WRAM: u8[8192];
+let VRAM: u8[16384];     // two banks of 8 KB (bank 1 only used in CGB mode)
+let WRAM: u8[32768];     // eight banks of 4 KB (DMG uses banks 0 and 1, which is the flat 8 KB)
 let OAM: u8[160];
 let HRAM: u8[128];
 let IORAM: u8[128];
 let FB: u8[23040];
+let FBC: u8[92160];      // CGB output, RGBA
+let BGA: u8[160];        // CGB: BG-over-OBJ attribute bit per pixel of the current line
+let BGPAL: u8[64];       // CGB background palette RAM (8 palettes x 4 colours x 2 bytes)
+let OBPAL: u8[64];       // CGB sprite palette RAM
 let SERIAL: char[4096];
 let TITLE: char[17];
 let BGI: u8[160];
@@ -106,6 +112,18 @@ struct GameBoy {
     c4Vol: int = 0;
     c4Env: int = 0;
     c4Lfsr: int = 0;
+    cgb: bool = false;
+    vbk: int = 0;
+    svbk: int = 1;
+    speed: int = 0;
+    keyPrep: bool = false;
+    dsAcc: int = 0;
+    bcps: int = 0;
+    ocps: int = 0;
+    hdmaSrc: int = 0;
+    hdmaDst: int = 0;
+    hdmaBlocks: int = 0;
+    hdmaOn: bool = false;
 
     // ---------------------------------------------------------------- setup
     reset() => void {
@@ -142,10 +160,8 @@ struct GameBoy {
         this.bank2 = 0;
         this.mode = 0;
         this.serN = 0;
-        for (let i: int = 0; i < 8192; i = i + 1) {
-            VRAM[i] = 0 as u8;
-            WRAM[i] = 0 as u8;
-        }
+        for (let i: int = 0; i < 16384; i = i + 1) { VRAM[i] = 0 as u8; }
+        for (let i: int = 0; i < 32768; i = i + 1) { WRAM[i] = 0 as u8; }
         for (let i: int = 0; i < 160; i = i + 1) { OAM[i] = 0 as u8; }
         for (let i: int = 0; i < 128; i = i + 1) {
             HRAM[i] = 0 as u8;
@@ -161,6 +177,37 @@ struct GameBoy {
         this.ramSel = 0;
         this.rtcLatch = 0;
         if (this.mbc == 0 && this.ramBytes > 0) { this.ramEn = true; }
+        this.vbk = 0;
+        this.svbk = 1;
+        this.speed = 0;
+        this.keyPrep = false;
+        this.dsAcc = 0;
+        this.bcps = 0;
+        this.ocps = 0;
+        this.hdmaSrc = 0;
+        this.hdmaDst = 0;
+        this.hdmaBlocks = 0;
+        this.hdmaOn = false;
+        for (let i: int = 0; i < 92160; i = i + 1) { FBC[i] = 255 as u8; }
+        for (let i: int = 0; i < 64; i = i + 1) {
+            if ((i & 1) == 0) {
+                BGPAL[i] = 0xFF as u8;
+                OBPAL[i] = 0xFF as u8;
+            } else {
+                BGPAL[i] = 0x7F as u8;
+                OBPAL[i] = 0x7F as u8;
+            }
+        }
+        if (this.cgb) {
+            this.a = 0x11;
+            this.f = 0x80;
+            this.b = 0x00;
+            this.c = 0x00;
+            this.d = 0xFF;
+            this.e = 0x56;
+            this.h = 0x00;
+            this.l = 0x0D;
+        }
         this.apuReset();
         this.apuOn = true;
         AR[0x10] = 0x80;
@@ -216,6 +263,8 @@ struct GameBoy {
                 if (ok) {
                     for (let i: int = 0; i < len; i = i + 1) { ROM[i] = data[i]; }
                     for (let i: int = len; i < declared; i = i + 1) { ROM[i] = 0xFF as u8; }
+                    let cf: int = data[0x143];
+                    this.cgb = ((cf & 0x80) != 0);
                     this.romBanks = banks;
                     this.mbc = m;
                     this.battery = bat;
@@ -258,13 +307,11 @@ struct GameBoy {
             if (this.mbc == 1) { bank1 = ((this.bank2 << 5) | this.bankLo) & (this.romBanks - 1); }
             r = ROM[bank1 * 16384 + (ad - 0x4000)];
         } else if (ad < 0xA000) {
-            r = VRAM[ad - 0x8000];
+            r = VRAM[this.vbk * 8192 + (ad - 0x8000)];
         } else if (ad < 0xC000) {
             r = this.cartRamRd(ad);
-        } else if (ad < 0xE000) {
-            r = WRAM[ad - 0xC000];
         } else if (ad < 0xFE00) {
-            r = WRAM[ad - 0xE000];
+            r = WRAM[this.wramIdx(ad)];
         } else if (ad < 0xFEA0) {
             r = OAM[ad - 0xFE00];
         } else if (ad < 0xFF00) {
@@ -279,10 +326,23 @@ struct GameBoy {
         return r;
     }
 
+    // Index into WRAM for 0xC000..0xFDFF (echo included): 0xC000-0xCFFF is bank 0, 0xD000-0xDFFF the bank in SVBK (1..7).
+    wramIdx(ad: int) => int {
+        let o: int = ad & 0x1FFF;
+        let r: int = o;
+        if (o >= 0x1000) {
+            let b: int = this.svbk & 7;
+            if (b == 0) { b = 1; }
+            r = b * 4096 + (o - 0x1000);
+        }
+        return r;
+    }
+
     rdIO(n: int) => int {
         let r: int = IORAM[n];
         let sel: int = 0;
         let lo: int = 0;
+        let kp: int = 0;
         switch (n) {
             case 0x00:
                 sel = IORAM[0] & 0x30;
@@ -317,6 +377,36 @@ struct GameBoy {
             case 0x44:
                 if (this.doctor) { r = 0x90; } else { r = this.ly; }
                 break;
+            case 0x4D:
+                if (this.cgb) {
+                    if (this.keyPrep) { kp = 1; }
+                    r = (this.speed << 7) | 0x7E | kp;
+                }
+                break;
+            case 0x4F:
+                if (this.cgb) { r = 0xFE | this.vbk; }
+                break;
+            case 0x55:
+                if (this.cgb) {
+                    r = 0xFF;
+                    if (this.hdmaOn) { r = (this.hdmaBlocks - 1) & 0x7F; }
+                }
+                break;
+            case 0x68:
+                if (this.cgb) { r = this.bcps | 0x40; }
+                break;
+            case 0x69:
+                if (this.cgb) { r = BGPAL[this.bcps & 0x3F]; }
+                break;
+            case 0x6A:
+                if (this.cgb) { r = this.ocps | 0x40; }
+                break;
+            case 0x6B:
+                if (this.cgb) { r = OBPAL[this.ocps & 0x3F]; }
+                break;
+            case 0x70:
+                if (this.cgb) { r = 0xF8 | (this.svbk & 7); }
+                break;
             default:
                 if (n >= 0x10 && n <= 0x26) {
                     r = this.apuRead(n);
@@ -334,13 +424,11 @@ struct GameBoy {
         if (ad < 0x8000) {
             if (this.mbc != 0) { this.mbcWrite(ad, v); }
         } else if (ad < 0xA000) {
-            VRAM[ad - 0x8000] = v as u8;
+            VRAM[this.vbk * 8192 + (ad - 0x8000)] = v as u8;
         } else if (ad < 0xC000) {
             this.cartRamWr(ad, v);
-        } else if (ad < 0xE000) {
-            WRAM[ad - 0xC000] = v as u8;
         } else if (ad < 0xFE00) {
-            WRAM[ad - 0xE000] = v as u8;
+            WRAM[this.wramIdx(ad)] = v as u8;
         } else if (ad < 0xFEA0) {
             OAM[ad - 0xFE00] = v as u8;
         } else if (ad < 0xFF00) {
@@ -499,6 +587,7 @@ struct GameBoy {
     wrIO(n: int, v: int) => void {
         let src: int = 0;
         let old: bool = false;
+        let pi: int = 0;
         switch (n) {
             case 0x00:
                 IORAM[0] = (v & 0x30) as u8;
@@ -538,6 +627,7 @@ struct GameBoy {
                 IORAM[0x40] = v as u8;
                 if (old && (v & 0x80) == 0) {
                     for (let i: int = 0; i < 23040; i = i + 1) { FB[i] = 0 as u8; }
+                    if (this.cgb) { for (let i: int = 0; i < 92160; i = i + 1) { FBC[i] = 255 as u8; } }
                     this.ly = 0;
                     this.dots = 0;
                     this.lineDrawn = false;
@@ -560,6 +650,54 @@ struct GameBoy {
                 src = v << 8;
                 for (let i: int = 0; i < 160; i = i + 1) { OAM[i] = this.rd(src + i) as u8; }
                 break;
+            case 0x4D:
+                if (this.cgb) { this.keyPrep = ((v & 1) != 0); } else { IORAM[n] = v as u8; }
+                break;
+            case 0x4F:
+                if (this.cgb) { this.vbk = v & 1; } else { IORAM[n] = v as u8; }
+                break;
+            case 0x51:
+                this.hdmaSrc = (this.hdmaSrc & 0xFF) | (v << 8);
+                break;
+            case 0x52:
+                this.hdmaSrc = (this.hdmaSrc & 0xFF00) | (v & 0xF0);
+                break;
+            case 0x53:
+                this.hdmaDst = (this.hdmaDst & 0xFF) | ((v & 0x1F) << 8);
+                break;
+            case 0x54:
+                this.hdmaDst = (this.hdmaDst & 0x1F00) | (v & 0xF0);
+                break;
+            case 0x55:
+                if (this.cgb) { this.hdma5(v); } else { IORAM[n] = v as u8; }
+                break;
+            case 0x68:
+                if (this.cgb) { this.bcps = v & 0xBF; } else { IORAM[n] = v as u8; }
+                break;
+            case 0x69:
+                if (this.cgb) {
+                    pi = this.bcps & 0x3F;
+                    BGPAL[pi] = v as u8;
+                    if ((this.bcps & 0x80) != 0) { this.bcps = 0x80 | ((pi + 1) & 0x3F); }
+                } else {
+                    IORAM[n] = v as u8;
+                }
+                break;
+            case 0x6A:
+                if (this.cgb) { this.ocps = v & 0xBF; } else { IORAM[n] = v as u8; }
+                break;
+            case 0x6B:
+                if (this.cgb) {
+                    pi = this.ocps & 0x3F;
+                    OBPAL[pi] = v as u8;
+                    if ((this.ocps & 0x80) != 0) { this.ocps = 0x80 | ((pi + 1) & 0x3F); }
+                } else {
+                    IORAM[n] = v as u8;
+                }
+                break;
+            case 0x70:
+                if (this.cgb) { this.svbk = v & 7; } else { IORAM[n] = v as u8; }
+                break;
             default:
                 if (n >= 0x10 && n <= 0x26) {
                     this.apuWrite(n, v);
@@ -568,6 +706,31 @@ struct GameBoy {
                 }
                 break;
         }
+    }
+
+    // CGB DMA to VRAM. HDMA5 bit 7 = 0: general purpose, copies everything now. Bit 7 = 1: 16 bytes per HBlank.
+    hdma5(v: int) => void {
+        if (this.hdmaOn && (v & 0x80) == 0) {
+            this.hdmaOn = false;
+        } else {
+            this.hdmaBlocks = (v & 0x7F) + 1;
+            if ((v & 0x80) == 0) {
+                while (this.hdmaBlocks > 0) { this.hdmaBlock(); }
+            } else {
+                this.hdmaOn = true;
+            }
+        }
+    }
+
+    hdmaBlock() => void {
+        let vb: int = this.vbk * 8192;
+        for (let i: int = 0; i < 16; i = i + 1) {
+            VRAM[vb + ((this.hdmaDst + i) & 0x1FFF)] = this.rd(this.hdmaSrc + i) as u8;
+        }
+        this.hdmaSrc = (this.hdmaSrc + 16) & 0xFFFF;
+        this.hdmaDst = (this.hdmaDst + 16) & 0x1FFF;
+        this.hdmaBlocks = this.hdmaBlocks - 1;
+        if (this.hdmaBlocks <= 0) { this.hdmaOn = false; }
     }
 
     // ---------------------------------------------------------------- register helpers
@@ -873,6 +1036,13 @@ struct GameBoy {
                 } else if (y == 2) {
                     this.fetch();
                     t = 4;
+                    if (this.cgb && this.keyPrep) {
+                        // STOP with KEY1 bit 0 set switches between normal and double speed
+                        this.speed = 1 - this.speed;
+                        this.keyPrep = false;
+                        this.dsAcc = 0;
+                        this.div16 = 0;
+                    }
                 } else if (y == 3) {
                     se = this.fetch();
                     if (se > 127) { se = se - 256; }
@@ -1656,11 +1826,139 @@ struct GameBoy {
         }
     }
 
+    // CGB: converts a 15-bit BGR colour to RGBA in FBC at pixel index p.
+    putPix(p: int, c: int) => void {
+        let r5: int = c & 31;
+        let g5: int = (c >> 5) & 31;
+        let b5: int = (c >> 10) & 31;
+        let o: int = p * 4;
+        FBC[o] = ((r5 << 3) | (r5 >> 2)) as u8;
+        FBC[o + 1] = ((g5 << 3) | (g5 >> 2)) as u8;
+        FBC[o + 2] = ((b5 << 3) | (b5 >> 2)) as u8;
+        FBC[o + 3] = 255 as u8;
+    }
+
+    // CGB scanline: tile attributes (palette, bank, flips, priority), colour palettes, sprites in OAM order.
+    renderLineC() => void {
+        let y: int = this.ly;
+        let lcdc: int = IORAM[0x40];
+        let base: int = y * 160;
+        let scx: int = IORAM[0x43];
+        let scy: int = IORAM[0x42];
+        let wy: int = IORAM[0x4A];
+        let wx: int = IORAM[0x4B];
+        if ((lcdc & 0x20) != 0 && y == wy) { this.wyHit = true; }
+        let masterPri: bool = ((lcdc & 0x01) != 0);
+        let winOn: bool = false;
+        if ((lcdc & 0x20) != 0 && this.wyHit && wx < 167) { winOn = true; }
+        let drewWin: bool = false;
+        for (let x: int = 0; x < 160; x = x + 1) {
+            let px: int = 0;
+            let py: int = 0;
+            let map: int = 0x1800;
+            if (winOn && (x + 7) >= wx) {
+                px = x + 7 - wx;
+                py = this.wl;
+                if ((lcdc & 0x40) != 0) { map = 0x1C00; }
+                drewWin = true;
+            } else {
+                px = (x + scx) & 0xFF;
+                py = (y + scy) & 0xFF;
+                if ((lcdc & 0x08) != 0) { map = 0x1C00; }
+            }
+            let mo: int = map + (py >> 3) * 32 + (px >> 3);
+            let tn: int = VRAM[mo];
+            let attr: int = VRAM[8192 + mo];
+            let taddr: int = 0;
+            if ((lcdc & 0x10) != 0) {
+                taddr = tn * 16;
+            } else {
+                if (tn > 127) { tn = tn - 256; }
+                taddr = 0x1000 + tn * 16;
+            }
+            let row: int = py & 7;
+            if ((attr & 0x40) != 0) { row = 7 - row; }
+            let ro: int = ((attr >> 3) & 1) * 8192 + taddr + row * 2;
+            let lo: int = VRAM[ro];
+            let hi: int = VRAM[ro + 1];
+            let bit: int = 7 - (px & 7);
+            if ((attr & 0x20) != 0) { bit = px & 7; }
+            let idx: int = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+            let ci: int = (attr & 7) * 8 + idx * 2;
+            let c0: int = BGPAL[ci];
+            let c1: int = BGPAL[ci + 1];
+            this.putPix(base + x, c0 | (c1 << 8));
+            BGI[x] = idx as u8;
+            BGA[x] = ((attr >> 7) & 1) as u8;
+        }
+        if (drewWin) { this.wl = this.wl + 1; }
+
+        if ((lcdc & 0x02) != 0) {
+            let sh: int = 8;
+            if ((lcdc & 0x04) != 0) { sh = 16; }
+            let n: int = 0;
+            for (let i: int = 0; i < 40; i = i + 1) {
+                let oy: int = OAM[i * 4] - 16;
+                if (n < 10 && y >= oy && y < oy + sh) {
+                    SPI[n] = i as u8;
+                    n = n + 1;
+                }
+            }
+            if (n > 0) {
+                for (let x: int = 0; x < 160; x = x + 1) {
+                    let found: bool = false;
+                    for (let k: int = 0; k < n; k = k + 1) {
+                        if (!found) {
+                            let oi: int = SPI[k];
+                            oi = oi * 4;
+                            let oxv: int = OAM[oi + 1];
+                            let sxp: int = oxv - 8;
+                            if (x >= sxp && x < sxp + 8) {
+                                let flags: int = OAM[oi + 3];
+                                let tile: int = OAM[oi + 2];
+                                let row: int = y - (OAM[oi] - 16);
+                                if ((flags & 0x40) != 0) { row = sh - 1 - row; }
+                                if (sh == 16) { tile = (tile & 0xFE) + (row >> 3); }
+                                row = row & 7;
+                                let col: int = x - sxp;
+                                if ((flags & 0x20) != 0) { col = 7 - col; }
+                                let ro: int = ((flags >> 3) & 1) * 8192 + tile * 16 + row * 2;
+                                let lo: int = VRAM[ro];
+                                let hi: int = VRAM[ro + 1];
+                                let bit: int = 7 - col;
+                                let idx: int = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+                                if (idx != 0) {
+                                    found = true;
+                                    let hide: bool = false;
+                                    if (masterPri && BGI[x] != 0) {
+                                        let bga: int = BGA[x];
+                                        if ((flags & 0x80) != 0 || bga != 0) { hide = true; }
+                                    }
+                                    if (!hide) {
+                                        let pi: int = (flags & 7) * 8 + idx * 2;
+                                        let c0: int = OBPAL[pi];
+                                        let c1: int = OBPAL[pi + 1];
+                                        this.putPix(base + x, c0 | (c1 << 8));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Advance the PPU by 4 dots (LCD on).
     ppuTick() => void {
         this.dots = this.dots + 4;
         if (this.ly < 144 && !this.lineDrawn && this.dots >= 252) {
-            this.renderLine();
+            if (this.cgb) {
+                this.renderLineC();
+                if (this.hdmaOn) { this.hdmaBlock(); }
+            } else {
+                this.renderLine();
+            }
             this.lineDrawn = true;
         }
         if (this.dots >= 456) {
@@ -1686,8 +1984,18 @@ struct GameBoy {
             let old: bool = this.tsig();
             this.div16 = (this.div16 + 4) & 0xFFFF;
             if (old && !this.tsig()) { this.incTima(); }
-            if (lcdOn) { this.ppuTick(); }
-            this.apuTick();
+            if (this.speed == 0) {
+                if (lcdOn) { this.ppuTick(); }
+                this.apuTick();
+            } else {
+                // double speed: the CPU and timers run twice as fast as the PPU and APU
+                this.dsAcc = this.dsAcc + 4;
+                if (this.dsAcc >= 8) {
+                    this.dsAcc = this.dsAcc - 8;
+                    if (lcdOn) { this.ppuTick(); }
+                    this.apuTick();
+                }
+            }
         }
     }
 
@@ -1734,7 +2042,9 @@ struct GameBoy {
 
     runFrame(budget: int) => int {
         let spent: int = 0;
-        while (spent < budget) { spent = spent + this.step(); }
+        let lim: int = budget;
+        if (this.speed == 1) { lim = budget * 2; }
+        while (spent < lim) { spent = spent + this.step(); }
         return spent;
     }
 
@@ -1754,6 +2064,8 @@ struct GameBoy {
     }
 
     framebuffer() => u8* { return FB; }
+    framebufferRgba() => u8* { return FBC; }
+    isColor() => bool { return this.cgb; }
     ramPtr() => u8* { return CRAM; }
     width() => int { return 160; }
     height() => int { return 144; }

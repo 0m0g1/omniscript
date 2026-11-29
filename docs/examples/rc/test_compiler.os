@@ -71,6 +71,14 @@ function main() => int {
     x = A[0];
     check("reassignment x = u8 element is 200", x == 200);
 
+    // reassignment must not retype the variable: after `r = A[0]` (u8) r is still an int
+    let rr: int = 0;
+    rr = A[0];
+    rr = rr * 16;
+    check("after r = u8 element, r is still int (r * 16 == 3200)", rr == 3200);
+    rr = (rr & 255) + (r >> 3);
+    check("after r = u8 element, r = (r & 255) + int compiles", rr == 130);
+
     // call argument and return value widen unsigned
     check("u8 element passed to an int parameter is 200", widen(A[0]) == 200);
     check("u8 element returned from an int function is 200", retElem(0) == 200);

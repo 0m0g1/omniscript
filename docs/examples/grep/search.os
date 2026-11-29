@@ -1,7 +1,9 @@
 /// grep search: reads one file (or stdin) line by line and reports matches through output.os.
-/// Binary files (a NUL byte in the first chunk) are skipped silently unless -a is given.
+/// Binary files (a NUL byte in the first chunk): default prints "grep: FILE: binary file matches" on stderr and no lines;
+/// -a searches them as text, -I / --binary-files=without-match skips them silently.
 /// Memory: one line String and one 8 KB chunk are reused; files are never read whole.
-/// Features here: -v -c -l -L -n -o -q -m, context lines (-A/-B/-C), --include / --exclude / --exclude-dir globs.
+/// -z: records end at NUL instead of newline (own buffered reader, see readRec).
+/// Features here: -v -c -l -L -n -b -o -q -m, context lines (-A/-B/-C), --include / --exclude / --exclude-dir globs.
 /// NEXT STEPS: "Binary file x matches" message, mmap/large-block scanning (search the chunk for the pattern first,
 /// then split lines), multithreaded -r.
 
@@ -21,11 +23,21 @@ struct Searcher {
     filesOnly: bool = false;         // -l
     listMissing: bool = false;       // -L: list files WITHOUT a selected line
     lineNumbers: bool = false;       // -n
+    byteOffsets: bool = false;       // -b: prefix with the byte offset of the line (of the match with -o)
+    lineOff: i64 = 0;                // byte offset of the line being processed (start of the line in the file)
     withName: bool = false;          // prefix lines with the file name
     onlyMatching: bool = false;      // -o
     quiet: bool = false;             // -q: exit 0 at the first selected line, print nothing
     silent: bool = false;            // -s: no messages about unreadable files
     textMode: bool = false;          // -a: search binary files as text
+    nullData: bool = false;          // -z: records are NUL-terminated
+    rbuf: Str.String;                // -z reader buffer
+    rpos: u64 = 0;
+    rend: u64 = 0;
+    reof: bool = false;
+    binSkip: bool = false;           // -I: skip binary files silently
+    binScan: bool = false;           // current file is binary: report only "binary file matches"
+    label: Str.String;               // --label: name shown for standard input
     hasMax: bool = false;            // -m NUM given
     maxCount: i64 = 0;
     after: i64 = 0;                  // -A
@@ -44,10 +56,12 @@ struct Searcher {
     chunk: Str.String;               // scratch buffer for the binary check
 }
 
-function init(s: Searcher*) => void { s.chunk.reserve(CHUNK); }
+function init(s: Searcher*) => void { s.chunk.reserve(CHUNK); s.rbuf.reserve(CHUNK); }
 
 function destroy(s: Searcher*) => void {
     s.chunk.free();
+    s.rbuf.free();
+    s.label.free();
     s.bbuf.free();
     s.inc.free();
     s.exc.free();
@@ -174,6 +188,52 @@ function addGlob(list: Str.String*, g: char*) => void {
     list.append(g);
 }
 
+// Does the glob match the whole name or a trailing part that starts right after a '/'? (norm uses '/' only)
+function matchSuffixes(pat: char*, norm: char*, n: u64) => bool {
+    let j: u64 = 0;
+    let hit: bool = false;
+    while (!hit && j < n) {
+        let ok: bool = (j == 0) || ((norm[j - 1] as int) == 47 && (norm[j] as int) != 47);
+        if (ok) {
+            let tail: char* = ((norm as u64) + j) as char*;
+            if (globMatch(pat, tail)) hit = true;
+        }
+        j = j + 1;
+    }
+    return hit;
+}
+
+// Like globAny, but for a file named on the command line: GNU matches any name suffix (whole name or the part
+// after a '/'), so --exclude=sub/deep.txt skips tree/sub/deep.txt. Files found by -r still use the base name.
+function globAnySuffix(list: Str.String*, path: char*) => bool {
+    if (list.len == 0) return false;
+    let norm: Str.String;
+    let q: u64 = 0;
+    while ((path[q] as int) != 0) {
+        if ((path[q] as int) == 92) norm.appendChar(47 as char); else norm.appendChar(path[q]);
+        q = q + 1;
+    }
+    let seg: Str.String;
+    let i: u64 = 0;
+    let hit: bool = false;
+    while (!hit && i <= list.len) {
+        seg.clear();
+        while (i < list.len && (list.data[i] as int) != 10) { seg.appendChar(list.data[i]); i = i + 1; }
+        if (seg.len > 0 && norm.len > 0 && matchSuffixes(seg.cstr(), norm.cstr(), norm.len)) hit = true;
+        i = i + 1;
+    }
+    norm.free();
+    seg.free();
+    return hit;
+}
+
+// May this file (named on the command line) be searched?
+function cmdFileAllowed(s: Searcher*, path: char*) => bool {
+    if (globAnySuffix(&s.exc, path)) return false;
+    if (s.inc.len > 0 && !globAnySuffix(&s.inc, path)) return false;
+    return true;
+}
+
 // May this file be searched (--include / --exclude)?
 function fileAllowed(s: Searcher*, path: char*) => bool {
     if (globAny(&s.exc, path)) return false;
@@ -206,11 +266,11 @@ function startLine(s: Searcher*, lineNo: i64) => void {
 }
 
 // A context line (not selected): same as a selected line but with '-' separators and no highlighting.
-function emitContext(s: Searcher*, name: char*, lineNo: i64, text: Str.String*) => void {
+function emitContext(s: Searcher*, name: char*, lineNo: i64, off: i64, text: Str.String*) => void {
     startLine(s, lineNo);
-    O.prefixSep(s.o, name, s.withName, lineNo, s.lineNumbers, '-');
+    O.prefixFull(s.o, name, s.withName, lineNo, s.lineNumbers, off, s.byteOffsets, '-');
     s.o.buf.appendString(text);
-    O.endLine(s.o);
+    O.endRec(s.o);
 }
 
 // Prints one selected line, highlighting every match when color is on. -o prints only the matches.
@@ -226,13 +286,13 @@ function emitLine(s: Searcher*, name: char*, lineNo: i64, line: Str.String*) => 
                 if (ln == 0) {
                     go = false;                          // empty match: stop, avoid looping forever
                 } else {
-                    O.prefix(s.o, name, s.withName, lineNo, s.lineNumbers);
+                    O.prefixFull(s.o, name, s.withName, lineNo, s.lineNumbers, s.lineOff + (st as i64), s.byteOffsets, ':');
                     piece.clear();
                     line.substring(st, ln, &piece);
-                    O.colorStart(s.o, "01;31");
+                    O.colorStart(s.o, s.o.ms.cstr());
                     s.o.buf.appendString(&piece);
-                    O.colorEnd(s.o);
-                    O.endLine(s.o);
+                    O.colorEnd(s.o, s.o.ms.cstr());
+                    O.endRec(s.o);
                     pos = st + ln;
                 }
             }
@@ -241,7 +301,7 @@ function emitLine(s: Searcher*, name: char*, lineNo: i64, line: Str.String*) => 
         return;
     }
     startLine(s, lineNo);
-    O.prefix(s.o, name, s.withName, lineNo, s.lineNumbers);
+    O.prefixFull(s.o, name, s.withName, lineNo, s.lineNumbers, s.lineOff, s.byteOffsets, ':');
     if (s.o.color && !s.invert) {
         while (go && M.findFrom(s.m, line, pos, &st, &ln)) {
             if (ln == 0) {
@@ -252,11 +312,11 @@ function emitLine(s: Searcher*, name: char*, lineNo: i64, line: Str.String*) => 
                     line.substring(pos, st - pos, &piece);
                     s.o.buf.appendString(&piece);
                 }
-                O.colorStart(s.o, "01;31");
+                O.colorStart(s.o, s.o.ms.cstr());
                 piece.clear();
                 line.substring(st, ln, &piece);
                 s.o.buf.appendString(&piece);
-                O.colorEnd(s.o);
+                O.colorEnd(s.o, s.o.ms.cstr());
                 pos = st + ln;
             }
         }
@@ -269,7 +329,7 @@ function emitLine(s: Searcher*, name: char*, lineNo: i64, line: Str.String*) => 
         s.o.buf.appendString(line);
     }
     piece.free();
-    O.endLine(s.o);
+    O.endRec(s.o);
 }
 
 // -B: remember an unprinted line (keeps only the last `before` of them).
@@ -293,13 +353,16 @@ function pushBefore(s: Searcher*, line: Str.String*) => void {
 function flushBefore(s: Searcher*, name: char*, lineNo: i64) => void {
     if (s.bcnt == 0) return;
     let n: i64 = lineNo - s.bcnt;
+    // the buffered lines are consecutive and end right before the current one, each followed by one '\n'
+    let off: i64 = s.lineOff - (s.bbuf.len as i64);
     let piece: Str.String;
     let i: u64 = 0;
     while (i < s.bbuf.len) {
         piece.clear();
         while (i < s.bbuf.len && (s.bbuf.data[i] as int) != 10) { piece.appendChar(s.bbuf.data[i]); i = i + 1; }
-        emitContext(s, name, n, &piece);
+        emitContext(s, name, n, off, &piece);
         n = n + 1;
+        off = off + (piece.len as i64) + 1;
         i = i + 1;
     }
     piece.free();
@@ -309,6 +372,31 @@ function flushBefore(s: Searcher*, name: char*, lineNo: i64) => void {
 
 // ------------------------------------------------------------------ scanning
 
+// Next record into `out` (terminator removed). Lines normally; with -z records end at NUL.
+function readRec(s: Searcher*, f: IO.File*, out: Str.String*) => bool {
+    if (!s.nullData) return f.readLine(out);
+    out.clear();
+    let got: bool = false;
+    let fin: bool = false;
+    while (!fin) {
+        if (s.rpos >= s.rend) {
+            if (s.reof) {
+                fin = true;
+            } else {
+                let n: u64 = f.readBytes(s.rbuf.data as void*, CHUNK);
+                if (n == 0) { s.reof = true; fin = true; } else { s.rend = n; s.rpos = 0; }
+            }
+        }
+        if (!fin) {
+            let c: int = s.rbuf.data[s.rpos] as int;
+            s.rpos = s.rpos + 1;
+            got = true;
+            if (c == 0) fin = true; else out.appendChar(c as char);
+        }
+    }
+    return got;
+}
+
 // Scans an open stream line by line.
 function scanStream(s: Searcher*, f: IO.File*, path: char*) => void {
     let line: Str.String;
@@ -317,17 +405,23 @@ function scanStream(s: Searcher*, f: IO.File*, path: char*) => void {
     let done: bool = false;
     let capped: bool = false;            // -m reached: only trailing context is still printed
     let afterLeft: i64 = 0;
+    let off: i64 = 0;                    // byte offset of the next line (every line is followed by one '\n')
+    s.rpos = 0;
+    s.rend = 0;
+    s.reof = false;
     s.newFile = true;
     s.bbuf.clear();
     s.bcnt = 0;
     if (s.hasMax && s.maxCount == 0) done = true;
-    while (!done && f.readLine(&line)) {
+    while (!done && readRec(s, f, &line)) {
         lineNo = lineNo + 1;
+        s.lineOff = off;
+        off = off + (line.len as i64) + 1;
         let hit: bool = M.matches(s.m, &line);
         if (s.invert) hit = !hit;
         if (capped) {
             if (afterLeft > 0) {
-                emitContext(s, path, lineNo, &line);
+                emitContext(s, path, lineNo, s.lineOff, &line);
                 afterLeft = afterLeft - 1;
             }
             if (afterLeft == 0) done = true;
@@ -338,7 +432,9 @@ function scanStream(s: Searcher*, f: IO.File*, path: char*) => void {
                 O.flush(s.o);
                 Sys.exit(0);
             }
-            if (s.filesOnly || s.listMissing) {
+            if (s.binScan) {
+                done = true;                             // binary file: one hit is enough, no lines printed
+            } else if (s.filesOnly || s.listMissing) {
                 done = true;                             // -l / -L: one hit is enough
             } else if (!s.count) {
                 if (s.ctxOn) flushBefore(s, path, lineNo);
@@ -351,7 +447,7 @@ function scanStream(s: Searcher*, f: IO.File*, path: char*) => void {
             }
         } else if (s.ctxOn) {
             if (afterLeft > 0) {
-                emitContext(s, path, lineNo, &line);
+                emitContext(s, path, lineNo, s.lineOff, &line);
                 afterLeft = afterLeft - 1;
             } else {
                 pushBefore(s, &line);
@@ -359,14 +455,15 @@ function scanStream(s: Searcher*, f: IO.File*, path: char*) => void {
         }
     }
     line.free();
+    if (s.binScan && matched > 0) O.error(s.o, path, "binary file matches");
     if (!s.quiet) {
         if (s.filesOnly) {
-            if (matched > 0) { s.o.buf.append(path); O.endLine(s.o); }
+            if (matched > 0) { s.o.buf.append(path); O.endName(s.o); }
         } else if (s.listMissing) {
             if (matched == 0) {
                 s.anyMatch = true;                       // -L succeeds when it lists a file
                 s.o.buf.append(path);
-                O.endLine(s.o);
+                O.endName(s.o);
             }
         } else if (s.count) {
             O.prefix(s.o, path, s.withName, 0, false);
@@ -382,20 +479,27 @@ function searchFile(s: Searcher*, path: char*) => void {
         reportError(s, path, "No such file or directory");
         return;
     }
-    if (!s.textMode) {
+    let isBin: bool = false;
+    if (!s.textMode && !s.nullData) {                    // with -z a NUL is a separator, not a binary marker
         let n: u64 = f.readBytes(s.chunk.data as void*, CHUNK);
-        if (hasNul(s.chunk.data, n)) {                   // binary file: skip
-            f.close();
-            return;
-        }
+        isBin = hasNul(s.chunk.data, n);
         f.seek(0, IO.SEEK_SET);
     }
+    if (isBin && s.binSkip) {                            // -I: skip silently
+        f.close();
+        return;
+    }
+    // -c / -l / -L / -q print no lines anyway, so they just run normally on binary files
+    s.binScan = isBin && !s.quiet && !s.count && !s.filesOnly && !s.listMissing;
     scanStream(s, &f, path);
+    s.binScan = false;
     f.close();
 }
 
 function searchStdin(s: Searcher*) => void {
     let f: IO.File;
     f.attach(0);                                         // stdin: never close()
-    scanStream(s, &f, "(standard input)");
+    let nm: char* = "(standard input)";
+    if (s.label.len > 0) nm = s.label.cstr();
+    scanStream(s, &f, nm);
 }

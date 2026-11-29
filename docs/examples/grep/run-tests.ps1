@@ -12,16 +12,29 @@
       Edge     behaviour real grep has that the usage text does not mention (empty pattern, "-" as stdin,
                option order, error handling, regex corner cases, big/long/UTF-8 files ...)
       Exit     exit status: 0 = match, 1 = no match, 2 = error
+      Extra    options added beyond the original suite (-G -NUM -T -Z -I -d --label --line-buffered --exclude-from
+               --group-separator --no-group-separator --binary-files --no-ignore-case --color=WHEN GREP_COLORS -m -1).
+               These are implemented, so a failing Extra test is a real FAIL.
       Missing  grep features the example does not implement yet (-w -x -o -q -m -A/-B/-C -L -s, several -e,
                -f, --include/--exclude, long option names, \b \w \s back-references).
                A failing Missing test is reported as TODO and does not fail the run (use -Strict to change that).
                A Missing test that passes is reported as NEW.
+
+    Modes
+      jit  (default)  every test starts Osengine.exe and JIT-compiles main.os (slow: about 1.4 s per test).
+      aot             the script is built ONCE with `Osengine.exe main.os --make -o <exe>` and every test runs that exe.
+                      Use -Opt 0..3 for the -O level, -Exe to pick the output path, -NoBuild to reuse an existing exe.
+                      AOT also tests what you would actually ship: argv handling and exit codes of a native binary.
 
     Lives in docs\examples\grep\ next to main.os. Run it from the repository root (the folder you
     normally start Osengine.exe from), because Osengine.exe is looked up relative to the current folder.
 
 .EXAMPLE
     .\docs\examples\grep\run-tests.ps1
+.EXAMPLE
+    .\docs\examples\grep\run-tests.ps1 -Mode aot            # build grep.exe once (--make), then run every test on the exe
+.EXAMPLE
+    .\docs\examples\grep\run-tests.ps1 -Mode aot -Opt 3 -NoBuild   # reuse the last build; -Opt = Osengine -O level
 .EXAMPLE
     .\docs\examples\grep\run-tests.ps1 -Tier Core,Edge
 .EXAMPLE
@@ -33,13 +46,17 @@
 param(
     [string]$Engine = '.\bin\Release-windows-x86_64\Osengine.exe',
     [string]$Script = (Join-Path $PSScriptRoot 'main.os'),
-    [ValidateSet('Core','Edge','Exit','Missing')][string[]]$Tier = @('Core','Edge','Exit','Missing'),
+    [ValidateSet('Core','Edge','Exit','Extra','Missing')][string[]]$Tier = @('Core','Edge','Exit','Extra','Missing'),
     [string]$Filter = '*',            # wildcard on the test name
     [int]$TimeoutSec = 30,            # per test; a hung test is killed and reported as FAIL
     [switch]$Strict,                  # count failing Missing tests as failures too
     [switch]$Quiet,                   # do not print details for TODO tests
     [switch]$List,                    # only list the test names
-    [switch]$FixturesOnly             # only (re)create the fixtures folder
+    [switch]$FixturesOnly,            # only (re)create the fixtures folder
+    [ValidateSet('jit','aot')][string]$Mode = 'jit',   # jit = Osengine runs main.os per test; aot = build an exe with --make once
+    [int]$Opt = -1,                   # aot: -O level 0..3 (-1 = engine default)
+    [string]$Exe,                     # aot: output exe path (default: build\grep-test.exe next to this script)
+    [switch]$NoBuild                  # aot: reuse the exe if it already exists
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,10 +105,43 @@ function New-Fixtures {
     Add-Text 'tree/sub/more/deeper.txt' @('hay only','needle deeper')
     Add-Text 'tree/sub/note.md' @('needle md')
     Add-Bytes 'tree/sub/skip.bin' ([byte[]](110,101,101,100,108,101,0,98,105,110,10))
+    Add-Text 'bre.txt' @('ab','abab','a+b','a(b)','a|b','a{2}','aa','*star','x*y','a^b','a$b','cat','cats')
+    Add-Bytes 'nulrec.bin' ([byte[]](111,110,101,0,116,119,111,0,116,104,114,101,101))     # one<NUL>two<NUL>three (no final NUL)
+    Add-Text 'excl.lst' @('*.md','','top.txt')
+    Add-Text 'excl-crlf.lst' @('*.md','top.txt') -Eol "`r`n"
     New-Item -ItemType Directory -Path (Join-Path $FixDir 'tree\emptydir') -Force | Out-Null
 }
 New-Fixtures
 if ($FixturesOnly) { Write-Host "Fixtures written to $FixDir"; return }
+
+# ---------------------------------------------------------------- AOT build (-Mode aot)
+$ExePath = $null
+if ($Mode -eq 'aot' -and -not $List) {
+    if (-not $Exe) { $Exe = Join-Path $PSScriptRoot 'build\grep-test.exe' }
+    $ExePath = [IO.Path]::GetFullPath($Exe)
+    if ($NoBuild -and (Test-Path -LiteralPath $ExePath)) {
+        Write-Host "AOT    : reusing $ExePath"
+    } else {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $ExePath) -Force | Out-Null
+        if (Test-Path -LiteralPath $ExePath) { Remove-Item -LiteralPath $ExePath -Force }
+        $buildArgs = @('--make', '-o', $ExePath)
+        if ($Opt -ge 0) { $buildArgs += @('-O', [string]$Opt) }
+        Write-Host ("AOT    : " + $EnginePath + ' ' + ($buildArgs -join ' ') + ' ' + $ScriptPath)
+        $bc = [System.Diagnostics.Stopwatch]::StartNew()
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'                       # native stderr must not abort the script
+        $buildOut = & $EnginePath @buildArgs $ScriptPath 2>&1
+        $buildCode = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $bc.Stop()
+        if ($buildCode -ne 0 -or -not (Test-Path -LiteralPath $ExePath)) {
+            Write-Host "AOT build FAILED (exit $buildCode):" -ForegroundColor Red
+            foreach ($l in @($buildOut)) { Write-Host ("  " + [string]$l) }
+            exit 1
+        }
+        Write-Host ("AOT    : built in {0:N1}s ({1:N0} KB)" -f $bc.Elapsed.TotalSeconds, ((Get-Item -LiteralPath $ExePath).Length / 1KB))
+    }
+}
 
 # ---------------------------------------------------------------- harness
 $script:Results = New-Object System.Collections.ArrayList
@@ -116,8 +166,13 @@ function ConvertTo-WinArg([string]$a) {                          # CommandLineTo
 
 function Invoke-Grep([string[]]$Cmd, [string]$Stdin) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $EnginePath
-    $psi.Arguments = ((@($ScriptPath) + @($Cmd)) | ForEach-Object { ConvertTo-WinArg $_ }) -join ' '
+    if ($ExePath) {
+        $psi.FileName = $ExePath                                  # AOT: the built grep.exe
+        $psi.Arguments = (@($Cmd) | ForEach-Object { ConvertTo-WinArg $_ }) -join ' '
+    } else {
+        $psi.FileName = $EnginePath                               # JIT: Osengine.exe main.os ...
+        $psi.Arguments = ((@($ScriptPath) + @($Cmd)) | ForEach-Object { ConvertTo-WinArg $_ }) -join ' '
+    }
     $psi.WorkingDirectory = $WorkDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -246,6 +301,7 @@ function T {
 
 # ---------------------------------------------------------------- tests
 Write-Host "Engine : $EnginePath"
+Write-Host ("Mode   : " + $Mode.ToUpper() + $(if ($ExePath) { "  ($ExePath)" } else { "" }))
 Write-Host "Script : $ScriptPath"
 Write-Host "Fixtures: $FixDir"
 Write-Host ''
@@ -427,7 +483,7 @@ T Core 'stdin: lines with spaces only' @('-c','-E','^ +$') @('2') -Stdin "a`n  `
 # ----------------------------------------------------------------------
 T Core '-r finds matches in nested folders' @('-r','needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/sub/note.md:needle md','tree/top.txt:needle top') -Sort -Paths
 T Core '-R is the same as -r' @('-R','needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/sub/note.md:needle md','tree/top.txt:needle top') -Sort -Paths
-T Core '-rl lists files only' @('-rl','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/top.txt') -Sort -Paths
+T Core '-rl lists files only (a binary match is listed too, like GNU)' @('-rl','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/sub/skip.bin','tree/top.txt') -Sort -Paths
 T Core '-rn shows line numbers' @('-rn','needle',(F 'tree')) @('tree/sub/deep.txt:1:needle deep','tree/sub/more/deeper.txt:2:needle deeper','tree/sub/note.md:1:needle md','tree/top.txt:1:needle top') -Sort -Paths
 T Core '-ri ignores case' @('-ri','NEEDLE',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/sub/note.md:needle md','tree/top.txt:needle top') -Sort -Paths
 T Core '-rh drops file names' @('-rh','needle',(F 'tree')) @('needle deep','needle deeper','needle md','needle top') -Sort -Paths
@@ -435,15 +491,15 @@ T Core '-rv hides matching lines' @('-rv','needle',(F 'tree')) @('tree/sub/more/
 T Core '-rE regex' @('-rE','needle (top|deep)',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/top.txt:needle top') -Sort -Paths
 T Core '-r on a sub folder' @('-r','needle',(F 'tree/sub')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/sub/note.md:needle md') -Sort -Paths
 T Core '-r no match prints nothing' @('-r','zzz',(F 'tree')) @() -Sort -Paths
-T Core '-r skips binary files' @('-rl','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/top.txt') -Sort -Paths
+T Core '-r -I skips binary files' @('-rlI','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/top.txt') -Sort -Paths
 T Core '-r with several roots' @('-rl','needle',(F 'tree/sub/more'),(F 'tree/top.txt')) @('tree/sub/more/deeper.txt','tree/top.txt') -Sort -Paths
 T Edge '-r given a plain file works' @('-r','needle',(F 'tree/top.txt')) @('needle top') -Paths
 
 # ----------------------------------------------------------------------
 # CORE: binary files
 # ----------------------------------------------------------------------
-T Core 'binary file (NUL early) is skipped' @('apple',(F 'binary.bin')) @() 
-T Core 'binary file skipped, text file still searched' @('-l','apple',(F 'binary.bin'),(F 'a.txt')) @('a.txt') 
+T Core 'binary file (NUL early): no lines printed' @('apple',(F 'binary.bin')) @() 
+T Core '-I: binary file skipped, text file still searched' @('-lI','apple',(F 'binary.bin'),(F 'a.txt')) @('a.txt') 
 
 # ----------------------------------------------------------------------
 # CORE: --color
@@ -682,12 +738,382 @@ T Missing '--no-messages' @('--no-messages','apple',(F 'nope.txt')) @() -Exit 2 
 T Missing '--file=PATTERNS' @(('--file=' + (F 'pats.txt')),(F 'a.txt')) @('cherry tart','date square') 
 T Missing '--version prints a version string' @('--version') @() -SkipOut -Match '(?i)grep|version|\d+\.\d+'
 
+# ----------------------------------------------------------------------
+# EXTRA: -G  POSIX basic regular expressions
+# ----------------------------------------------------------------------
+T Extra '-G dot is a wildcard' @('-G','a.b',(F 'bre.txt')) @('a+b','a(b)','a|b','a^b','a$b')
+T Extra '-G bare + is literal' @('-G','a+b',(F 'bre.txt')) @('a+b')
+T Extra '-G \+ is one-or-more' @('-G','a\+b',(F 'bre.txt')) @('ab','abab')
+T Extra '-G bare parentheses are literal' @('-G','a(b)',(F 'bre.txt')) @('a(b)')
+T Extra '-G \( \) groups' @('-G','a\(b\)',(F 'bre.txt')) @('ab','abab')
+T Extra '-G bare | is literal' @('-G','a|b',(F 'bre.txt')) @('a|b')
+T Extra '-G \| is alternation' @('-G','^ab\|^cat',(F 'bre.txt')) @('ab','abab','cat','cats')
+T Extra '-G bare braces are literal' @('-G','a{2}',(F 'bre.txt')) @('a{2}')
+T Extra '-G \{n\} is an interval' @('-G','a\{2\}',(F 'bre.txt')) @('aa')
+T Extra '-G leading * is literal' @('-G','*star',(F 'bre.txt')) @('*star')
+T Extra '-G * after a char repeats it' @('-G','x*y',(F 'bre.txt')) @('x*y')
+T Extra '-G ^ in the middle is literal' @('-G','a^b',(F 'bre.txt')) @('a^b')
+T Extra '-G $ in the middle is literal' @('-G','a$b',(F 'bre.txt')) @('a$b')
+T Extra '-G ^ and $ anchor' @('-G','^ab$',(F 'bre.txt')) @('ab')
+T Extra '-G with -w' @('-Gw','cat',(F 'bre.txt')) @('cat')
+T Extra '-G with -o and -n' @('-Gon','a\(b\)',(F 'bre.txt')) @('1:ab','2:ab','2:ab')
+T Extra '-G with -c' @('-Gc','^a',(F 'bre.txt')) @('9')
+T Extra '--basic-regexp' @('--basic-regexp','a\+b',(F 'bre.txt')) @('ab','abab')
+T Extra '-G then -E: last one wins (ERE)' @('-G','-E','a+b',(F 'bre.txt')) @('ab','abab')
+T Extra '-E then -G: last one wins (BRE)' @('-E','-G','a+b',(F 'bre.txt')) @('a+b')
+T Extra '-G then -F: last one wins (literal)' @('-G','-F','a.b',(F 'regex.txt')) @('a.b')
+T Extra '-G back-reference is rejected (exit 2)' @('-G','\(ab\)\1',(F 'bre.txt')) @() -Exit 2 -SkipOut -ErrNotEmpty
+T Extra '-G unclosed \( is rejected (exit 2)' @('-G','\(ab',(F 'bre.txt')) @() -Exit 2 -SkipOut
+T Extra '-G with -e and several patterns' @('-G','-e','^ab$','-e','^cats$',(F 'bre.txt')) @('ab','cats')
+
+# ----------------------------------------------------------------------
+# EXTRA: -NUM, context separators
+# ----------------------------------------------------------------------
+T Extra '-1 means -C 1' @('-1','L5',(F 'ctx.txt')) @('L4','L5','L6')
+T Extra '-2 means -C 2' @('-2','L5',(F 'ctx.txt')) @('L3','L4','L5','L6','L7')
+T Extra '-12 is a two-digit number' @('-12','L5',(F 'ctx.txt')) @('L1','L2','L3','L4','L5','L6','L7','L8','L9','L10')
+T Extra '-n1 (letter then digit in one cluster)' @('-n1','L5',(F 'ctx.txt')) @('4-L4','5:L5','6-L6')
+T Extra '--group-separator=SEP' @('-C','1','--group-separator=##','-E','L(2|8)$',(F 'ctx.txt')) @('L1','L2','L3','##','L7','L8','L9')
+T Extra '--group-separator SEP (two arguments)' @('-C','1','--group-separator','~~','-E','L(2|8)$',(F 'ctx.txt')) @('L1','L2','L3','~~','L7','L8','L9')
+T Extra '--group-separator= (empty) prints an empty line' @('-C','1','--group-separator=','-E','L(2|8)$',(F 'ctx.txt')) @('L1','L2','L3','','L7','L8','L9')
+T Extra '--no-group-separator' @('-C','1','--no-group-separator','-E','L(2|8)$',(F 'ctx.txt')) @('L1','L2','L3','L7','L8','L9')
+T Extra '--group-separator is not printed for one group' @('-C','1','--group-separator=##','L5',(F 'ctx.txt')) @('L4','L5','L6')
+
+# ----------------------------------------------------------------------
+# EXTRA: -T, --label, --line-buffered, -u / -U, -V
+# ----------------------------------------------------------------------
+T Extra '-nT puts a tab after the line number' @('-nT','apple',(F 'a.txt')) @("1:`tapple pie","7:`tapple, apple, apple")
+T Extra '-HT puts a tab after the file name' @('-HT','apple',(F 'b.txt')) @("b.txt:`tapple orchard")
+T Extra '-T without any prefix adds no tab' @('-T','apple',(F 'b.txt')) @('apple orchard')
+T Extra '--initial-tab' @('--initial-tab','-n','apple',(F 'b.txt')) @("5:`tapple orchard")
+T Extra '-T with -c adds no tab' @('-cT','apple',(F 'a.txt'),(F 'b.txt')) @('a.txt:2','b.txt:1')
+T Extra '--label names standard input' @('--label=foo','-H','apple') @('foo:apple pie') -Stdin "apple pie`nbanana`n"
+T Extra '--label with a separate argument' @('--label','bar','-Hn','banana') @('bar:2:banana') -Stdin "apple pie`nbanana`n"
+T Extra '--label with -c' @('--label=foo','-Hc','apple') @('foo:1') -Stdin "apple pie`nbanana`n"
+T Extra 'stdin without --label is "(standard input)"' @('-H','apple') @('(standard input):apple pie') -Stdin "apple pie`nbanana`n"
+T Extra '--line-buffered gives the same output' @('--line-buffered','apple',(F 'a.txt')) @('apple pie','apple, apple, apple')
+T Extra '--line-buffered with -n and -v' @('--line-buffered','-nv','a',(F 'b.txt')) @('6:epsilon')
+T Extra '-V prints a version and exits 0' @('-V') @() -SkipOut -Exit 0 -Match '(?i)grep'
+T Extra '-u is accepted' @('-u','apple',(F 'b.txt')) @('apple orchard') -Exit 0
+T Extra '-U is accepted' @('-U','apple',(F 'b.txt')) @('apple orchard') -Exit 0
+T Extra '-y is -i' @('-y','APPLE',(F 'a.txt')) @('apple pie','APPLE crumble','apple, apple, apple')
+T Extra '--no-ignore-case cancels an earlier -i' @('-i','--no-ignore-case','APPLE',(F 'a.txt')) @('APPLE crumble')
+T Extra '-i after --no-ignore-case wins' @('--no-ignore-case','-i','APPLE',(F 'a.txt')) @('apple pie','APPLE crumble','apple, apple, apple')
+T Extra '-bo reports the offset of each match' @('-bo','apple',(F 'a.txt')) @('0:apple','74:apple','81:apple','88:apple')
+
+# ----------------------------------------------------------------------
+# EXTRA: --exclude-from
+# ----------------------------------------------------------------------
+T Extra '--exclude-from reads globs, ignores blank lines' @('-r',('--exclude-from=' + (F 'excl.lst')),'needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper') -Sort -Paths
+T Extra '--exclude-from with a separate argument' @('-r','--exclude-from',(F 'excl.lst'),'needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper') -Sort -Paths
+T Extra '--exclude-from handles CRLF list files' @('-r',('--exclude-from=' + (F 'excl-crlf.lst')),'needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper') -Sort -Paths
+T Extra '--exclude-from combines with --exclude' @('-r',('--exclude-from=' + (F 'excl.lst')),'--exclude=deep.txt','needle',(F 'tree')) @('tree/sub/more/deeper.txt:needle deeper') -Sort -Paths
+T Extra '--exclude-from with a missing file is an error' @('-r','--exclude-from=nope.lst','needle',(F 'tree')) @() -Exit 2 -SkipOut -ErrNotEmpty
+
+# ----------------------------------------------------------------------
+# EXTRA: binary files (-I, --binary-files, "binary file matches")
+# ----------------------------------------------------------------------
+T Extra 'binary file with a match: message on stderr, nothing on stdout, exit 0' @('apple',(F 'binary.bin')) @() -Exit 0 -ErrNotEmpty -Match 'binary file matches'
+T Extra 'binary message names the file' @('apple',(F 'binary.bin')) -SkipOut -Check {
+    param($r)
+    if ($r.Stderr -notmatch 'binary\.bin: binary file matches') { "stderr was: $($r.Stderr.Trim())" }
+    if ($r.Stdout -match 'apple again') { 'a line of the binary file was printed' }
+}
+T Extra 'binary file without a match: silent, exit 1' @('zzz',(F 'binary.bin')) @() -Exit 1 -ErrEmpty
+T Extra 'binary message is printed once per file' @('apple',(F 'binary.bin')) -SkipOut -Check {
+    param($r)
+    $n = ([regex]::Matches($r.Stderr, 'binary file matches')).Count
+    if ($n -ne 1) { "message printed $n times" }
+}
+T Extra '-I skips a binary file silently' @('-I','apple',(F 'binary.bin')) @() -Exit 1 -ErrEmpty
+T Extra '--binary-files=without-match' @('--binary-files=without-match','apple',(F 'binary.bin')) @() -Exit 1 -ErrEmpty
+T Extra '--binary-files=binary' @('--binary-files=binary','apple',(F 'binary.bin')) @() -Exit 0 -Match 'binary file matches'
+T Extra '--binary-files=text searches the file as text' @('--binary-files=text','again',(F 'binary.bin')) @('apple again')
+T Extra '-a searches a binary file as text' @('-a','again',(F 'binary.bin')) @('apple again')
+T Extra '-a then -I: last one wins' @('-a','-I','again',(F 'binary.bin')) @() -Exit 1
+T Extra '-I then -a: last one wins' @('-I','-a','again',(F 'binary.bin')) @('apple again')
+T Extra '--binary-files with a bad type is an error' @('--binary-files=bogus','apple',(F 'a.txt')) @() -Exit 2 -SkipOut
+T Extra '-c still counts on a binary file' @('-c','again',(F 'binary.bin')) @('1')
+T Extra '-l lists a binary file that matches' @('-l','again',(F 'binary.bin')) @('binary.bin')
+T Extra '-q on a binary file exits 0 silently' @('-q','again',(F 'binary.bin')) @() -Exit 0 -ErrEmpty
+T Extra '-n on a binary file prints no lines' @('-n','apple',(F 'binary.bin')) @() -Exit 0 -Match 'binary file matches'
+T Extra '-r lists binary matches too (GNU behaviour)' @('-rl','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/sub/skip.bin','tree/top.txt') -Sort -Paths
+T Extra '-r with a text match and a binary match' @('-r','needle',(F 'tree')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stderr -notmatch 'skip\.bin: binary file matches') { 'no binary message for skip.bin' }
+}
+T Extra 'late NUL (after 8 KB) is still searched as text' @('apple',(F 'late-nul.bin')) @('apple start') -ErrEmpty
+
+# ----------------------------------------------------------------------
+# EXTRA: -d ACTION / --directories
+# ----------------------------------------------------------------------
+T Extra '-d skip ignores a directory silently' @('-d','skip','needle',(F 'tree')) @() -Exit 1 -ErrEmpty
+T Extra '-d read reports "Is a directory"' @('-d','read','needle',(F 'tree')) @() -Exit 2 -SkipOut -ErrNotEmpty
+T Extra '-d recurse is -r' @('-d','recurse','needle',(F 'tree')) @('tree/sub/deep.txt:needle deep','tree/sub/more/deeper.txt:needle deeper','tree/sub/note.md:needle md','tree/top.txt:needle top') -Sort -Paths
+T Extra '--directories=skip' @('--directories=skip','needle',(F 'tree')) @() -Exit 1 -ErrEmpty
+T Extra '--directories=recurse' @('--directories=recurse','-lI','needle',(F 'tree')) @('tree/sub/deep.txt','tree/sub/more/deeper.txt','tree/sub/note.md','tree/top.txt') -Sort -Paths -Exit 0
+T Extra '-d skip still searches the plain files' @('-d','skip','apple',(F 'tree'),(F 'a.txt')) @('a.txt:apple pie','a.txt:apple, apple, apple') -Exit 0 -ErrEmpty
+T Extra '-dskip glued' @('-dskip','needle',(F 'tree')) @() -Exit 1 -ErrEmpty
+T Extra '-d with a bad action is an error' @('-d','bogus','needle',(F 'tree')) @() -Exit 2 -SkipOut -ErrNotEmpty
+
+# ----------------------------------------------------------------------
+# EXTRA: -m edge cases
+# ----------------------------------------------------------------------
+T Extra '-m 0 selects nothing, exit 1' @('-m','0','apple',(F 'a.txt')) @() -Exit 1
+T Extra '-m -1 means no limit' @('-m','-1','apple',(F 'a.txt')) @('apple pie','apple, apple, apple') -Exit 0
+T Extra '-m-1 glued means no limit' @('-m-1','apple',(F 'a.txt')) @('apple pie','apple, apple, apple') -Exit 0
+T Extra '-m with a non-number is an error' @('-m','x','apple',(F 'a.txt')) @() -Exit 2 -SkipOut
+T Extra '-c -m caps the count' @('-c','-m','2','-i','apple',(F 'a.txt')) @('2')
+T Extra '-v -m counts selected (non-matching) lines' @('-v','-m','2','apple',(F 'a.txt')) @('Banana split','cherry tart') -Exit 0
+T Extra '-wx: -x wins' @('-wx','cat',(F 'words.txt')) @('cat')
+T Extra '-lv lists a file with non-matching lines' @('-lv','apple',(F 'a.txt')) @('a.txt')
+T Extra '-Lv lists nothing when every line is selected' @('-Lv','zzz',(F 'a.txt')) @() -Exit 1
+T Extra '-q with a missing file still exits 0 on a match' @('-q','apple',(F 'a.txt'),(F 'nope.txt')) @() -Exit 0
+T Extra '-q -s on a missing file: exit 2, silent' @('-q','-s','apple',(F 'nope.txt')) @() -Exit 2 -ErrEmpty
+T Extra '-A x is an error' @('-A','x','apple',(F 'a.txt')) @() -Exit 2 -SkipOut
+
+# ----------------------------------------------------------------------
+# EXTRA: --color=WHEN
+# ----------------------------------------------------------------------
+T Extra '--color=always highlights' @('--color=always','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -lt 0) { 'no ANSI escape with --color=always' }
+}
+T Extra '--color=never does not highlight' @('--color=never','apple',(F 'b.txt')) @('apple orchard') -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -ge 0) { 'ANSI escape found with --color=never' }
+}
+T Extra '--color=auto is plain when stdout is not a terminal' @('--color=auto','apple',(F 'b.txt')) @('apple orchard') -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -ge 0) { 'ANSI escape found with --color=auto' }
+}
+T Extra '--colour spelling' @('--colour=always','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -lt 0) { 'no ANSI escape with --colour=always' }
+}
+T Extra '--color=bogus is an error' @('--color=bogus','apple',(F 'b.txt')) @() -Exit 2 -SkipOut -ErrNotEmpty
+T Extra '--color default match color is 01;31' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if ($r.Stdout -notmatch [regex]::Escape("$e[01;31mapple$e[0m")) { 'match is not wrapped in ESC[01;31m ... ESC[0m' }
+}
+
+# ----------------------------------------------------------------------
+# EXTRA: GREP_COLORS / GREP_COLOR  (set in this process, inherited by the grep child)
+# ----------------------------------------------------------------------
+$env:GREP_COLORS = 'ms=01;32'
+T Extra 'GREP_COLORS ms= changes the match color' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if ($r.Stdout -notmatch [regex]::Escape("$e[01;32mapple$e[0m")) { 'match is not green (01;32)' }
+    if ($r.Stdout.Contains("$e[01;31m")) { 'default red still used' }
+}
+T Extra 'GREP_COLORS applies to -o as well' @('--color','-o','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if ($r.Stdout -notmatch [regex]::Escape("$e[01;32mapple$e[0m")) { '-o match is not green' }
+}
+T Extra 'GREP_COLORS is ignored without --color' @('apple',(F 'b.txt')) @('apple orchard') -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -ge 0) { 'ANSI escape found without --color' }
+}
+$env:GREP_COLORS = 'mt=01;34'
+T Extra 'GREP_COLORS mt= is the same as ms=' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if ($r.Stdout -notmatch [regex]::Escape("$e[01;34mapple$e[0m")) { 'match is not blue (01;34)' }
+}
+$env:GREP_COLORS = 'fn=34:ln=33:se=31'
+T Extra 'GREP_COLORS fn / ln / se color the prefix' @('--color','-Hn','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if (-not $r.Stdout.Contains("$e[34m")) { 'file name not colored 34' }
+    if (-not $r.Stdout.Contains("$e[33m5$e[0m")) { 'line number not colored 33' }
+    if (-not $r.Stdout.Contains("$e[31m:$e[0m")) { 'separator not colored 31' }
+    if ($r.Stdout.Contains("$e[35m")) { 'default file-name color still used' }
+}
+$env:GREP_COLORS = 'ms=01;32:fn=34:ln=33'
+T Extra 'GREP_COLORS several keys at once' @('--color','-Hn','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if (-not $r.Stdout.Contains("$e[01;32mapple$e[0m")) { 'ms not applied' }
+    if (-not $r.Stdout.Contains("$e[34m")) { 'fn not applied' }
+    if (-not $r.Stdout.Contains("$e[33m5$e[0m")) { 'ln not applied' }
+}
+$env:GREP_COLORS = 'ms='
+T Extra 'GREP_COLORS ms= (empty) turns match coloring off' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]27) -ge 0) { 'ANSI escape found with an empty ms=' }
+}
+$env:GREP_COLORS = 'sl=1:cx=2:ne:rv:ms=01;35'
+T Extra 'GREP_COLORS ignores sl / cx / ne / rv, keeps ms' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if (-not $r.Stdout.Contains("$e[01;35mapple$e[0m")) { 'ms after unknown keys not applied' }
+}
+Remove-Item Env:GREP_COLORS -ErrorAction SilentlyContinue
+$env:GREP_COLOR = '01;33'
+T Extra 'GREP_COLOR (deprecated) sets the match color' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if (-not $r.Stdout.Contains("$e[01;33mapple$e[0m")) { 'match is not yellow (01;33)' }
+}
+$env:GREP_COLORS = 'ms=01;36'
+T Extra 'GREP_COLORS wins over GREP_COLOR' @('--color','apple',(F 'b.txt')) -SkipOut -Check {
+    param($r)
+    $e = [char]27
+    if (-not $r.Stdout.Contains("$e[01;36mapple$e[0m")) { 'GREP_COLORS did not override GREP_COLOR' }
+}
+Remove-Item Env:GREP_COLORS -ErrorAction SilentlyContinue
+Remove-Item Env:GREP_COLOR -ErrorAction SilentlyContinue
+
+# ----------------------------------------------------------------------
+# EXTRA: -Z / --null  (NUL bytes are checked on the raw stdout)
+# ----------------------------------------------------------------------
+function Strip-Fix([string]$Text) { $Text.Replace($FixDir + '\', '').Replace($FixDir + '/', '') }
+T Extra '-lZ ends each file name with NUL' @('-lZ','apple',(F 'a.txt'),(F 'b.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = Strip-Fix $r.Stdout
+    if ($t -notmatch 'a\.txt\x00b\.txt\x00') { 'expected "a.txt<NUL>b.txt<NUL>"' }
+    if ($t -match 'a\.txt\r?\n') { 'a newline follows a file name' }
+}
+T Extra '-LZ ends each file name with NUL' @('-LZ','apple',(F 'a.txt'),(F 'noeol.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = Strip-Fix $r.Stdout
+    if ($t -notmatch 'noeol\.txt\x00') { 'expected "noeol.txt<NUL>"' }
+    if ($t -match 'a\.txt') { 'a.txt should not be listed' }
+}
+T Extra '--null is -Z' @('--null','-l','apple',(F 'a.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ((Strip-Fix $r.Stdout) -notmatch 'a\.txt\x00') { 'expected "a.txt<NUL>"' }
+}
+T Extra '-HZ puts NUL instead of : after the name' @('-HZ','apple',(F 'b.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = Strip-Fix $r.Stdout
+    if ($t -notmatch 'b\.txt\x00apple orchard') { 'expected "b.txt<NUL>apple orchard"' }
+    if ($t -match 'b\.txt:') { 'a colon follows the file name' }
+}
+T Extra '-nHZ: name, NUL, then line number with :' @('-nHZ','apple',(F 'b.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ((Strip-Fix $r.Stdout) -notmatch 'b\.txt\x005:apple orchard') { 'expected "b.txt<NUL>5:apple orchard"' }
+}
+T Extra '-cZ with several files' @('-cZ','apple',(F 'a.txt'),(F 'b.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = Strip-Fix $r.Stdout
+    if ($t -notmatch 'a\.txt\x002\r?\n') { 'expected "a.txt<NUL>2"' }
+    if ($t -notmatch 'b\.txt\x001\r?\n') { 'expected "b.txt<NUL>1"' }
+}
+T Extra '-Z with a context line uses NUL too' @('-HZ','-A','1','L5',(F 'ctx.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = Strip-Fix $r.Stdout
+    if ($t -notmatch 'ctx\.txt\x00L5') { 'selected line: expected "ctx.txt<NUL>L5"' }
+    if ($t -notmatch 'ctx\.txt\x00L6') { 'context line: expected "ctx.txt<NUL>L6"' }
+}
+T Extra '-Z without a file-name prefix prints no NUL' @('-Z','apple',(F 'b.txt')) @('apple orchard') -Check {
+    param($r)
+    if ($r.Stdout.IndexOf([char]0) -ge 0) { 'NUL byte found although no file name is printed' }
+}
+T Extra '-Z -q is silent' @('-Zq','apple',(F 'a.txt')) @() -Exit 0
+T Extra '-lZ with --color keeps NUL after the name' @('-lZ','--color','apple',(F 'a.txt')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ((Strip-Fix $r.Stdout) -notmatch 'a\.txt\x00') { 'expected "a.txt<NUL>"' }
+}
+
+# ----------------------------------------------------------------------
+# EXTRA: -z / --null-data (records end at NUL; checked on the raw stdout)
+# ----------------------------------------------------------------------
+T Extra '-z selects a NUL-terminated record' @('-z','b') -Stdin ("a`0b`0c`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'b\x00') { 'expected "b<NUL>"' }
+    if ($r.Stdout -match '[ac]\x00') { 'other records were printed' }
+}
+T Extra '--null-data is -z' @('--null-data','b') -Stdin ("a`0b`0c`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'b\x00') { 'expected "b<NUL>"' }
+}
+T Extra '-z: a record may contain newlines' @('-z','line2') -Stdin ("line1`nline2`0other`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch "line1`nline2\x00") { 'expected "line1<LF>line2<NUL>"' }
+    if ($r.Stdout -match 'other') { 'the other record was printed' }
+}
+T Extra '-z: input without a final NUL still ends a record' @('-z','three',(F 'nulrec.bin')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'three\x00') { 'expected "three<NUL>"' }
+}
+T Extra '-zc counts records, newline-terminated' @('-zc','e',(F 'nulrec.bin')) @('2')
+T Extra '-zl names the file with a newline' @('-zl','two',(F 'nulrec.bin')) @('nulrec.bin')
+T Extra '-zv selects the other records' @('-zv','b') -Stdin ("a`0b`0c`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'a\x00c\x00') { 'expected "a<NUL>c<NUL>"' }
+    if ($r.Stdout -match 'b\x00') { 'record b was printed' }
+}
+T Extra '-zo ends each match with NUL' @('-zo','ba') -Stdin ("foo bar`0baz`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'ba\x00ba\x00') { 'expected "ba<NUL>ba<NUL>"' }
+}
+T Extra '-zn prefixes the record number' @('-zn','b') -Stdin ("a`0b`0") -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch '2:b\x00') { 'expected "2:b<NUL>"' }
+}
+T Extra '-z with no match: exit 1' @('-z','zzz') -Stdin ("a`0b`0") @() -Exit 1
+T Extra '-z does not treat NUL as a binary marker' @('-z','apple',(F 'binary.bin')) -SkipOut -Exit 0 -ErrEmpty -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'apple\x00') { 'expected the record "apple"' }
+}
+T Extra '-zE regex over a record' @('-zE','^t(wo|hree)$',(F 'nulrec.bin')) -SkipOut -Exit 0 -Check {
+    param($r)
+    if ($r.Stdout -notmatch 'two\x00') { 'expected "two<NUL>"' }
+    if ($r.Stdout -notmatch 'three\x00') { 'expected "three<NUL>"' }
+}
+
+# ----------------------------------------------------------------------
+# EXTRA: --include / --exclude on command-line files match any name suffix (GNU)
+# ----------------------------------------------------------------------
+T Extra '--include=dir/file matches a suffix of a command-line file' @('--include=sub/deep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @('tree/sub/deep.txt:needle deep') -Paths -Exit 0
+T Extra '--exclude=dir/file skips a command-line file by suffix' @('--exclude=sub/deep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @('tree/top.txt:needle top') -Paths -Exit 0
+T Extra '--include with a suffix that does not match' @('--include=other/deep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @() -Exit 1
+T Extra '--exclude=*/deep.txt (wildcard before the slash)' @('--exclude=*/deep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @('tree/top.txt:needle top') -Paths -Exit 0
+T Extra '--include=deep.txt still matches the base name' @('--include=deep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @('tree/sub/deep.txt:needle deep') -Paths -Exit 0
+T Extra '--exclude=eep.txt does not match mid-name' @('--exclude=eep.txt','needle',(F 'tree/sub/deep.txt'),(F 'tree/top.txt')) @('tree/sub/deep.txt:needle deep','tree/top.txt:needle top') -Paths -Exit 0
+
+# ----------------------------------------------------------------------
+# EXTRA: literal search stress (first-byte skipping, memchr)
+# ----------------------------------------------------------------------
+T Extra 'first byte repeated before the match' @('-o','aab') -Stdin "aaaaaaab`n" @('aab')
+T Extra 'first byte repeated, no match' @('aab') -Stdin "aaaaaaaa`n" @() -Exit 1
+T Extra 'match at the very end of the line' @('-o','xyz') -Stdin "xxxxxxxyz`n" @('xyz')
+T Extra 'match at the very start of the line' @('-o','xyz') -Stdin "xyzxxxx`n" @('xyz')
+T Extra 'one-byte pattern, several matches' @('-o','a') -Stdin "banana`n" @('a','a','a')
+T Extra 'pattern longer than the line' @('abcdef') -Stdin "abc`n" @() -Exit 1
+T Extra 'needle at the end of a 100 KB line' @('-c','needle',(F 'long.txt')) @('1')
+T Extra '-i with a repeated first byte' @('-io','AAB') -Stdin "aaaAaaB`n" @('aaB')
+T Extra 'several patterns share a first byte' @('-o','-e','abc','-e','abd') -Stdin "ababdabc`n" @('abd','abc')
+T Extra 'overlapping candidates are not skipped' @('-o','abab') -Stdin "abababab`n" @('abab','abab')
+
+# ----------------------------------------------------------------------
+# EXTRA: usage text mentions the new options
+# ----------------------------------------------------------------------
+T Extra '--help mentions -G, -Z, -T, --label' @('--help') -SkipOut -Exit 0 -Check {
+    param($r)
+    $t = $r.Stdout + $r.Stderr
+    foreach ($w in '-G','-Z','-z','-T','--label','--group-separator','--exclude-from','--line-buffered','-d ACTION','GREP_COLORS') {
+        if (-not $t.Contains($w)) { "usage text does not mention $w" }
+    }
+}
+
+# ----------------------------------------------------------------------
+# MISSING (still): features that are not implemented yet
+# ----------------------------------------------------------------------
+T Missing '-G back-reference \1' @('-G','\(a\)\1',(F 'regex.txt')) @('aaa')
+T Missing '-D skip devices' @('-D','skip','apple',(F 'a.txt')) @('apple pie','apple, apple, apple') -Exit 0
+T Missing '-P lazy quantifier' @('-oP','a.*?c') @('abc','abc') -Stdin "abcabc`n"
+
 # ---------------------------------------------------------------- summary
 if ($List) { return }
 $clock.Stop()
 Write-Host ''
 Write-Host ('=' * 64)
-foreach ($tn in 'Core','Edge','Exit','Missing') {
+foreach ($tn in 'Core','Edge','Exit','Extra','Missing') {
     $rs = @($script:Results | Where-Object { $_.Tier -eq $tn })
     if ($rs.Count -eq 0) { continue }
     $pass = @($rs | Where-Object { $_.Status -eq 'PASS' }).Count

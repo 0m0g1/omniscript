@@ -539,6 +539,15 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 if (leftTyped) leftTyped->setType(litType);
                 if (rightTyped) rightTyped->setType(litType);
             } else if (isShift || (rightIsLit && !leftIsLit)) {
+                // `1 << i`: an untyped integer literal on the left of a shift has the smallest-fit rootType
+                // (Int8 for 1), and a shift takes its left operand's type, so the shift ran in 8 bits:
+                // `1 << 8` or more is poison in LLVM (the optimizer may delete the loop exit that depends
+                // on it) and `1 << 7` sign-extended to 0xFFFFFF80. Promote it to int, as C does. A preset
+                // context type (`type`) already decided leftType above, so this only fires without one.
+                if (isShift && leftIsLit && !type && std::dynamic_pointer_cast<IntegerLiteral>(left)) {
+                    leftType = Type::createPrimitiveType(Kind::Int32);
+                    if (leftTyped) leftTyped->setType(leftType);
+                }
                 type = leftType;
                 if (rightIsLit) {
                     if (rightTyped) rightTyped->setType(leftType);
