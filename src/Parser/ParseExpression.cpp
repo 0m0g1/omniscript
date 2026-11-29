@@ -27,6 +27,9 @@ extern bool g_deferAssignmentToUnary;  // defined in ParseIdentifiers.cpp
 // span, so every type error reported by ASTBinaryExpression::express printed without a file/line.
 static std::shared_ptr<Statement> makeBinary(const std::shared_ptr<Statement>& l, const Token& opTok,
                                              const std::shared_ptr<Statement>& r) {
+    // A missing operand means the parser already reported a syntax error; propagate it instead of building a
+    // node whose operands are null (every later pass dereferences them).
+    if (!l || !r) return nullptr;
     auto node = std::make_shared<ASTBinaryExpression>(l, opTok, r);
     node->setSpan(FileSpan(opTok.getLine(), opTok.getColumn(),
                            opTok.getLine(), opTok.getColumn() + std::max<size_t>(1, opTok.getValue().size()) - 1,
@@ -57,6 +60,7 @@ std::shared_ptr<Statement> Parser::parseTernaryExpression() {
         std::shared_ptr<Statement> truthy = parseExpression();
         eat(TokenTypes::Colon);
         std::shared_ptr<Statement> falsey = parseExpression();
+        if (!condition || !truthy || !falsey) return nullptr;
         auto ternary = std::make_shared<ASTTernaryExpression>(condition, truthy, falsey);
         ternary->setSpan(FileSpan(qTok.getLine(), qTok.getColumn(), qTok.getLine(), qTok.getColumn(), qTok.getFilePath()));
         return ternary;
@@ -202,6 +206,7 @@ std::shared_ptr<Statement> Parser::parseUnaryExpression() {
         }
         auto operand = parseUnaryExpression();
         g_deferAssignmentToUnary = false;
+        if (!operand) return nullptr;   // syntax error already reported; the code below dereferences operand
 
         // `*p = v;`, `*p += v;` ... -> store through the pointer.
         if (op == TokenTypes::Multiply && operand &&
@@ -256,6 +261,7 @@ std::shared_ptr<Statement> Parser::parseUnaryExpression() {
            currentToken.getType() == TokenTypes::Decrement) {
         TokenTypes op = currentToken.getType();
         eat(op);
+        if (!expr) return nullptr;
         expr = std::make_shared<ASTUnaryExpression>(op, expr, ASTUnaryExpression::Position::Postfix);
     }
 
@@ -273,6 +279,7 @@ std::shared_ptr<Statement> Parser::parseAs() {
         // so term() sees it as a multiplication.
         std::vector<std::string> typeToCastTo = parseType();
         std::shared_ptr<Type> type = resolveType(typeToCastTo);
+        if (!expr) continue;   // keep consuming the `as T` so the parser makes progress; the error is already reported
         expr = std::make_shared<ASTCast>(expr, type);
     }
 
@@ -493,7 +500,16 @@ std::shared_ptr<Statement> Parser::factor() {
     } 
     
     else if (currentToken.getType() == TokenTypes::Character) {
-        char32_t value = currentToken.getU32Value()[0]; 
+        // `''` has no character: indexing [0] of the empty value was undefined behaviour.
+        const auto charValue = currentToken.getU32Value();
+        char32_t value = 0;
+        if (charValue.empty()) {
+            console.reportError(Console::SYNTAX_ERROR, "Empty character literal.",
+                FileSpan(currentToken.getLine(), currentToken.getColumn(),
+                         currentToken.getLine(), currentToken.getColumn(), currentToken.getFilePath()));
+        } else {
+            value = charValue[0];
+        }
         eat(TokenTypes::Character);
         left = std::make_shared<CharacterLiteral>(value);
     }

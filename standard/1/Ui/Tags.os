@@ -83,7 +83,10 @@ function tagLookup(name: char*, r: TagRow*) => bool {
     // ---- forms: controls ----
     else if (inList(name, "input")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_INPUT, CK_TEXT); }
     else if (inList(name, "textarea")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_TEXTAREA, CK_TEXTAREA); }  // NEXT: multi-line
-    else if (inList(name, "button")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_BUTTON, CK_BUTTON); }
+    else if (inList(name, "button")) {   // a styled box, not a Pen2D widget: Paint draws it, so every CSS property applies
+        tagSet(r, NK_BOX, DP_INLINE_BLOCK, SP_BUTTON, CK_BUTTON);
+        r.bg = 0x3A3A46FF; r.color = 0xE8E8F0FF; r.padPx = 8.0; r.ta = TA_CENTER; r.taSet = true;
+    }
     else if (inList(name, "select")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_SELECT, CK_SELECT); }       // NEXT: popup list
     else if (inList(name, "progress")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_PROGRESS, CK_PROGRESS); }
     else if (inList(name, "meter")) { tagSet(r, NK_CONTROL, DP_INLINE_BLOCK, SP_METER, CK_METER); }

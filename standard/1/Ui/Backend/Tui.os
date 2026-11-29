@@ -8,6 +8,16 @@
 // list markers use markerText(). Images are skipped. Widgets are drawn by Paint as plain text (see Painter.paintControl).
 // NEXT: keyboard input -> Ui events (Tab order, Enter, arrows), mouse reporting, cursor placement for focused inputs.
 
+// `over` (0xRRGGBBAA, any alpha) composited on the opaque colour `under`; the result is opaque
+function tuiBlend(under: u32, over: u32) => u32 {
+    let a: int = (over & 255) as int;
+    let na: int = 255 - a;
+    let r: int = (((over >> 24) & 255) as int * a + ((under >> 24) & 255) as int * na) / 255;
+    let g: int = (((over >> 16) & 255) as int * a + ((under >> 16) & 255) as int * na) / 255;
+    let b: int = (((over >> 8) & 255) as int * a + ((under >> 8) & 255) as int * na) / 255;
+    return ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 255;
+}
+
 struct TuiBackend {
     cols: int = 0; rows: int = 0;
     ch: char* = nullptr; fg: u32* = nullptr; bg: u32* = nullptr; at: char* = nullptr;
@@ -37,13 +47,16 @@ struct TuiBackend {
     }
 
     cell(col: int, row: int, c: int, fgc: u32, attr: int) => void {
-        if (col >= this.cx0 && col < this.cx1 && row >= this.cy0 && row < this.cy1) {
+        if ((fgc & 255) != 0 && col >= this.cx0 && col < this.cx1 && row >= this.cy0 && row < this.cy1) {
             let i: int = row * this.cols + col;
-            this.ch[i] = c as char; this.fg[i] = fgc; this.at[i] = attr as char;
+            this.ch[i] = c as char; this.fg[i] = tuiBlend(this.bg[i], fgc); this.at[i] = attr as char;
         }
     }
 
+    // opaque fills replace the cell; translucent ones (shadows, tints, selection) blend and keep the character
     fillCells(x0: int, y0: int, x1: int, y1: int, color: u32) => void {
+        let a: int = (color & 255) as int;
+        if (a == 0) return;
         let r: int = maxI(y0, this.cy0);
         let rEnd: int = minI(y1, this.cy1);
         while (r < rEnd) {
@@ -51,7 +64,8 @@ struct TuiBackend {
             let cEnd: int = minI(x1, this.cx1);
             while (c < cEnd) {
                 let i: int = r * this.cols + c;
-                this.bg[i] = color; this.ch[i] = 32 as char; this.at[i] = 0 as char;
+                if (a == 255) { this.bg[i] = color; this.ch[i] = 32 as char; this.at[i] = 0 as char; }
+                else { this.bg[i] = tuiBlend(this.bg[i], color); this.fg[i] = tuiBlend(this.fg[i], color); }
                 c = c + 1;
             }
             r = r + 1;

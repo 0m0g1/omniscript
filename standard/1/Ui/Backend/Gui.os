@@ -81,7 +81,7 @@ struct GuiBackend {
                 this.pen.popClip();
             }
             else if (c.op == CM_IMAGE) {
-                this.pen.image(c.tfrom, c.x, c.y, c.w, c.h);
+                this.pen.imageTinted(c.tfrom, c.x, c.y, c.w, c.h, c.color);   // color carries opacity
             }
             i = i + 1;
         }

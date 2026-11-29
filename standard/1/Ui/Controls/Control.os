@@ -21,8 +21,83 @@ function ctlCaption(n: Node*) => char* {
     return r;
 }
 
+// ---- native text input (drawn and edited by Ui; off by default while it is being built) ----
+// Done: display, placeholder, focus, typing, caret keys, Enter. Not yet: mouse caret placement, selection,
+// clipboard, Tab order, textarea (still a Pen2D widget).
+let gNativeInput: bool = false;
+let NI_CAP: int = 1024;               // buffer size, including the NUL
+
+function uiSetNativeInput(on: bool) => void { gNativeInput = on; }
+
+function niIs(n: Node*) => bool {
+    if (!gNativeInput || n == nullptr) return false;
+    return n.kind == NK_CONTROL && (n.ctl == CK_TEXT || n.ctl == CK_STUB);
+}
+
+// Make n.text the node's fixed edit buffer and return it. The buffer lives as long as the node, so pointers held by
+// queued events never dangle. setValue() replaces n.text; the next edit copies the new value back in.
+function niBuffer(n: Node*) => char* {
+    if (n.edBuf == nullptr) {
+        n.edBuf = CMem.malloc(NI_CAP as u64) as char*;
+        n.edBuf[0] = 0 as char;
+    }
+    if (n.text != n.edBuf) {
+        let i: int = 0;
+        if (n.text != nullptr) {
+            while (i < NI_CAP - 1 && n.text[i] as int != 0) { n.edBuf[i] = n.text[i]; i = i + 1; }
+        }
+        n.edBuf[i] = 0 as char;
+        if (n.ownsText) strFree(n.text);
+        n.ownsText = false;
+        n.text = n.edBuf;
+    }
+    return n.edBuf;
+}
+
+function niClampCaret(n: Node*) => void {
+    let len: int = 0;
+    if (n.text != nullptr) len = strLen(n.text);
+    if (n.caret > len) n.caret = len;
+    if (n.caret < 0) n.caret = 0;
+}
+
+// insert one printable ASCII char at the caret; false when the buffer is full
+function niInsert(n: Node*, ch: char) => bool {
+    let s: char* = niBuffer(n);
+    niClampCaret(n);
+    let len: int = strLen(s);
+    if (len >= NI_CAP - 1) return false;
+    let i: int = len;
+    while (i >= n.caret) { s[i + 1] = s[i]; i = i - 1; }
+    s[n.caret] = ch;
+    n.caret = n.caret + 1;
+    return true;
+}
+
+// remove the char at index at; false when there is none
+function niErase(n: Node*, at: int) => bool {
+    let s: char* = niBuffer(n);
+    let len: int = strLen(s);
+    if (at < 0 || at >= len) return false;
+    let i: int = at;
+    while (i < len) { s[i] = s[i + 1]; i = i + 1; }
+    return true;
+}
+
+// password display: one '*' per char, in a second per-node buffer
+function niMask(n: Node*, len: int) => char* {
+    if (n.edMask == nullptr) n.edMask = CMem.malloc(NI_CAP as u64) as char*;
+    let k: int = len;
+    if (k > NI_CAP - 1) k = NI_CAP - 1;
+    let i: int = 0;
+    while (i < k) { n.edMask[i] = 42 as char; i = i + 1; }
+    n.edMask[k] = 0 as char;
+    return n.edMask;
+}
+
 function ctlWidgetKind(n: Node*) => int {
     let k: int = 0 - 1;
+    if (niIs(n)) return k;                          // no widget
     if (n.kind == NK_CONTROL) {
         if (n.ctl == CK_BUTTON || n.ctl == CK_SELECT) k = C.WK_BUTTON;
         else if (n.ctl == CK_TEXT || n.ctl == CK_TEXTAREA || n.ctl == CK_STUB) k = C.WK_TEXTBOX;
@@ -250,14 +325,25 @@ function selectCommit(n: Node*, i: int) => bool {
     return diff;
 }
 
+// Destroy a node's widget. A text box owns its buffer and n.text may point into it, so copy the text first.
+function ctlDropWidget(n: Node*) => void {
+    if (n.wd == nullptr) return;
+    if (n.wd.kind == C.WK_TEXTBOX && n.text == n.wd.text && n.text != nullptr) {
+        n.text = strDup(n.wd.text);
+        n.ownsText = true;
+    }
+    n.wpen.destroyWidget(n.wd);
+    n.wd = nullptr;
+}
+
 function ctlEnsure(n: Node*, pen: C.Pen2D*) => void {
     if (n.kind != NK_CONTROL) return;
     let k: int = ctlWidgetKind(n);
     if (k < 0) {
-        if (n.wd != nullptr) { n.wpen.destroyWidget(n.wd); n.wd = nullptr; }
+        ctlDropWidget(n);
         return;
     }
-    if (n.wd != nullptr && n.wd.kind != k) { n.wpen.destroyWidget(n.wd); n.wd = nullptr; n.valueDirty = true; }
+    if (n.wd != nullptr && n.wd.kind != k) { ctlDropWidget(n); n.valueDirty = true; }
     if (n.wd == nullptr) {
         if (k == C.WK_BUTTON) n.wd = pen.createButton("", 0.0, 0.0, 10.0, 10.0);
         else if (k == C.WK_TEXTBOX) n.wd = pen.createTextBox(0.0, 0.0, 10.0);

@@ -9,7 +9,7 @@
 //   Inline flow: consecutive inline-level children of a block form a run; text is broken into lines with
 //   white-space handling, atomic inline boxes (inline-block, controls, replaced) sit on the line, text-align applied.
 // Known gaps (NEXT): margin collapsing between parent and first/last child, floats, % heights, colspan/rowspan,
-// word breaking of over-long words, justify, inline-element padding/borders, grid.
+// word breaking of over-long words, justify, inline-element padding/borders.
 
 // one atomic inline box on the current line (kept typed, so no void* -> Node* cast is needed)
 struct AtomRef { node: Node* = nullptr; next: AtomRef* = nullptr; }
@@ -191,27 +191,6 @@ struct Layout {
         return (best as float) * this.adv(n.st.fontPx);
     }
 
-    // widest child minimum (content box); flex / grid / tables are approximated the same way
-    minPref(n: Node*) => float {
-        if (n.kind == NK_CONTROL || n.kind == NK_REPLACED) { this.intrinsic(n); return this.iw; }
-        if (n.kind == NK_TEXT) return this.textMin(n);
-        let best: float = 0.0;
-        let c: Node* = n.first;
-        while (c != nullptr) {
-            if (this.inFlow(c)) {
-                let st: Style* = &c.st;
-                let hp: float = this.resolve(&st.pl, 0.0, 0.0) + this.resolve(&st.pr, 0.0, 0.0) + st.bl + st.br;
-                let mg: float = this.resolve(&st.ml, 0.0, 0.0) + this.resolve(&st.mr, 0.0, 0.0);
-                let w: float = 0.0;
-                if (st.width.u == LU_PX) { w = st.width.v; if (st.boxSizing == 0) w = w + hp; }
-                else { w = this.minPref(c) + hp; }
-                best = maxF(best, w + mg);
-            }
-            c = c.next;
-        }
-        return best;
-    }
-
     prefW(n: Node*) => float {
         if (n.kind == NK_CONTROL || n.kind == NK_REPLACED) { this.intrinsic(n); return this.iw; }
         if (n.kind == NK_TEXT) return this.textPref(n);
@@ -241,6 +220,23 @@ struct Layout {
         else if (st.wkw == 1 && st.width.u == LU_AUTO) { w = this.minPref(c) + hp; }
         else { w = this.prefW(c) + hp; }
         return w + mg;
+    }
+
+    // A box button centres its content vertically when it is taller than that content (browser behaviour).
+    // display:flex / grid buttons are left to their own alignment properties.
+    centerButton(n: Node*, spare: float) => void {
+        if (n.kind != NK_BOX || n.row.spec != SP_BUTTON) return;
+        if (n.st.display == DP_FLEX || n.st.display == DP_GRID || spare <= 0.0) return;
+        let shift: float = spare * 0.5;
+        if (this.m.unit < 0.5) {                          // terminal: whole cells only
+            let cells: int = (shift / this.m.cellH) as int;
+            shift = (cells as float) * this.m.cellH;
+        }
+        let c: Node* = n.first;
+        while (c != nullptr) {
+            if (this.inFlow(c)) this.translate(c, 0.0, shift);
+            c = c.next;
+        }
     }
 
     // ---- the box ----
@@ -353,6 +349,7 @@ struct Layout {
             if (st.minH.u == LU_PX) { let mnh: float = st.minH.v; if (st.boxSizing == 0) mnh = mnh + vpad; if (hh < mnh) hh = mnh; }
         }
         b.h = hh; b.ch = maxF(hh - vpad, 0.0); b.contentH = chh;
+        this.centerButton(n, b.ch - chh);
 
         // positioned descendants, then the relative offset (which moves the whole subtree, abs kids included)
         if (st.position != PS_STATIC || n == this.rootNode) this.layoutAbsKids(n, n);

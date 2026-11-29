@@ -33,4 +33,10 @@ extern "dependencies/glfw/glfw-3.4/bin/lib-mingw-w64/glfw3.dll" {
     fn glfwGetRequiredInstanceExtensions(n: u32*) => char**;
     fn glfwCreateWindowSurface(inst: void*, w: void*, alloc: void*, surf: u64*) => int;
     fn glfwGetWindowPos(w: void*, x: int*, y: int*) => void;
+    fn glfwSetWindowPos(w: void*, x: int, y: int) => void;
+    fn glfwSetWindowAttrib(w: void*, attrib: int, value: int) => void;   // e.g. GLFW_DECORATED 0x20005
+    fn glfwGetWindowAttrib(w: void*, attrib: int) => int;                // e.g. GLFW_MAXIMIZED 0x20008
+    fn glfwIconifyWindow(w: void*) => void;
+    fn glfwMaximizeWindow(w: void*) => void;
+    fn glfwRestoreWindow(w: void*) => void;
 }

@@ -73,16 +73,31 @@
         wd.scrollX = snap(wd.scrollX);
     }
 
+    // Replace the in-app clipboard with a fresh buffer of exactly n chars + NUL. Its size must not be assumed:
+    // Ui's page-text copy (Events.copySelection) also replaces this.clip, with a buffer sized to its own text.
+    clipAssign(src: char*, n: int) => void {
+        let buf: char* = CMem.malloc((n + 1) as u64) as char*;
+        let i: int = 0;
+        while (i < n) { buf[i] = src[i]; i = i + 1; }
+        buf[n] = 0 as char;
+        if (this.clip != nullptr) CMem.free(this.clip as void*);
+        this.clip = buf; this.clipLen = n;
+    }
+
     clipSet(wd: Widget*) => void {
-        if (this.clip == nullptr) {
-            this.clip = CMem.malloc(TEXTBOX_CAP as u64) as char*;
-            CMem.memset(this.clip as void*, 0, TEXTBOX_CAP as u64);
-        }
         let a: int = imin(wd.cur, wd.anc); let b: int = imax(wd.cur, wd.anc);
-        let i: int = a;
-        while (i < b) { this.clip[i - a] = wd.text[i]; i = i + 1; }
-        this.clip[b - a] = 0 as char;
-        this.clipLen = b - a;
+        this.clipAssign(&wd.text[a], b - a);
+        if (this.h != nullptr) G.glfwSetClipboardString(this.h, this.clip);        // and the OS clipboard
+    }
+
+    // OS clipboard -> in-app clipboard. Keeps the old contents when the OS has no text (or there is no window).
+    clipPull() => void {
+        if (this.h == nullptr) return;
+        let s: char* = G.glfwGetClipboardString(this.h) as char*;        // owned by GLFW: copy, never free
+        if (s == nullptr) return;
+        let n: int = 0;
+        while (s[n] as int != 0) n = n + 1;
+        this.clipAssign(s, n);
     }
 
     tbPress(wd: Widget*) => void {
@@ -114,6 +129,7 @@
             this.clipSet(wd);
             if (this.inp.cut) { this.tbDeleteSel(wd); edited = true; }
         }
+        if (this.inp.paste) this.clipPull();
         if (this.inp.paste && this.clip != nullptr && this.clipLen > 0) {
             this.tbDeleteSel(wd);
             let pi: int = 0;

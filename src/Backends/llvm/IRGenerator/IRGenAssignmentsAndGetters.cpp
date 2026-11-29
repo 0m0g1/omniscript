@@ -2,6 +2,12 @@
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/WindowsAPILLVMResolver.h>
+#include <omniscript/Statements/Statement.h>
+#include <omniscript/Statements/AccessStatements.h>
+#include <omniscript/Statements/CallableStatement.h>
+#include <omniscript/Expressions/CallableExpression.h>
+#include <omniscript/Expressions/ClassExpression.h>
+#include <omniscript/Types/DerivedTypes.h>
 
 namespace Omniscript {
 
@@ -230,6 +236,78 @@ llvm::Value* IRGenerator::assignVariable(
         return existingVar;
     }
 
+    // --- Struct field defaults for `let r: R;` ---
+    // A declaration with no initializer used to be zero-filled, which silently dropped every declared field
+    // default (`struct R { result: char* = ""; }` left `result` NULL, while `let r = R();` gave it ""). A struct
+    // without a constructor is now initialised with the same default values `R()` produces.
+    // Classes and structs with a constructor keep their existing behaviour.
+    // The front end turns `let r: R;` into `let r: R = <null of type R>`, so the "no initializer" case arrives
+    // with a NullExpression value rather than none. Treat that as no initializer, otherwise the defaults below
+    // never apply to a parsed declaration (and the null constant is stored over them afterwards).
+    const bool implicitNullInit = statement->getValue() &&
+        std::dynamic_pointer_cast<NullExpression>(statement->getValue()) != nullptr;
+    // A named struct type with no constructor and that is not a class: the case where field defaults are the
+    // whole initialisation.
+    auto isPlainStruct = [&]() -> bool {
+        auto* st = type ? llvm::dyn_cast<llvm::StructType>(type) : nullptr;
+        if (!st || !st->hasName() || st->isOpaque() || st->getNumElements() == 0) return false;   // unnamed = Nullable<T>
+        auto omni = statement->getType();
+        if (!omni || omni->isPointer() || omni->isNullable()) return false;
+        auto udt = std::dynamic_pointer_cast<UserDefinedType>(omni);
+        if (!udt) return false;
+        // This used to test `omni->getKind() != Kind::Struct`. A user type does not necessarily report
+        // Kind::Struct (the trace showed defaultsApply=0 for a plain `struct R` with no constructor), so classes
+        // are excluded by symbol instead, trying the same spellings as the front end (alias-qualified, bare).
+        std::vector<std::string> names{udt->name};
+        const size_t dot = udt->name.rfind('.');
+        if (dot != std::string::npos) names.push_back(udt->name.substr(dot + 1));
+        for (const auto& n : names) {
+            if (std::dynamic_pointer_cast<ClassExpression>(scope->get(n))) return false;   // classes: unchanged
+            if (!scope->getOverloads(n + ".constructor").empty()) return false;            // constructor initialises it
+        }
+        return true;
+    };
+    auto structDefaultsApply = [&]() -> bool {
+        if ((statement->getValue() && !implicitNullInit) || statement->isExtern || statement->isReassignment) return false;
+        return isPlainStruct();
+    };
+    // The default value of every field, in field order (the same list `R()` is built from). Returns false when
+    // it cannot be computed or when every default is null/zero (the zero fill is already right then).
+    auto collectStructDefaults = [&](std::vector<llvm::Value*>& out) -> bool {
+        out.clear();
+        auto* st = llvm::cast<llvm::StructType>(type);
+        auto udt = std::dynamic_pointer_cast<UserDefinedType>(statement->getType());
+        std::vector<std::shared_ptr<Statement>> noArgs;
+        auto callExpr = std::dynamic_pointer_cast<CallExpression>(std::make_shared<Call>(udt->name, noArgs)->express(scope));
+        if (!callExpr || callExpr->members.size() != st->getNumElements()) return false;
+        for (const auto& m : callExpr->members) {
+            if (!m || !m->value) return false;
+            llvm::Value* v = codegen(m->value, scope);
+            if (!v) return false;
+            out.push_back(v);
+        }
+        bool anyNonZero = false;
+        for (llvm::Value* v : out) {
+            auto* c = llvm::dyn_cast<llvm::Constant>(v);
+            if (!c || !c->isNullValue()) anyNonZero = true;
+        }
+        return anyNonZero;
+    };
+    // Converts a default value to the field's LLVM type the way createStructInstance does for field initialisers.
+    auto fitToField = [&](llvm::Value* v, llvm::Type* expected) -> llvm::Value* {
+        if (v->getType()->isPointerTy() && !expected->isPointerTy()) {
+            v = Builder->CreateLoad(expected, v);   // aggregates evaluate to their address
+        }
+        if (v->getType() != expected) {
+            llvm::Type* from = v->getType();
+            if (from->isFloatingPointTy() && expected->isFloatingPointTy()) v = Builder->CreateFPCast(v, expected);
+            else if (from->isIntegerTy() && expected->isIntegerTy()) v = Builder->CreateIntCast(v, expected, from->getIntegerBitWidth() != 1);
+            else if (from->isIntegerTy() && expected->isFloatingPointTy()) v = Builder->CreateSIToFP(v, expected);
+            else if (from->isFloatingPointTy() && expected->isIntegerTy()) v = Builder->CreateFPToSI(v, expected);
+        }
+        return v->getType() == expected ? v : nullptr;
+    };
+
     // --- GLOBAL VARIABLE HANDLING ---
     if (isGlobal) {
         llvm::Constant* initVal = llvm::Constant::getNullValue(type);
@@ -243,8 +321,96 @@ llvm::Value* IRGenerator::assignVariable(
             name
         );
 
-        // If value is specified and not a constant, add runtime initializer
-        if (statement->getValue()) {
+        // No initializer: apply the struct's field defaults (constant initializer when every default is a
+        // constant, otherwise stores in the global-init function, like a non-constant initializer below).
+        const bool globalDefaultsApplied = structDefaultsApply();
+        if (globalDefaultsApplied) {
+            llvm::Function* initFunc = getOrCreateGlobalInitFunction();
+            llvm::BasicBlock* curBlock = Builder->GetInsertBlock();
+            const bool inInit = curBlock && curBlock->getParent() == initFunc;
+            llvm::IRBuilder<>::InsertPoint savedIP;
+            if (!inInit) {
+                savedIP = Builder->saveIP();
+                llvm::BasicBlock& entryBlock = initFunc->getEntryBlock();
+                Builder->SetInsertPoint(&entryBlock, entryBlock.begin());
+            }
+            std::vector<llvm::Value*> defaults;
+            if (collectStructDefaults(defaults)) {
+                auto* st = llvm::cast<llvm::StructType>(type);
+                bool allConst = true;
+                std::vector<llvm::Constant*> consts;
+                for (unsigned i = 0; i < defaults.size(); ++i) {
+                    auto* c = llvm::dyn_cast<llvm::Constant>(defaults[i]);
+                    if (!c || c->getType() != st->getElementType(i)) { allConst = false; break; }
+                    consts.push_back(c);
+                }
+                if (allConst) {
+                    gVar->setInitializer(llvm::ConstantStruct::get(st, consts));
+                } else {
+                    for (unsigned i = 0; i < defaults.size(); ++i) {
+                        llvm::Value* v = fitToField(defaults[i], st->getElementType(i));
+                        if (!v) continue;   // incompatible default: leave this field zero
+                        Builder->CreateStore(v, Builder->CreateStructGEP(st, gVar, i));
+                    }
+                }
+            }
+            if (!inInit) Builder->restoreIP(savedIP);
+        }
+
+        // `let g: R = R();` / `R(args)` on a plain struct: the call's members are the field values (the declared
+        // defaults for the ones not given). Lowering the call itself creates the instance inside the current
+        // function (an alloca) and loads it into the global, which left the global zero when another function read it.
+        // Use the member values as the global's initializer instead.
+        bool explicitStructHandled = false;
+        if (!globalDefaultsApplied && !implicitNullInit && !statement->isExtern && !statement->isReassignment) {
+            auto ce = std::dynamic_pointer_cast<CallExpression>(statement->getValue());
+            auto* st = type ? llvm::dyn_cast<llvm::StructType>(type) : nullptr;
+            if (ce && st && st->hasName() && !st->isOpaque() &&
+                ce->members.size() == st->getNumElements() && isPlainStruct()) {
+                llvm::Function* initFunc = getOrCreateGlobalInitFunction();
+                llvm::BasicBlock* curBlock = Builder->GetInsertBlock();
+                const bool inInit = curBlock && curBlock->getParent() == initFunc;
+                llvm::IRBuilder<>::InsertPoint savedIP;
+                if (!inInit) {
+                    savedIP = Builder->saveIP();
+                    llvm::BasicBlock& entryBlock = initFunc->getEntryBlock();
+                    Builder->SetInsertPoint(&entryBlock, entryBlock.begin());
+                }
+                std::vector<llvm::Value*> vals;
+                bool ok = true;
+                for (const auto& m : ce->members) {
+                    if (!m || !m->value) { ok = false; break; }
+                    llvm::Value* v = codegen(m->value, scope);
+                    if (!v) { ok = false; break; }
+                    vals.push_back(v);
+                }
+                if (ok) {
+                    bool allConst = true;
+                    std::vector<llvm::Constant*> consts;
+                    for (unsigned i = 0; i < vals.size(); ++i) {
+                        auto* c = llvm::dyn_cast<llvm::Constant>(vals[i]);
+                        if (!c || c->getType() != st->getElementType(i)) { allConst = false; break; }
+                        consts.push_back(c);
+                    }
+                    if (allConst) {
+                        gVar->setInitializer(llvm::ConstantStruct::get(st, consts));
+                    } else {
+                        for (unsigned i = 0; i < vals.size(); ++i) {
+                            llvm::Value* v = fitToField(vals[i], st->getElementType(i));
+                            if (!v) continue;
+                            Builder->CreateStore(v, Builder->CreateStructGEP(st, gVar, i));
+                        }
+                    }
+                    explicitStructHandled = true;
+                }
+                if (!inInit) Builder->restoreIP(savedIP);
+            }
+        }
+
+        // If value is specified and not a constant, add runtime initializer. An implicit `= null` on a struct
+        // whose defaults were applied above must not overwrite them with the zero constant, and an explicit
+        // struct call handled above is already initialised.
+        if (statement->getValue() && !(globalDefaultsApplied && implicitNullInit) && !explicitStructHandled) {
             if (type->isArrayTy()) {
                 if (auto arrayLit = std::dynamic_pointer_cast<FixedArrayExpression>(statement->getValue())) {
                     llvm::ArrayType* arrayType = llvm::cast<llvm::ArrayType>(type);
@@ -464,6 +630,17 @@ llvm::Value* IRGenerator::assignVariable(
     } else {
         llvm::Value* zeroInit = llvm::Constant::getNullValue(type);
         Builder->CreateStore(zeroInit, alloca);
+
+        // `let r: R;` of a struct with field defaults: store them over the zero fill.
+        std::vector<llvm::Value*> defaults;
+        if (structDefaultsApply() && collectStructDefaults(defaults)) {
+            auto* st = llvm::cast<llvm::StructType>(type);
+            for (unsigned i = 0; i < defaults.size(); ++i) {
+                llvm::Value* v = fitToField(defaults[i], st->getElementType(i));
+                if (!v) continue;   // incompatible default: leave this field zero
+                Builder->CreateStore(v, Builder->CreateStructGEP(st, alloca, i));
+            }
+        }
     }
 
     // Function-pointer locals need "*<name>" registered so a call like `tf(v)`

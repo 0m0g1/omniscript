@@ -266,7 +266,48 @@ struct Painter {
         }
     }
 
-    // controls without a widget: progress/meter always, everything in a terminal
+    // Native text input: text or placeholder and the caret, clipped to the padding box. The CSS box is already
+    // painted by paintNode; a default box is drawn only when CSS gives neither background nor border.
+    // Scrolls just far enough to keep the caret visible. Monospace: one advance per char.
+    paintInput(n: Node*, x: float, y: float, op: float) => void {
+        let b: Box* = &n.box; let st: Style* = &n.st;
+        let noBorder: bool = st.bt <= 0.0 && st.br <= 0.0 && st.bb <= 0.0 && st.bl <= 0.0;
+        if ((st.bg & 0xFF) == 0 && noBorder) {
+            let edge: u32 = DEF_RULE;
+            if (n.focus) edge = DEF_ACCENT;
+            this.fill(x, y, b.w, b.h, fadeColor(edge, op));
+            this.fill(x + 1.0, y + 1.0, b.w - 2.0, b.h - 2.0, fadeColor(0x2A2A33FF, op));
+        }
+        let inset: float = 0.0;                               // breathing room when CSS gives no padding
+        if (b.pl <= 0.0) inset = 6.0 * this.m.unit;
+        let tx: float = x + b.bl + b.pl + inset;
+        let tw: float = b.cw - inset * 2.0;
+        if (tw <= 0.0) return;
+        let adv: float = this.m.cellW * st.fontPx / this.m.cellH;
+        let ty: float = y + b.bt + b.pt + (b.ch - st.fontPx) * 0.5;
+        let s: char* = n.text;
+        if (s == nullptr) s = "";
+        let len: int = strLen(s);
+        let caret: int = n.caret;
+        if (caret > len) caret = len;
+        let scroll: float = 0.0;
+        if (n.focus) scroll = maxF((caret as float) * adv + 2.0 - tw, 0.0);
+
+        let pc: Cmd* = this.dl.add(CM_PUSHCLIP);
+        pc.x = tx; pc.y = y + b.bt; pc.w = tw; pc.h = b.h - b.bt - b.bb;
+        if (len == 0) {
+            let hint: char* = n.getAttr("placeholder");
+            if (hint != nullptr) this.text(tx, ty, hint, 0, strLen(hint), st.fontPx, fadeColor(DEF_DIM, op), 0);
+        } else {
+            let shown: char* = s;
+            if (n.itype == IT_PASSWORD) shown = niMask(n, len);
+            this.text(tx - scroll, ty, shown, 0, strLen(shown), st.fontPx, fadeColor(st.color, op), 0);
+        }
+        if (n.focus) this.fill(tx - scroll + (caret as float) * adv, ty, 1.0, st.fontPx, fadeColor(st.color, op));
+        this.dl.add(CM_POPCLIP);
+    }
+
+    // controls without a widget: progress/meter, native inputs, everything in a terminal
     paintControl(n: Node*, x: float, y: float, op: float) => void {
         let b: Box* = &n.box; let st: Style* = &n.st;
         if (n.ctl == CK_PROGRESS || n.ctl == CK_METER) {
@@ -278,13 +319,14 @@ struct Painter {
             if (n.ctl == CK_METER) col = 0x4CAF50FF;
             this.fill(x, y, b.w * frac, b.h, fadeColor(col, op));
         }
+        else if (!this.tui && niIs(n)) { this.paintInput(n, x, y, op); }
         else if (this.tui) {
             this.fill(x, y, b.w, b.h, fadeColor(0x333340FF, op));
             let s: char* = ctlCaption(n);
             if (n.ctl == CK_CHECK) { s = "[ ]"; if (n.checked) s = "[x]"; }
             else if (n.ctl == CK_RADIO) { s = "( )"; if (n.checked) s = "(o)"; }
             else if (n.ctl == CK_RANGE) { s = "<--o-->"; }
-            else if (n.ctl == CK_TEXT || n.ctl == CK_TEXTAREA || n.ctl == CK_STUB) { s = n.text; if (s == nullptr) s = ""; }
+            else if (n.ctl == CK_TEXT || n.ctl == CK_TEXTAREA || n.ctl == CK_STUB) { s = n.text; if (s == nullptr) s = ""; if (n.itype == IT_PASSWORD) s = niMask(n, strLen(s)); }
             this.text(x, y, s, 0, strLen(s), st.fontPx, fadeColor(st.color, op), 0);
         }
     }
@@ -328,7 +370,11 @@ struct Painter {
         let b: Box* = &n.box;
         let x: float = b.x + ox; let y: float = b.y + oy;
 
-        if (!st.hidden) {
+        // A Pen2D text box paints its own square background and border; CSS decoration under it only peeks out.
+        let ownDrawn: bool = false;
+        if (n.kind == NK_CONTROL && n.wd != nullptr) { if (n.wd.kind == C.WK_TEXTBOX) ownDrawn = true; }
+
+        if (!st.hidden && !ownDrawn) {
             let rad: float = st.radius * this.m.unit;
             // outer box-shadow with no blur = a hard copy of the box behind it (offset + spread)
             if (st.shOn && !st.shInset && st.shBlur <= 0.0 && st.shSpread >= 0.0) {

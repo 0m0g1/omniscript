@@ -1007,6 +1007,33 @@ std::shared_ptr<Expression> StringLiteral::express(SymbolTableType scope) {
     }
     else if (!type->isPointer()) {
         DEBUG_LOG("Casting char* to '" + type->toString() + "'.");
+        // A string *value* type (String / Utf8 / Utf16 / Utf32): the literal already is one. This is what
+        // StringLiteral::castTo() produces for these targets, so a literal that was retyped to such a type
+        // (by a comparison, a ternary branch, an assignment context...) must express the same way instead of
+        // failing with "Cannot cast a char* to a String", which surfaced as "Right operand evaluated to null".
+        if (!type->isNullable()) {
+            switch (type->getKind()) {
+            case Kind::String:
+            case Kind::Utf8:
+                type = rootType;
+                result = std::make_shared<StringExpression<std::string>>(utf32_to_utf8(value));
+                break;
+            case Kind::Utf16:
+                type = Type::createPointerType(Type::createPrimitiveType(Kind::Char16));
+                result = std::make_shared<StringExpression<std::u16string>>(utf32_to_utf16(value));
+                break;
+            case Kind::Utf32:
+                type = Type::createPointerType(Type::createPrimitiveType(Kind::Char32));
+                result = std::make_shared<StringExpression<std::u32string>>(value);
+                break;
+            default:
+                break;
+            }
+            if (result) {
+                result->setSpan(this->getSpan());
+                return result;
+            }
+        }
         if (type->isNullable()) {
             auto nullable = std::dynamic_pointer_cast<NullableType>(type);
             auto clone = this->clone();

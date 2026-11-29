@@ -23,6 +23,19 @@ function copyN(s: char*, n: int) => char* {
     return r;
 }
 
+// a + b + c as a new heap string (char* has no `+`; the caller owns the result)
+function concat3(a: char*, b: char*, c: char*) => char* {
+    let la: int = slen(a);
+    let lb: int = slen(b);
+    let lc: int = slen(c);
+    let r: char* = CMem.malloc((la + lb + lc + 1) as u64) as char*;
+    for (let i: int = 0; i < la; i++) r[i] = a[i];
+    for (let i: int = 0; i < lb; i++) r[la + i] = b[i];
+    for (let i: int = 0; i < lc; i++) r[la + lb + i] = c[i];
+    r[la + lb + lc] = 0 as char;
+    return r;
+}
+
 // "C:/a/b/" or "C:\a\b" -> "C:/a"; a drive root stays as it is
 function parentOf(p: char*) => char* {
     let n: int = slen(p);
@@ -38,8 +51,8 @@ function joinPath(dir: char*, name: char*) => char* {
     let n: int = slen(dir);
     let last: int = 0;
     if (n > 0) last = dir[n - 1] as int;
-    if (last == 47 || last == 92) return dir + name;
-    return dir + "/" + name;
+    if (last == 47 || last == 92) return concat3(dir, "", name);
+    return concat3(dir, "/", name);
 }
 
 struct FilePicker {
@@ -147,7 +160,7 @@ struct FilePicker {
                     let nm: char* = e.name.cstr();
                     if (pass == 1 && (this.folderMode || (slen(this.ext) > 0 && !e.name.endsWith(this.ext)))) continue;
                     if ((nm[0] as int) == 46 && ((nm[1] as int) == 0 || ((nm[1] as int) == 46 && (nm[2] as int) == 0))) continue;   // "." and ".."
-                    this.list.button(isDir ? "[" + nm + "]" : nm);
+                    this.list.button(isDir ? concat3("[", nm, "]") : nm);   // leaks one small string per folder row unless button() copies and you free it
                     this.order.push(i);
                     shown++;
                 }

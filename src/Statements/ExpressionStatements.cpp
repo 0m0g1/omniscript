@@ -192,6 +192,9 @@ std::shared_ptr<Expression> ASTTernaryExpression::express(SymbolTableType scope)
 
 std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) {
     setSpan(getSpan());
+    // An operand the parser could not build (it has already reported the syntax error) is a null node here.
+    // Everything below dereferences both operands, so stop instead of crashing on an incomplete expression such as `a ==`.
+    if (!left || !right) return nullptr;
     // Operand nodes that have not been expressed yet carry no span (literals and nested binaries set it
     // lazily in express()), which made errors print without a location. Fall back to this node's span.
     auto spanOf = [&](const auto& operand) {
@@ -362,6 +365,7 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
             suggestion,
             spanOf(right)
         );
+        return nullptr;   // rightType is dereferenced below
     }
 
     // Operator overloading: `a <op> b` where a's type defines `can <op>` becomes the method call a.operator<op>(b).
@@ -459,6 +463,50 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
     if (!type) {
         if (op.isComparisonOperator()) {
             type = resolveType({ "bool" });
+
+            // Retypes a string literal operand to the other side's type for a comparison. Returns false when
+            // `operand` is not a string literal, so the caller applies the usual retyping instead.
+            // A string literal is itself a pointer (char*), so it can never take the *pointee* of a pointer type
+            // (that gave "Cannot cast a char* to a Char"), and it cannot be retyped to a string value type either
+            // (that gave "Cannot cast a char* to a String"). Both made StringLiteral::express return null, which
+            // broke `s == "abc"` while `"abc" == s` worked (there the variable was retyped instead).
+            auto retypeStringLiteral = [](const std::shared_ptr<TypedStatement>& operand, const std::shared_ptr<Type>& other) {
+                if (!operand || !std::dynamic_pointer_cast<StringLiteral>(operand)) return false;
+                if (!other) return true;
+                if (other->isNullable()) {
+                    operand->setType(other);                       // `String? == "x"`: StringLiteral wraps it
+                } else if (other->isPointer()) {
+                    auto pointee = other->getPointeeType();
+                    if (pointee && (pointee->isChar(8) || pointee->isChar(16) || pointee->isChar(32) ||
+                                    pointee->isString(8) || pointee->isString(16) || pointee->isString(32))) {
+                        operand->setType(other);                   // char*, char16*, char32*: pick the encoding
+                    }
+                }
+                return true;                                       // String / Utf8 ...: keep the literal's own type
+            };
+
+            // `c == "a"` with a character on the other side is a genuine type error: report it clearly instead of
+            // letting the literal fail later in StringLiteral::express.
+            auto isCharValue = [](const std::shared_ptr<Type>& t) {
+                return t && !t->isPointer() && !t->isNullable() && (t->isChar(8) || t->isChar(16) || t->isChar(32));
+            };
+            const bool leftIsStrLit = std::dynamic_pointer_cast<StringLiteral>(left) != nullptr;
+            const bool rightIsStrLit = std::dynamic_pointer_cast<StringLiteral>(right) != nullptr;
+            if ((rightIsStrLit && !leftIsStrLit && isCharValue(leftType)) ||
+                (leftIsStrLit && !rightIsStrLit && isCharValue(rightType))) {
+                console.reportError(
+                    Console::TYPE_ERROR,
+                    Console::formatString("Cannot compare a character ('%s') with a string literal",
+                                       (rightIsStrLit ? leftType : rightType)->toString().c_str()),
+                    "To resolve this:\n"
+                    "1. Use a character literal, e.g. 'a', to compare with a character\n"
+                    "2. Or compare against a String value",
+                    spanOf(left)
+                );
+                type = nullptr;   // do not leave the node looking inferred: a second pass would skip this check
+                return nullptr;
+            }
+
             if (rightType->isNull() && leftType->isNullable()) {
                 // `x == null` on a nullable: give the null literal the nullable's type and keep the
                 // operand's own type. Retyping the operand to Null<Unknown> lost the nullable type,
@@ -467,13 +515,17 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
             } else if (leftType->isNull() && rightType->isNullable()) {
                 if (leftTyped) leftTyped->setType(rightType);
             } else if (Type::isSameOrCastableTo(rightType, leftType)) {
-                if (leftType->isPointer()) {
+                if (retypeStringLiteral(rightTyped, leftType)) {
+                    // handled
+                } else if (leftType->isPointer()) {
                     if (rightTyped) rightTyped->setType(leftType->getPointeeType());
                 } else {
                     if (rightTyped) rightTyped->setType(leftType);
                 }
             } else if (Type::isSameOrCastableTo(leftType, rightType)) {
-                if (leftType->isPointer()) {
+                if (retypeStringLiteral(leftTyped, rightType)) {
+                    // handled
+                } else if (leftType->isPointer()) {
                     if (leftTyped) leftTyped->setType(rightType->getPointeeType());
                 } else {
                     if (leftTyped) leftTyped->setType(rightType);
@@ -729,6 +781,7 @@ bool ASTBinaryExpression::hasSideEffects() {
 }
 
 bool ASTBinaryExpression::isCompileTimeEvaluatable() {
+    if (!left || !right) return false;
     if (left->isCompileTimeEvaluatable() && right->isCompileTimeEvaluatable()) {
         return true;
     }
@@ -858,6 +911,7 @@ std::shared_ptr<Expression> ASTUnaryExpression::express(SymbolTableType scope) {
             suggestion,
             operand ? operand->getSpan() : getSpan()
         );
+        return nullptr;   // a UnaryExpression with no operand crashes in codegen
     }
 
     bool isPrefix = position == Position::Prefix;

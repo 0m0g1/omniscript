@@ -915,6 +915,106 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
             }
         }
 
+        // String equality compares the CHARACTERS, not the addresses. A string literal, a `String` value or a
+        // `String*` on either side makes `==` / `!=` a content comparison; before this, both sides were plain `ptr`s
+        // and createBinaryExpression emitted `icmp eq ptr`, so `s == "abc"` only held when the compiler happened
+        // to merge the two constants into one global (a variable filled at run time, such as a struct field,
+        // never matched). `Char* == Char*` with no String involved stays a pointer comparison on purpose
+        // (`p != end` over a buffer), and so does `p == nullptr`.
+        {
+            const TokenTypes cop = binary->op.getType();
+            if (cop == TokenTypes::Equals || cop == TokenTypes::NotEquals) {
+                auto unwrap = [](const std::shared_ptr<Type>& t) -> std::shared_ptr<Type> {
+                    if (t && t->isNullable()) {
+                        if (auto n = std::dynamic_pointer_cast<NullableType>(t)) return n->innerType;
+                    }
+                    return t;
+                };
+                // `String`, `String*` or a string literal's type.
+                auto isStr = [](const std::shared_ptr<Type>& t) -> bool {
+                    if (!t) return false;
+                    if (t->isPointer()) {
+                        auto p = t->getPointeeType();
+                        return p && p->isString(8);
+                    }
+                    return t->getKind() == Kind::String || t->getKind() == Kind::Utf8;
+                };
+                // Anything that can hold a NUL-terminated 8-bit string.
+                auto isCharLike = [&](const std::shared_ptr<Type>& t) -> bool {
+                    if (isStr(t)) return true;
+                    if (!t || !t->isPointer()) return false;
+                    auto p = t->getPointeeType();
+                    return p && (p->isChar(8) || p->isString(8));
+                };
+                auto lt = binary->left->getType();
+                auto rt = binary->right->getType();
+                auto li = unwrap(lt);
+                auto ri = unwrap(rt);
+                // A string literal is typed `Char*` (StringLiteral's root type), and a comparison retypes it to the other
+                // side's type, so `isStr` is false for `char* == "abc"` and it used to fall through to an `icmp eq ptr`.
+                // Detect the literal itself: StringLiteral::express() yields a StringExpression<std::string>.
+                auto isStrLitExpr = [](const std::shared_ptr<Expression>& e) {
+                    return std::dynamic_pointer_cast<StringExpression<std::string>>(e) != nullptr;
+                };
+                const bool anyStrLit = isStrLitExpr(binary->left) || isStrLitExpr(binary->right);
+                if ((isStr(li) || isStr(ri) || anyStrLit) && isCharLike(li) && isCharLike(ri)) {
+                    // A nullable operand contributes its value, or a null pointer when it has none.
+                    auto operandPtr = [&](llvm::Value* v) -> llvm::Value* {
+                        if (looksNullable(v->getType())) {
+                            llvm::Value* has = Builder->CreateExtractValue(v, {0}, "str.has");
+                            llvm::Value* val = Builder->CreateExtractValue(v, {1}, "str.val");
+                            if (!val->getType()->isPointerTy()) return nullptr;
+                            return Builder->CreateSelect(has, val,
+                                llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(val->getType())), "str.opt");
+                        }
+                        return v->getType()->isPointerTy() ? v : nullptr;
+                    };
+                    llvm::Value* a = operandPtr(lhs);
+                    llvm::Value* b = operandPtr(rhs);
+                    if (a && b) {
+                        // Inline loop, no libc dependency (the JIT's symbol set is limited, see os_snprintf):
+                        //   same pointer -> equal; either null -> not equal; else compare bytes up to the first NUL.
+                        llvm::Function* fn = Builder->GetInsertBlock()->getParent();
+                        llvm::Type* i8Ty  = llvm::Type::getInt8Ty(*Context);
+                        llvm::Type* i64Ty = llvm::Type::getInt64Ty(*Context);
+                        llvm::BasicBlock* entry   = Builder->GetInsertBlock();
+                        llvm::BasicBlock* nullChk = llvm::BasicBlock::Create(*Context, "streq.nullchk", fn);
+                        llvm::BasicBlock* loop    = llvm::BasicBlock::Create(*Context, "streq.loop", fn);
+                        llvm::BasicBlock* done    = llvm::BasicBlock::Create(*Context, "streq.done", fn);
+
+                        llvm::Value* same = Builder->CreateICmpEQ(a, b, "streq.same");
+                        Builder->CreateCondBr(same, done, nullChk);
+
+                        Builder->SetInsertPoint(nullChk);
+                        llvm::Value* aNull = Builder->CreateICmpEQ(a, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(a->getType())));
+                        llvm::Value* bNull = Builder->CreateICmpEQ(b, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(b->getType())));
+                        Builder->CreateCondBr(Builder->CreateOr(aNull, bNull, "streq.anynull"), done, loop);
+
+                        Builder->SetInsertPoint(loop);
+                        llvm::PHINode* idx = Builder->CreatePHI(i64Ty, 2, "streq.i");
+                        idx->addIncoming(llvm::ConstantInt::get(i64Ty, 0), nullChk);
+                        llvm::Value* ca = Builder->CreateLoad(i8Ty, Builder->CreateGEP(i8Ty, a, {idx}, "streq.pa"), "streq.ca");
+                        llvm::Value* cb = Builder->CreateLoad(i8Ty, Builder->CreateGEP(i8Ty, b, {idx}, "streq.pb"), "streq.cb");
+                        llvm::Value* differ = Builder->CreateICmpNE(ca, cb, "streq.differ");
+                        llvm::Value* atEnd  = Builder->CreateICmpEQ(ca, llvm::ConstantInt::get(i8Ty, 0), "streq.end");
+                        llvm::Value* stop   = Builder->CreateOr(differ, atEnd, "streq.stop");
+                        llvm::Value* next   = Builder->CreateAdd(idx, llvm::ConstantInt::get(i64Ty, 1), "streq.next");
+                        idx->addIncoming(next, loop);
+                        llvm::Value* match = Builder->CreateNot(differ, "streq.match");   // must be defined in `loop`
+                        Builder->CreateCondBr(stop, done, loop);
+
+                        Builder->SetInsertPoint(done);
+                        llvm::PHINode* eq = Builder->CreatePHI(llvm::Type::getInt1Ty(*Context), 3, "streq");
+                        eq->addIncoming(llvm::ConstantInt::getTrue(*Context), entry);
+                        eq->addIncoming(llvm::ConstantInt::getFalse(*Context), nullChk);
+                        eq->addIncoming(match, loop);
+                        return cop == TokenTypes::Equals ? static_cast<llvm::Value*>(eq)
+                                                         : Builder->CreateNot(eq, "strne");
+                    }
+                }
+            }
+        }
+
         bool uns = isUnsignedOmniType(binary->left->getType()) || isUnsignedOmniType(binary->right->getType());
         return createBinaryExpression(lhs, binary->op.getType(), rhs, uns);
     }

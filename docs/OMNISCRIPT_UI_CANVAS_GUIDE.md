@@ -1,7 +1,285 @@
-# OmniScript Canvas + Ui guide (v1)
+# OmniScript Canvas + Ui guide (v3): how to build apps that do NOT look like default UI
+
+Read Part A BEFORE writing any Ui code. Part B (below) is the v1 reference with corrections.
+Companion: `OMNISCRIPT_SYNTAX_GUIDE.md`. Tags: **[verified]** seen working in a screenshot or run (Omni Handheld, `gameboy.os` v13..v21); **[src]** read in a library source file; **[unverified]** present in source but not seen working. Colours are `0xRRGGBBAA` in code and `#rrggbb` in CSS.
+
+New in v3: **[tested]** = seen passing on the test page (`ui_test.os`) or confirmed by the author (2026-11-29, GUI backend). **[unverified]** = written but no run reported. Where Part B disagrees with Part A, Part A wins.
+
+## 0. Current status
+
+| Feature | Status |
+|---|---|
+| Long title shrinks in a flex row; nested rows with `space-between` | **[tested]** |
+| Button captions centred (explicit, natural and stretched height) | **[tested]** |
+| `box-sizing: content-box` / `border-box` (200px width + 20px padding + 2px border = 244 / 200) | **[tested]** |
+| Image `opacity` | **[tested]** |
+| Open `<select>` list over a text input | **[tested]** |
+| Paste from another program into a Pen2D input | **[tested]** |
+| Pen2D input keeps text through hide / show | **[tested]** |
+| Copy from an input to another program; text kept through input type switches | **[unverified]** |
+| Hover on a selected chip (`.on:hover`) | **[unverified]** (selection itself shows correctly) |
+| Native text input (section 12) | **[unverified]** |
+| Custom title bar (section 13) | **[unverified]** |
+| Terminal (TUI) backend (section 14), render-only, no input | **[unverified]** |
+
+---
+
+# Part A: design rules
+
+## 1. Why AI-written apps look "default" (and how to avoid it)
+
+1. **Stock widgets.** `input()`, `select()`, checkbox, radio and range are Pen2D widgets drawn over the page with their own look; CSS reaches them only partly (see section 6). Before the v2 Ui patch `button()` was one too, so every toolbar looked like a 1998 dialog.
+2. **No stylesheet.** Building `root.row()` + `button()` + `label()` and stopping. Without `ui.addCss(...)` and classes nothing has a background, radius, padding or hierarchy.
+3. **One size, one colour.** Everything the same font size, same grey, same spacing. Real UIs have a title level, a body level and a dim level, plus one accent colour.
+4. **Full-width rows.** A list of full-width flat rows with a tiny thumbnail is the "default library" look. Use cards, a grid, or at least fixed-width content.
+5. **Text that wraps or overflows** inside fixed boxes (half-cut second lines). Always set `white-space: nowrap; overflow: hidden` on titles in cards and toolbars.
+
+Rule of thumb: **if you did not write CSS for an element, it will look default. Every visible element gets a class.**
+
+## 2. The workflow (follow in this order)
+
+1. Pick a **design system** (section 8): palette, 3 font sizes, 2 radii, spacing unit. Write it as one `addCss` block at the top of `main`.
+2. Set the page background: `root.style("background-color: #111118;")`.
+3. Build the tree with helper functions (`mkBtn`, `spacer`, section 9) so every control gets its class at creation.
+4. Toggle state with `setAttr("class", ...)`, `setAttr("hidden","hidden")`, `setText`, never by rebuilding nodes each frame.
+5. Draw with `pen.*` ONLY for things Ui cannot do (an emulator picture, a game canvas, a toast). Never overlay pen drawings on top of Ui content by guessing coordinates.
+6. Run, take a screenshot, compare against the checklist in section 11.
+
+## 3. CSS that works **[src: Css/Properties/Property.os `cssSupportedProps`]**
+
+Recognised property names (anything else returns UNSUPPORTED, silently):
+
+```
+font-size display position color background-color background font-weight font-style text-align text-decoration
+text-decoration-line line-height text-wrap white-space width height min-width max-width min-height max-height
+margin (+ -top/-right/-bottom/-left/-inline/-block...) padding (+ sides, -inline, -block) box-shadow text-shadow
+border border-top/right/bottom/left border-width border-color border-style border-radius box-sizing
+overflow overflow-x overflow-y opacity visibility z-index top right bottom left inset
+flex-direction flex-wrap flex-flow flex-grow flex-shrink flex-basis flex gap row-gap column-gap
+grid-gap grid-template-columns grid-column grid-auto-rows grid-auto-flow
+align-items align-self justify-content place-items place-self cursor user-select list-style
+transition transition-property transition-duration transition-timing-function transition-delay will-change
+outline background-image background-size background-position background-repeat aspect-ratio
+transform fill filter mix-blend-mode backdrop-filter font-family color-scheme scroll-behavior
+```
+
+Behaviour I have actually seen or read:
+
+| Feature | Status |
+|---|---|
+| Class selectors `.a`, combined `class="a b"`, `:hover` on classes | **[verified]** |
+| `background-color`, `color`, `border` (1-2px solid colour), `border-radius` (cards, labels, chips, buttons) | **[verified]** |
+| `font-size`, `font-weight: bold`, `padding`, `margin-bottom`, `align-items`, `gap` | **[verified]** |
+| `width`/`height`/`min-width`, `overflow: hidden`, `white-space: nowrap`, `line-height`, `text-align: center`, `display: block` | **[verified]** |
+| `box-shadow` with blur, `linear-gradient` backgrounds | **[verified in Paint source; gradient on bars/panels worked in run]**. Shadow blur is approximated by stacked copies. |
+| `linear-gradient`: vertical (`180deg`) or horizontal (`90deg`) only; diagonals snap to the nearest axis; **ignores border-radius** | **[src]** so use it on square bars and panels, not on rounded cards. |
+| Per-corner `border-radius` (`8px 8px 0 0`) | **[src]** |
+| `opacity`, `z-index`, `position: absolute`, `overflow: auto` + scroll | **[src]** |
+| `flex-wrap`, `grid-*`, `aspect-ratio`, `transition`, `transform`, `filter`, `backdrop-filter` | **[unverified]**: accepted by the parser; check with `ui.recordStyles`. Do not build a layout on them without a test run. |
+| `font-family`, `font-style: italic` | accepted but **no effect**: one bitmap font (8x16 scaled), italic ignored, bold = drawn twice 1px apart **[src: Gui.os]** |
+| Gradients with `url()`, images as `background-image` | url images need the host loader (`n.bgImgId`); not used by apps so far |
+
+**Box sizing:** `width`/`height` do NOT include padding and border by default (a 56x50 button with 8px padding became 74px tall and overflowed a fixed panel) **[verified]**. Either subtract padding yourself, give pad-like buttons `padding: 0px`, or try `ui.addCss("* { box-sizing: border-box; }")` first thing and check **[unverified]**.
+
+**Cascade:** `:hover` adds specificity, so `.chip:hover` beats `.on` in any order; add `.on:hover` **[src: Selectors.os]**. Rules with equal specificity apply in definition order, later wins **[verified]**: define `.chip` before `.on`, `.pgb` before `.sel`. Inline `setStyle()` wins over class rules for the properties it sets.
+
+**Global CSS:** a rule like `button { }` restyles every button including your toolbar. Prefer classes.
+
+## 4. Text and typography
+
+- One font: 8x16 bitmap scaled by `font-size / 16`. Sizes that are multiples of 16 (16, 24, 32) are crispest; other sizes are scaled and a little soft **[src, inference]**. Typical scale: body 14-16px, title 18-20px bold, hero 28px bold, dim text 13-14px.
+- Hierarchy comes from size, weight and colour, not from the font: title `#ffffff` bold, body `#e8e8f0`, dim `#9a9ab0`, accent `#8FA8FF`.
+- Titles in cards/toolbars: `white-space: nowrap; overflow: hidden;`. In a flex row either non-visible `overflow` or an explicit `min-width` lets the item shrink below its content **[src: Flex.os flexFloor]**; the combination with `min-width: 0px` is **[tested]**. There is no `text-overflow: ellipsis` yet.
+- Rows default to `align-items: stretch`: one wrapped child makes every sibling taller. Use `align-items: center` on toolbars.
+- Interpolated strings work for text and `char*`: ``label.setText(`${n} / ${m} games`)`` **[verified]**.
+
+## 5. Layout recipes
+
+- App shell: `root` -> `screen` boxes (one per screen; hide the others with `setAttr("hidden","hidden")`) **[verified]**. Header = `row()` with a class, content below.
+- Spacer in a row: `let sp = row.box(); sp.grow = 1.0;` pushes the following items to the right **[verified]**.
+- Sugar fields (`gap`, `padding`, `grow`, `width`, `height`) are fine at creation; call `n.dirty()` if you change them after the first frame.
+- Fixed-size card in a row: `r.setStyle("width: 190px; height: 222px; padding: 10px;")`. Row gap via `row.gap = 12.0`.
+- Centering a column: `[spacer grow] [column width: 440px] [spacer grow]` in a row **[verified]**.
+- Grid: build **explicit rows** of fixed-width cards (pool of R rows x C cards), compute columns from `win.width()`, hide the unused cards/rows. This works **[verified]**; `flex-wrap` is unverified.
+- Window size: read `win.width()` / `win.height()` each frame and derive counts; do not assume 800x600.
+- Do NOT position by reading node geometry (`node.box`) or aligning `pen` overlays to it; use real nodes **[learned]**.
+
+## 6. Controls: what CSS can and cannot do
+
+| Control | Drawn by | CSS |
+|---|---|---|
+| `label`, `box`, `row`, `img` | Ui Paint | everything in section 3 |
+| `button` (with the v2 Ui patch, section 10) | Ui Paint (a styled box) | everything in section 3 **[verified]** |
+| `button` (old Ui) | Pen2D widget | colours only; square, no padding. Use a **label button** instead (`.clicked`, section 9) |
+| `input` text box (default) | Pen2D widget | the widget draws with fixed theme colours; CSS colours, radius, padding and font size are not passed to it **[src: Control.os, WidgetUpdate.os]**. Ui no longer paints the CSS box under it **[unverified on its own]**. For a styled input see section 12. |
+| `select`, checkbox, radio, range | Pen2D widget | as input. Select popup: see gotcha 5. |
+| `progress`, `meter` | Ui Paint (no widget) | fixed look (grey track, accent fill) |
+
+Pen2D widgets draw above the page and are not clipped by scroll areas: a partly visible one is drawn whole **[tested: reproduced]**. The `<select>` popup hides widgets under it; do not put a Pen2D input under your own overlays.
+
+A box button centres its caption vertically; `display: flex` / `grid` buttons follow their own alignment properties **[src: Block.os centerButton]**.
+
+## 7. Interaction
+
+- Read flags right after `ui.frame()` (one-frame): `clicked` (also true on every ancestor, so test child buttons BEFORE the row), `changed`, `submitted` (Enter in an input), and for real buttons `pressed`.
+- Held states: `hover`, `active`, `focus`. For a hold-to-press control (game pad) use `n.active || (n.hover && win.mouseDown())` **[verified]**.
+- CSS reacts to state: `.btn:hover`, `.btn:active`, `.card:hover` **[hover verified]**. Use a selected state as a class (`"card sel"`), not as inline style.
+- Keyboard: Enter/Space activate the focused button (v2 patch). App keys via `win.keyPressed(code)`; ignore them while an input has focus (`input.focus`).
+- Lists: pool a fixed number of rows/cards (images max 64, widgets 256), rebind when the data, selection, window size or scroll changes (`rebind` flag), scroll by your own `top` index with `win.wheelY()` **[verified]**.
+- Native dialogs: `D.openFile`, `D.pickFolder` from `standard/1/Dialogs.os` block the frame loop; call them from a click handler **[verified: Add game / Scan folder]**.
+
+## 8. Design system to copy (Omni dark theme **[verified]**)
+
+Tokens: page `#111118`, bar `#181824`, bar-2 `#14141e`, card `#1b1b27`, card-hover `#26263a`, selected `#22223a`, border `#2a2a3d`, border-control `#3d3d57`, text `#e8e8f0`, bright `#ffffff`, dim `#9a9ab0`, accent `#5B7CFA` (light `#8FA8FF`), danger `#d9689f`. Platform colours: GB `#7A9A3A`, GBC `#8E5BD8`, GBA `#2F7BD9`. Radii: cards 14px, controls 8-10px, pills 16px. Spacing unit 6-8px; bar padding 8, card padding 10, gap 12.
+
+```omniscript
+ui.addCss(".btn { background-color: #2a2a3d; color: #e8e8f0; border-radius: 10px; border: 1px solid #3d3d57; padding: 8px 14px; text-align: center; cursor: pointer; white-space: nowrap; }");
+ui.addCss(".btn:hover { background-color: #3a3a58; border-color: #5B7CFA; }");
+ui.addCss(".primary { background-color: #5B7CFA; color: #ffffff; border-color: #7f9bff; font-weight: bold; }");
+ui.addCss(".primary:hover { background-color: #6f8cff; }");
+ui.addCss(".chip { background-color: #1f1f2e; color: #b8b8cc; border-radius: 16px; border: 1px solid #34344c; padding: 6px 16px; text-align: center; cursor: pointer; }");
+ui.addCss(".chip:hover { background-color: #2c2c42; }");
+ui.addCss(".on { background-color: #5B7CFA; color: #ffffff; border-color: #5B7CFA; }");     // AFTER .chip / .mini
+ui.addCss(".on:hover { background-color: #5B7CFA; }");                               // .chip:hover outranks .on
+ui.addCss(".bar { background-color: #181824; background-image: linear-gradient(180deg, #23233a, #151522); }");
+ui.addCss(".gcard { background-color: #1b1b27; border: 2px solid #2a2a3d; border-radius: 14px; box-shadow: 0px 4px 12px rgba(0,0,0,0.45); cursor: pointer; }");
+ui.addCss(".gcard:hover { background-color: #26263a; }");
+ui.addCss(".sel { border-color: #8FA8FF; background-color: #22223a; }");                    // AFTER the platform border classes
+ui.addCss(".sel:hover { background-color: #22223a; }");                              // .gcard:hover outranks .sel
+```
+
+Layout of a good screen: header bar (title in accent, search, spacer grow, primary action), a second bar with filter pills and a sort/count on the right, then a grid of cards, then toasts drawn with the pen. Always include an empty state ("No games yet. Use Add game...") and a selected state.
+
+## 9. Helpers (copy these)
+
+```omniscript
+// A styled button. With the v2 Ui patch a <button> is a box, so the class reaches it fully.
+// On an old Ui this still works (square widget) but the look is not customisable; then use par.label(t) here instead and read .clicked.
+function mkBtn(par: UI.Node*, t: char*) => UI.Node* {
+    let b: UI.Node* = par.button(t);
+    b.setAttr("class", "btn");
+    return b;
+}
+function spacer(par: UI.Node*, w: float, h: float) => void {
+    let n: UI.Node* = par.box();
+    n.width = w;
+    n.height = h;
+}
+// round/square control with an exact size and centred caption (pad buttons): no padding, caption centred by line-height
+function padBtn(par: UI.Node*, t: char*, w: float, h: float, cls: char*) => UI.Node* {
+    let b: UI.Node* = mkBtn(par, t);
+    b.width = w;  b.height = h;
+    b.setAttr("class", cls);
+    let hi: int = h as int;
+    b.setStyle(`padding: 0px; line-height: ${hi}px; text-align: center;`);
+    return b;
+}
+```
+
+Class changes REPLACE the whole class string: `n.setAttr("class", "gcard pgba sel")`. `n.removeAttr("class")` clears it.
+
+Images in cards: `let th = card.box(); th.setStyle("width:190px;height:140px;overflow:hidden;border-radius:10px;"); let im = th.newChild("img"); im.imgId = id; im.imgW = w; im.imgH = h; im.setStyle("width:154px;height:140px;margin-left:18px;"); im.markStyle();` **[verified]**. Show a placeholder label when there is no image.
+
+## 10. Ui library changes in v2 (apply to `standard/1/Ui/`)
+
+`button` became a styled box so CSS reaches it. Four small edits (patched copies shipped as `Ui/Tags.os`, `Events.os`, `Tree.os`, `Api.os`):
+
+- `Tags.os`: `button` = `NK_BOX`, `DP_INLINE_BLOCK`, default `bg 0x3A3A46FF`, `color 0xE8E8F0FF`, `padPx 8`, centred. No widget is created.
+- `Api.os`: `button(text)` adds the caption as a **text child** (`n.addText(s)`), not `n.text`.
+- `Tree.os`: `setText` keeps the direct-text path only for `NK_CONTROL` buttons/selects; a box button updates its text child.
+- `Events.os`: a click sets `pressed` on a box button (`clickElement`), and box buttons are focusable (`isFocusable`) so Enter/Space work.
+
+`<input type=button|submit|reset>` and `<select>` stay widgets. Next native-control steps (not done): text input (caret, selection, typing in Paint/Events), checkbox/radio/range painted by Ui, select painted by Ui.
+Where CSS features live: parsing/cascade in `Css/`, per-property code in `Css/Properties/*.os`, drawing in `Paint.os`, replay in `Backend/Gui.os` (needs a Pen2D primitive: `fillRoundRect`, `strokeRoundRect`, `fillGradient`, `fillRoundRect4`). Canvas/Pen2D never parses CSS.
+
+## 11. Pre-ship checklist (an AI must tick every item)
+
+1. A design system block exists and every visible node has a class or an explicit style.
+2. No bare `button()`/`input()` look is relied on for polish; buttons come from `mkBtn`.
+3. Page background set; no pure-white or pure-grey default surfaces.
+4. One accent colour; primary action visually distinct; hover state on every clickable thing.
+5. Text hierarchy: title / body / dim, with `nowrap` + `overflow: hidden` where text is in a fixed box.
+6. Fixed-size panels account for padding and border (or use `box-sizing`/`padding: 0px`).
+7. Empty state, selected state and a toast/feedback path exist.
+8. Layout is computed from `win.width()/height()`; works at 800x600 and at 1920x1080 (check clipping).
+9. Lists are pooled (images <= 64) and only rebuilt on change.
+10. `pen.*` is used only for the emulator picture/toasts; nothing is aligned to Ui nodes by guessed coordinates.
+11. Anti-patterns avoided: full-width flat rows, identical grey buttons, unstyled inputs stretched edge to edge, wrapped toolbar text.
+12. Took a screenshot and compared; unverified CSS features (`flex-wrap`, `transform`, `filter`) were not used without a test.
+13. After a library change, ran `ui_test.os` at a wide and a narrow width.
+
+## 12. Native text input **[unverified]**
+
+An input drawn and edited by Ui, so CSS, clipping and stacking apply. Off by default.
+
+```omniscript
+UI.uiSetNativeInput(true);
+ui.addCss("input { background-color: #11111a; color: #e8e8f0; border: 1px solid #5a5a78; border-radius: 8px; padding: 4px 10px; }");
+ui.addCss("input:focus { border-color: #8FA8FF; }");
+search.setAttr("placeholder", "Search games...");
+```
+
+- Has: placeholder, password mask, focus, typing, Backspace/Delete, Left/Right, Home/End, Enter (`submitted`, `EV_SUBMIT`), `changed` / `EV_INPUT`, horizontal scroll that follows the caret.
+- Missing: mouse caret placement (the caret goes to the end on focus), selection, clipboard, Tab order, caret blink. Limit 1023 chars. `textarea` stays a Pen2D widget. Mixing with Pen2D widgets may move focus oddly.
+- Read with `getValue()`, set with `setValue(s)`.
+
+## 13. Custom title bar: `standard/1/TitleBar.os` **[unverified]**
+
+```omniscript
+module TB = import "standard/1/TitleBar.os";
+let bar: TB.TitleBar;
+bar.init(&ui, win, root, "My App");             // before other children of root; removes the OS frame
+let b: UI.Node* = bar.content.button("Menu");   // your own nodes
+// loop:  ui.frame();  bar.update();
+```
+
+- CSS classes: `.tb`, `.tb-title`, `.tb-btn`, `.tb-close`. Add overrides after `init`.
+- Controls do not start a drag; add `data-nodrag` to other clickable nodes. Double-click toggles maximize. Edges resize (6px zone, minimum 400x300). Subtract the 36px bar from computed heights.
+- Do not rely on OS snapping, snap menu, system menu or frame shadow.
+
+## 14. Terminal (TUI) backend
+
+**Render-only today. No keyboard or mouse input reaches Ui.** `initTui` does not initialise Events and `frame()` skips the whole event phase **[src: Root.os]**. Nothing here has a reported test run **[unverified]**. Run `tui_test.os`.
+
+The same tree, CSS and layout are used; the display list is drawn into a character grid and returned as one ANSI string.
+
+```omniscript
+module UI = import "standard/1/Ui.os";
+module Console = import "standard/1/Console.os";
+
+let ui: UI.Ui;
+ui.initTui(80, 24);                 // columns, rows
+let root: UI.Node* = ui.root();
+root.label("Hello terminal");
+ui.frame();                         // cascade -> layout -> paint -> character grid
+Console.log(ui.tuiText());          // ANSI, 24-bit colour; ui.tui.plainText() = same grid without escapes
+ui.destroy();
+```
+
+- **Your loop:** the backend never prints, reads input or sleeps. To update, change nodes, call `ui.frame()`, print again. `tuiText()` starts with cursor-home but does not clear the screen. The string is valid until the next `tuiText()` / `plainText()` call. Whether `Console.log` adds a newline that scrolls a full-height frame is not checked.
+- **Do not rely on** `clicked`, `pressed`, `changed`, `submitted`, `hover`, `focus`, `poll()`, handlers, or mouse scrolling. Change state in code (`setText`, `setValue`, `setAttr`, `scrollBy`).
+- **Size is fixed** at `initTui`; there is no resize call or terminal size detection.
+- **Units [src]:** 8 CSS px = 1 cell in both directions (`unit = 0.125`), so a 16px height is 2 rows. Use multiples of 8px. Positions are rounded to whole cells. Font size is ignored; each char is one cell. `@media` is evaluated against 1280x800.
+- **Borders:** drawn with `-`, `|`, `+` over a full cell, while a 1px border only reserves 0.125 cell in layout. Add at least `padding: 8px` so text does not overwrite the line.
+- **Colour:** background and text colours; translucent colours, `opacity` and shadows are blended (needs the v3 `Tui.os`). Gradients become flat bands. Radii are ignored.
+- **Text:** bold, underline, strike. Italic is ignored. Characters outside printable ASCII print as spaces.
+- **Images** are skipped (an `<img>` with no image id still shows its placeholder text).
+- **Controls** are drawn as text: `[ ]` / `[x]`, `( )` / `(o)`, `<--o-->`, input value; passwords masked (v3 `Paint.os`); progress/meter as colour bars. The select popup and right-click menu are not painted.
+- The native input switch and the custom title bar do not apply.
+- **To make it interactive (not built):** a terminal input source (raw mode, key decoding), initialising Events without a window, removing the window calls from the key path, Tab order, a focus cursor, and optionally mouse reporting.
+
+## 15. Canvas additions and input limits
+
+- Window frame **[unverified]**: `win.setDecorated(on)`, `setPos(x, y)`, `setSize(w, h)`, `minimize()`, `maximize()`, `restore()`, `isMaximized()`, `cursorScreen(&x, &y)`.
+- Clipboard: `win.setClipboard(s)`, `win.clipboardText()` (borrowed, may be nullptr) **[src: Win.os]**. Pen2D inputs use the OS clipboard; only printable ASCII is pasted.
+- `typedText()` is derived from key polling with a US layout **[src: Win.os]**: expect no Caps Lock effect, wrong characters on other layouts, no keypad digits, and possible loss of very quick taps.
+
+---
+
+# Part B: reference (v1 text, corrected in v2)
 
 Sources: the `--doc-show standard/1/Canvas.os` listing you pasted, `Tree.os`, `Events.os`, `Root.os`, and the working browser code (`browser/main.os`, `chrome.os`, `inspector.os`, `browser.os`).
-Nothing here is guessed. Tags:
+This is the older reference; some items are untested or incomplete. Tags:
 - **[src]** read in a library source file or `--doc-show` listing
 - **[use]** appears in code that has run (browser, inspector)
 - **[gap]** I have not seen the definition; the file to send is named at the end (section 7)
@@ -115,7 +393,7 @@ Order matters: things you draw later cover earlier ones. Ui paints in `ui.frame(
 
 Immediate widgets owned by the pen: `createButton(text, x, y, w, h)`, `createCheckbox(text, x, y)`, `createSlider(x, y, w, lo, hi)`, `createLabel(text, x, y)`,
 `createTextBox(x, y, w)` return `Widget*` (`.setText()`, `.getText()`, `.selectAll()`, `.show()`, `.hide()`), `destroyWidget(wd)`.
-Ui's `button()`/`input()` use these internally (`Node.wd`), so prefer Ui unless you are not using it.
+Ui's `input()`, `select()`, checkbox, radio and range still use these internally (`Node.wd`). `button()` no longer does once the v2 Ui patch (Part A, section 10) is applied. A Pen2D widget draws itself ON TOP of the page and ignores most CSS.
 
 Default theme colours: `UI_IDLE 0x3A3A46FF`, `UI_HOT 0x4A4A5CFF`, `UI_ACTIVE 0x5B7CFAFF`, `UI_PANEL 0x2A2A33FF`, `UI_BORDER 0x55556AFF`,
 `UI_TEXT 0xE8E8F0FF`, `UI_DIM 0x6A6A7AFF`, `UI_SEL 0x3A5BC8FF`, `UI_FOCUS 0x8FA8FFFF`. **[src]**
@@ -137,7 +415,7 @@ module UI = import "standard/1/Ui.os";           // the alias MUST be UI
 let app: C.Canvas;  app.init();
 let win = app.createWindow("App", 800, 500);
 let ui: UI.Ui;
-ui.init(win);                                    // GUI backend; ui.initTui(80, 24) = text-terminal backend [src]
+ui.init(win);                                    // GUI backend; ui.initTui(80, 24) = render-only terminal backend (Part A section 14)
 let root: UI.Node* = ui.root();                  // an <html> node that fills the window (ui.fillWindow = true)
 
 while (app.frame()) {
@@ -164,7 +442,7 @@ let pg  = root.progress(0.0);                    // later: pg.setRange(0.0, 1.0,
 let box = root.box();        box.style("overflow: auto;");   // generic block
 ```
 
-- Seen working: `row()`, `box()`, `label(text)`, `button(text)`, `input()`, `progress(v)`, `select()` **[use]**. Also documented in `Root.os`: `panel()`. The complete list lives in `Ui/Api.os` **[gap]**.
+- Seen working: `row()`, `box()`, `label(text)`, `button(text)`, `input()`, `progress(v)`, `select()`, `newChild("img")` **[use]**. Also documented in `Root.os`: `panel()`. Full sugar list: `Ui/Api.os`.
 - From HTML: `UI.createByTag("div")`, `UI.createText("hi")`, `node.newChild("span")`, `node.addText("hi")`. **[src]**
 - **Nodes are heap objects.** Never declare `let n: UI.Node;` on the stack; always create with the functions above (they `malloc` + `memset` and run `initTag`).
 - Structure: `append(c)`, `insertBefore(c, ref)`, `remove()` (detach), `destroy()` (free subtree), `detach()`. Walk with `first/last/next/prev/parent` or the element-only `firstEl()/nextEl()/prevEl()`. **[src]**
@@ -199,7 +477,7 @@ ui.setTheme(fgColor, bgColor);
 - **Stylesheets are global**: a rule like `button { ... }` also restyles your own toolbar. Inline `style()` wins for the properties it sets.
 - Sugar fields read after the cascade: `gap, padding, grow, width, height` (`UNSET` = not used), plus `tabIndex`.
 - Layout: block, inline, flex (row/column, `gap`, `flex-grow`), tables, absolute positioning, `overflow: auto/scroll`, z-index. **[src: layout code references DP_/PS_]**
-- **Which CSS properties are supported** is not listed anywhere I can read. The inspector's Styles tab marks each declaration `applied`, `UNSUPPORTED`, `invalid` or `overridden`; turn it on with `ui.recordStyles = true` then `root.markStyle()`. **[use]**
+- **Supported CSS properties:** see Part A section 3 (the full list from `Css/Properties/Property.os`). The inspector's Styles tab marks each declaration `applied`, `UNSUPPORTED`, `invalid` or `overridden`; turn it on with `ui.recordStyles = true` then `root.markStyle()`. **[use]**
 
 ### 3.5 Events: three ways
 
@@ -254,7 +532,7 @@ After `ui.frame()`, `node.box.x/y/w/h` is the border box in document coordinates
 2. Flags like `pressed` are valid for one frame only; read them right after `ui.frame()`.
 3. Sugar fields (`gap, padding, grow, width, height`) set after creation need `node.dirty()`.
 4. Page CSS is global; scope it yourself if the page can restyle your chrome.
-5. `<select>` popups are pending on the Ui side (the paint hook), so dropdowns currently do not open.
+5. `<select>`: the popup is implemented in the Ui source (`Controls/Popup.os`, `Events` popToggle/popCommit, `Paint.paintPopup`) but I have not seen it verified in an app; the select itself is still a Pen2D widget (square, little CSS). Test before relying on it.
 6. Pen2D allows 64 images and 256 widgets (`MAX_IMAGES`, `MAX_WIDGETS`); free images you stop using.
 7. Never keep a Node* after `destroy()`; remove it from the tree first.
 
@@ -398,7 +676,7 @@ For an emulator frame loop, use `monotonicMs()` or a `Stopwatch` with an accumul
 
 ---
 
-## 7. What I still need to fill the [gap]s
+## 7. What I still need to fill the [gap]s (v1 list, mostly historical; the TUI is now covered in Part A section 14)
 Run these and paste the output (each is a `--doc-show`, or just attach the files):
 1. `standard\1\Ui\Api.os` (the whole sugar API: `panel, row, col, grid, checkbox, slider, select, image ...`)
 2. `standard\1\Ui\Types.os` and `Constants.os` (`EV_*`, `NK_*`, `CK_*`, `DP_*`, tag table)

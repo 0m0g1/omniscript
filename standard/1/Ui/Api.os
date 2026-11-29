@@ -67,7 +67,7 @@
     // ---- controls ----
     button(s: char*) => Node* {
         let n: Node* = this.newChild("button");
-        n.text = strDup(s); n.ownsText = true;
+        n.addText(s);                       // <button> is a styled box: its caption is a text child
         return n;
     }
     input() => Node* {

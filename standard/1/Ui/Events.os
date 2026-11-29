@@ -82,6 +82,8 @@ function elementOf(n: Node*) => Node* {
 function isFocusable(n: Node*) => bool {
     if (n.disabled) return false;
     if (n.kind == NK_CONTROL && n.wd != nullptr) return true;
+    if (niIs(n)) return true;
+    if (n.ctl == CK_BUTTON && n.kind != NK_CONTROL) return true;
     if (n.hasTab) return true;
     if (n.row.spec == SP_A && n.hasAttr("href")) return true;
     if (n.row.spec == SP_SUMMARY) return true;
@@ -299,6 +301,57 @@ struct Events {
         if (old != nullptr) { old.focus = false; old.markPaint(); this.push(EV_BLUR, old); }
         this.focus = n;
         if (n != nullptr) { n.focus = true; n.markPaint(); this.push(EV_FOCUS, n); }
+        if (niIs(old)) old.markStyle();                                  // so :focus rules apply and clear
+        if (niIs(n)) { n.caret = NI_CAP; niClampCaret(n); n.markStyle(); }   // caret to the end
+    }
+
+    // ---- native text input ----
+    // drop focus from a native input that was removed, disabled or hidden (its own or an ancestor's display:none)
+    niValidate(root: Node*) => void {
+        let f: Node* = this.focus;
+        if (f == nullptr || !gNativeInput) return;
+        if (!treeHas(root, f)) {
+            // possibly freed: only forget it if it is not in the tree, never dereference it
+            this.focus = nullptr;
+            return;
+        }
+        if (!niIs(f)) return;
+        let gone: bool = f.disabled || f.st.hidden;
+        let a: Node* = f;
+        while (a != nullptr) { if (a.st.display == DP_NONE) gone = true; a = a.parent; }
+        if (gone) this.setFocus(nullptr);
+    }
+
+    niEdited(n: Node*) => void {
+        n.changed = true; n.markPaint();
+        this.push(EV_INPUT, n);
+    }
+
+    niType() => void {
+        let f: Node* = this.focus;
+        if (!niIs(f)) return;
+        let t: char* = this.win.typedText();
+        let i: int = 0; let edited: bool = false;
+        while (t[i] as int != 0) { if (niInsert(f, t[i])) edited = true; i = i + 1; }
+        if (edited) this.niEdited(f);
+    }
+
+    // editing keys (GLFW: Enter 257, Backspace 259, Delete 261, Right 262, Left 263, Home 268, End 269, keypad Enter 335)
+    niKey(k: int) => void {
+        let f: Node* = this.focus;
+        if (!niIs(f)) return;
+        niClampCaret(f);
+        if (k == 259) { if (niErase(f, f.caret - 1)) { f.caret = f.caret - 1; this.niEdited(f); } }
+        else if (k == 261) { if (niErase(f, f.caret)) this.niEdited(f); }
+        else if (k == 262) { f.caret = f.caret + 1; niClampCaret(f); f.markPaint(); }
+        else if (k == 263) { f.caret = f.caret - 1; niClampCaret(f); f.markPaint(); }
+        else if (k == 268) { f.caret = 0; f.markPaint(); }
+        else if (k == 269) { f.caret = NI_CAP; niClampCaret(f); f.markPaint(); }
+        else if ((k == 257 || k == 335) && this.win.keyPressed(k)) {      // submit once, not on auto-repeat
+            f.submitted = true;
+            let form: Node* = this.formOf(f);
+            if (form != nullptr) this.push(EV_SUBMIT, form); else this.push(EV_SUBMIT, f);
+        }
     }
 
     // ---- per-frame: widgets -> nodes -> events ----
@@ -358,6 +411,7 @@ struct Events {
         this.markClicked(t); this.push(EV_CLICK, t);
         let a: Node* = t;
         while (a != nullptr) {
+            if (a.ctl == CK_BUTTON && a.kind != NK_CONTROL && !a.disabled) a.pressed = true;     // <button> is a box now (no widget)
             if (a.row.spec == SP_SUMMARY && a.parent != nullptr && a.parent.row.spec == SP_DETAILS) {
                 a.parent.open = !a.parent.open; a.parent.markLayout(); this.push(EV_CHANGE, a.parent);
             }
@@ -459,6 +513,9 @@ struct Events {
             this.down = nullptr;
         }
 
+        this.niValidate(root);
+        this.niType();
+
         // keys: every key press/repeat goes to the focused element (or the root)
         let k: int = C.KEY_FIRST;
         while (k <= C.KEY_LAST) {
@@ -472,7 +529,8 @@ struct Events {
                     if (tgt == nullptr) tgt = root;
                     let e: Event* = this.push(EV_KEY, tgt);
                     e.key = k;
-                    if ((k == 257 || k == 32) && this.focus != nullptr && this.focus.wd == nullptr) this.clickElement(this.focus);   // Enter / Space
+                    if (niIs(this.focus)) this.niKey(k);
+                    else if ((k == 257 || k == 32) && this.focus != nullptr && this.focus.wd == nullptr) this.clickElement(this.focus);   // Enter / Space
                 }
             }
             k = k + 1;

@@ -16,6 +16,7 @@ let GLFW_OPENGL_CORE_PROFILE: int = 0x32001;
 let GLFW_RESIZABLE: int = 0x20003;
 let GLFW_VISIBLE: int = 0x20004;
 let GLFW_DECORATED: int = 0x20005;
+let GLFW_MAXIMIZED: int = 0x20008;
 
 // keys (GLFW key codes) and mouse buttons
 let KEY_SPACE: int = 32;
@@ -138,6 +139,13 @@ struct Window {
     }
     setSize(w: int, h: int) => void { G.glfwSetWindowSize(this.h, w, h); }
     size(w: int*, h: int*) => void { G.glfwGetWindowSize(this.h, w, h); }
+    // frame / placement (screen coordinates)
+    setDecorated(on: bool) => void { if (on) G.glfwSetWindowAttrib(this.h, GLFW_DECORATED, 1); else G.glfwSetWindowAttrib(this.h, GLFW_DECORATED, 0); }
+    setPos(x: int, y: int) => void { G.glfwSetWindowPos(this.h, x, y); }
+    minimize() => void { G.glfwIconifyWindow(this.h); }
+    maximize() => void { G.glfwMaximizeWindow(this.h); }
+    restore() => void { G.glfwRestoreWindow(this.h); }
+    isMaximized() => bool { return G.glfwGetWindowAttrib(this.h, GLFW_MAXIMIZED) != 0; }
     framebufferSize(w: int*, h: int*) => void { G.glfwGetFramebufferSize(this.h, w, h); }
 
     // true while minimised (framebuffer 0x0): skip rendering this frame

@@ -39,6 +39,7 @@ struct Node {
     pressed: bool = false; changed: bool = false; submitted: bool = false; clicked: bool = false;
     valueDirty: bool = false;          // app changed value/checked/text: push into the widget next frame
     selIndex: int = 0;                 // select: chosen option
+    caret: int = 0; edBuf: char* = nullptr; edMask: char* = nullptr;   // native text input (Controls/Control.os)
     bgImgId: int = 0; bgImgW: float = 0.0; bgImgH: float = 0.0; bgImgUrl: char* = nullptr;   // CSS background-image: loaded image id/size, and the st.bgUrl it was loaded for
     imgId: int = 0; imgW: float = 0.0; imgH: float = 0.0;        // img/canvas: Pen2D image id (0 = none) and its size
 
@@ -157,6 +158,8 @@ struct Node {
         while (a != nullptr) { let an: Attr* = a.next; strFree(a.name); strFree(a.value); CMem.free(a as void*); a = an; }
         strFree(this.tag); strFree(this.id); strFree(this.cls); strFree(this.inlineCss); strFree(this.ctext);
         if (this.ownsText) strFree(this.text);
+        if (this.edBuf != nullptr) CMem.free(this.edBuf as void*);
+        if (this.edMask != nullptr) CMem.free(this.edMask as void*);
         CMem.free(this as void*);
     }
 
@@ -290,7 +293,7 @@ struct Node {
 
     // ---- text / values ----
     setText(s: char*) => void {
-        if (this.kind == NK_TEXT || this.ctl == CK_BUTTON || this.ctl == CK_SELECT) {
+        if (this.kind == NK_TEXT || (this.kind == NK_CONTROL && (this.ctl == CK_BUTTON || this.ctl == CK_SELECT))) {
             if (this.ownsText) strFree(this.text);
             this.text = strDup(s); this.ownsText = true;
             this.markLayout();

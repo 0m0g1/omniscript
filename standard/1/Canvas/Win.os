@@ -116,6 +116,21 @@ struct Win {
 
     setTitle(t: char*) => void { this.win.setTitle(t); }
     close() => void { this.win.requestClose(); }
+    // window frame. setDecorated(false) removes the OS title bar AND borders: the app must then provide moving,
+    // resizing and the caption buttons (standard/1/TitleBar.os does).
+    setDecorated(on: bool) => void { this.win.setDecorated(on); }
+    setPos(x: int, y: int) => void { this.win.setPos(x, y); }
+    setSize(w: int, h: int) => void { this.win.setSize(w, h); }
+    minimize() => void { this.win.minimize(); }
+    maximize() => void { this.win.maximize(); }
+    restore() => void { this.win.restore(); }
+    isMaximized() => bool { return this.win.isMaximized(); }
+    // cursor relative to the client area in SCREEN units (mx / my are framebuffer pixels)
+    cursorScreen(x: int*, y: int*) => void {
+        let cx: double = 0.0; let cy: double = 0.0;
+        this.win.cursor(&cx, &cy);
+        *x = cx as int; *y = cy as int;
+    }
     // OS clipboard (GL and software windows; the handle is the GLFW window)
     setClipboard(t: char*) => void { G.glfwSetClipboardString(this.win.h, t); }
     clipboardText() => char* { return G.glfwGetClipboardString(this.win.h); }

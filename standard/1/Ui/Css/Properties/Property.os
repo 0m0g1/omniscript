@@ -26,7 +26,7 @@ function applyProp(st: Style*, name: char*, v: char*, ctx: CssCtx*, pass: int) =
     if (res == AP_NOMATCH) res = applyPropFlex(st, name, v, ctx, isFs);
     if (res == AP_NOMATCH) res = applyPropGrid(st, name, v, ctx, isFs);
     if (res == AP_NOMATCH) res = applyPropMisc(st, name, v, ctx, isFs);
-    if (res == AP_NOMATCH) res = AP_UNSUPPORTED;      // background-image(url/gradient), filter, animation, ... (not implemented)
+    if (res == AP_NOMATCH) res = AP_UNSUPPORTED;      // no group knows this name (animation, ...)
     return res;
 }
 

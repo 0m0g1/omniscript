@@ -107,6 +107,7 @@
                     c.forceW = UNSET; c.forceH = UNSET;
                 } else {
                     c.box.h = want; c.box.ch = c.box.ch + (want - have);
+                    this.centerButton(c, want - have);     // placeBlock centred for the old height; add half the growth
                 }
             }
         }
@@ -336,6 +337,8 @@
 
     // automatic minimum main size of a row flex item (border box)
     flexFloor(c: Node*) => float {
+        if (c.st.overflow != OV_VISIBLE) return 0.0;     // scroll / clip containers have no automatic minimum
+        if (c.st.minW.u != LU_AUTO) return 0.0;          // explicit min-width: clampMain applies a px value
         let b: Box* = &c.box;
         let hp: float = b.pl + b.pr + b.bl + b.br;
         let fl: float = this.minPref(c) + hp;
