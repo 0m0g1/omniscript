@@ -1,3 +1,4 @@
+// src/Statements/ModuleAndImportStatements.cpp
 // ModuleAndImportStatements.cpp
 // src/Statements/ModuleAndImportStatements.cpp
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <omniscript/Expressions/FunctionInputExpression.h>
 #include <omniscript/extern/ExternResolver.h>
 #include <omniscript/Modules/ModuleResolver.h>
+#include <omniscript/BuildCache.h>
 
 namespace Omniscript {
 
@@ -46,16 +48,19 @@ std::string resolveSourcePath(const std::string& path, const std::string& import
 
     if (path.rfind("std/", 0) == 0 || path.rfind("std\\", 0) == 0) {
         fs::path rest = path.substr(4);
-        candidates.emplace_back(tcRoot / "standard" / edition / rest);
+        for (const auto& dir : stdSearchDirs(tcRoot, edition))   // platform overlay first, same as `import std.x`
+            candidates.emplace_back(dir / rest);
     } else if (path.rfind("standard/", 0) == 0 || path.rfind("standard\\", 0) == 0) {
         fs::path rest = path.substr(9);
         // "standard/1/c/x.os" already names its edition: resolve it as-is under the root.
         candidates.emplace_back(tcRoot / "standard" / rest);
         // "standard/c/x.os" is shorthand for the latest edition.
-        candidates.emplace_back(tcRoot / "standard" / edition / rest);
+        for (const auto& dir : stdSearchDirs(tcRoot, edition))
+            candidates.emplace_back(dir / rest);
     }
     for (const auto& c : candidates) {
         if (fs::is_regular_file(c, ec)) return c.string();
+        BuildCache::global().recordMissing(c.string());
     }
     return path;
 }
@@ -63,6 +68,7 @@ std::string resolveSourcePath(const std::string& path, const std::string& import
 bool tryReadSource(const std::string& path, std::string& out) {
     try {
         out = readFile(path);
+        BuildCache::global().record(path);
         return true;
     } catch (const std::exception&) {
         out.clear();
@@ -244,6 +250,20 @@ std::shared_ptr<Expression> CreateModule::express(SymbolTableType scope) {
     std::vector<std::shared_ptr<ModuleMemberExpression>> members;
 
     auto moduleScope = scope;
+
+    // The scope is shared between modules, so a module global is stored under a unique name
+    // ("gba.M32"). Its bare name is bound only while this module is being compiled; whatever the
+    // bare name meant before is restored on every exit path.
+    std::unordered_map<std::string, std::string> moduleGlobals;
+    struct BareNames {
+        SymbolTableType scope;
+        std::vector<std::pair<std::string, decltype(scope->getLocalSymbol(std::string()))>> saved;
+        ~BareNames() {
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+                scope->restoreLocalSymbol(it->first, it->second);
+            }
+        }
+    } bareNames{moduleScope, {}};
 
     // Flatten includes so their declarations become direct members of this module.
     // `include` is a textual splice: the included file's bare declarations (fn/struct/class/const/
@@ -493,11 +513,15 @@ std::shared_ptr<Expression> CreateModule::express(SymbolTableType scope) {
                     auto stored = moduleScope->lookup(qualifiedVarName);
                     if (stored.found()) {
                         DEBUG_LOG("[Module] Aliasing '" + qualifiedVarName + "' as '" + bareVarName + "'.");
+                        moduleScope->setIrName(qualifiedVarName, qualifiedVarName);
+                        moduleGlobals[bareVarName] = qualifiedVarName;
+                        bareNames.saved.emplace_back(bareVarName, moduleScope->getLocalSymbol(bareVarName));
                         if (stored.isConstant) {
                             moduleScope->setConstant(bareVarName, stored.value, true);
                         } else {
                             moduleScope->setVariable(bareVarName, stored.value, true);
                         }
+                        moduleScope->setIrName(bareVarName, qualifiedVarName);
                     }
                 }
             }
@@ -542,6 +566,7 @@ std::shared_ptr<Expression> CreateModule::express(SymbolTableType scope) {
     }
 
     auto module = std::make_shared<ModuleExpression>(name, members);
+    module->globals = moduleGlobals;
     // `module String { struct String {...} }`: the module constant below is stored under the same
     // key as the struct expression and would replace it, leaving `String{}` / `Str.String{}`
     // with a non-callable Module. Keep the struct reachable under a reserved key; Call falls back
@@ -582,22 +607,13 @@ std::shared_ptr<Statement> CreateModule::reinterprateStatement(std::shared_ptr<S
     };
 
     if (auto assignment = std::dynamic_pointer_cast<AssignVariable>(statement)) {
-        // Do NOT rename module-level variables. Reasons:
-        //
-        //   1. Intra-module lookups: `qpcFreq() { return g_qpcFreq; }` needs to find
-        //      `g_qpcFreq` by bare name. Renaming it to `Time.g_qpcFreq` in the scope
-        //      breaks that, and the LLVM `activeScope` lookup fails for the same reason.
-        //
-        //   2. External access still works: `Time.g_qpcFreq` from outside resolves via
-        //      `ModuleExpression.members` (`ModuleMemberExpression("g_qpcFreq", ...)`),
-        //      which uses the ORIGINAL member name, not the scope-registered name.
-        //
-        //   3. Externs already skip the rename (same treatment).
-        //
-        // Trade-off: two modules declaring the same global name (`let x = 0` in both)
-        // will produce two LLVM globals that LLVM auto-uniquifies to `@x` and `@x.1`.
-        // The `activeScope["x"]` entry gets overwritten by whichever module runs second.
-        // That's a known limitation — fix later with per-module LLVM scoping if needed.
+        // Module-level variables get a unique, module-qualified name so that two modules can
+        // declare the same global. CreateModule::express binds the bare name while the module
+        // is being compiled. Externs keep their C linkage name.
+        if (!assignment->isExtern) {
+            const std::string newName = context + moduleName + "." + assignment->getName();
+            assignment->rename(newName);
+        }
         return assignment;
     }
 
@@ -793,8 +809,10 @@ void aliasLoadedModule(SymbolTableType scope, const LoadedModuleInfo& info, cons
                 for (const auto& o : found.overloads) scope->addOverloadable(nn, o, true);
             } else if (found.isConstantValue()) {
                 scope->setConstant(nn, found.value, true);
+                scope->setIrName(nn, found.irName);
             } else if (found.isVariable()) {
                 scope->setVariable(nn, found.value, true);
+                scope->setIrName(nn, found.irName);
             }
             DEBUG_LOG("[Alias] " + k + " -> " + nn);
         }
@@ -825,8 +843,10 @@ bool bindMember(SymbolTableType scope, const std::string& prefix,
             bound = true;
         } else if (found.isConstantValue()) {
             bound = scope->setConstant(alias, found.value, true);
+            scope->setIrName(alias, found.irName);
         } else if (found.isVariable()) {
             bound = scope->setVariable(alias, found.value, true);
+            scope->setIrName(alias, found.irName);
         }
     }
     if (auto type = scope->getType(qualified)) {

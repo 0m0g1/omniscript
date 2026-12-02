@@ -1,4 +1,7 @@
 #include <cctype>
+#include <cstdint>
+#include <string>
+#include <variant>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/FunctionStatement.h>
@@ -15,9 +18,19 @@
 #include <omniscript/Types/Types.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Symboltable.h>
+#include <omniscript/VariableAttributes.h>
 #include <omniscript/omniscript_pch.h>
 
 namespace Omniscript {
+
+// The lexer stores integer literals in the token's variant value, not as text (getValue() is empty for
+// them), the same way ParseTypes.cpp reads array sizes. Returns the number as text, or the token text.
+static std::string integerTokenText(const Token& tok) {
+    if (auto v = std::get_if<int64_t>(&tok.getVariantValue())) {
+        return std::to_string(*v);
+    }
+    return tok.getValue();
+}
 
 // `a <op>= b` is lowered to `a = a <op> b`; the flag lets the semantic phase call `can <op>=` instead.
 static std::shared_ptr<Statement> makeCompoundBinary(std::shared_ptr<Statement> lhs, TokenTypes op, std::shared_ptr<Statement> rhs) {
@@ -119,6 +132,34 @@ std::shared_ptr<Statement> Parser::parseAssignment(parameterType paramTypes) {
             return nullptr;
         }
     }
+
+    // `let x: T align(N)`: requested alignment in bytes (a power of two), recorded by name for the code generator.
+    auto parseAlignClause = [&]() -> bool {
+        if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "align") return true;
+        eat(TokenTypes::Identifier);
+        eat(TokenTypes::LeftParen);
+        unsigned long long alignBytes = 0;
+        // Read the number from the token text, whatever the lexer calls its type.
+        const std::string alignText = integerTokenText(currentToken);
+        {
+            size_t used = 0;
+            try { alignBytes = std::stoull(alignText, &used, 0); if (used != alignText.size()) alignBytes = 0; }
+            catch (...) { alignBytes = 0; }
+        }
+        if (alignBytes != 0) eat(currentToken.getType());   // consume the number token
+        eat(TokenTypes::RightParen);
+        if (alignBytes == 0 || (alignBytes & (alignBytes - 1)) != 0 || alignBytes > 65536) {
+            console.reportError(
+                Console::SYNTAX_ERROR,
+                "align(N) needs a power of two between 1 and 65536 for variable '" + variableName + "' (got '" + alignText + "')",
+                "To resolve this:\nWrite the alignment in bytes, e.g. `let table: u64[512] align(4096);`",
+                span);
+            return false;
+        }
+        variableAlignmentRegistry()[variableName] = static_cast<unsigned>(alignBytes);
+        return true;
+    };
+    if (!parseAlignClause()) return nullptr;
 
     if (currentToken.getType() != TokenTypes::Assign) {
         if (type) {
@@ -271,6 +312,34 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                 }
                 
                 DEBUG_LOG("Parsing assignment for " + getTokenTypeName(variableType) + " '" + variableName + "' with type '" + currentType->toString() + "'.");
+
+                // `let x: T align(N)`: requested alignment in bytes (a power of two), recorded by name for the code generator.
+                auto parseAlignClause = [&]() -> bool {
+                    if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "align") return true;
+                    eat(TokenTypes::Identifier);
+                    eat(TokenTypes::LeftParen);
+                    unsigned long long alignBytes = 0;
+                    // Read the number from the token text, whatever the lexer calls its type.
+                    const std::string alignText = integerTokenText(currentToken);
+                    {
+                        size_t used = 0;
+                        try { alignBytes = std::stoull(alignText, &used, 0); if (used != alignText.size()) alignBytes = 0; }
+                        catch (...) { alignBytes = 0; }
+                    }
+                    if (alignBytes != 0) eat(currentToken.getType());   // consume the number token
+                    eat(TokenTypes::RightParen);
+                    if (alignBytes == 0 || (alignBytes & (alignBytes - 1)) != 0 || alignBytes > 65536) {
+                        console.reportError(
+                            Console::SYNTAX_ERROR,
+                            "align(N) needs a power of two between 1 and 65536 for variable '" + variableName + "' (got '" + alignText + "')",
+                            "To resolve this:\nWrite the alignment in bytes, e.g. `let table: u64[512] align(4096);`",
+                            span);
+                        return false;
+                    }
+                    variableAlignmentRegistry()[variableName] = static_cast<unsigned>(alignBytes);
+                    return true;
+                };
+                if (!parseAlignClause()) return nullptr;
 
                 // `let s: T(args);` is the same as `let s = T(args);` (C++ style declaration with a constructor call).
                 if (currentToken.getType() == TokenTypes::LeftParen) {

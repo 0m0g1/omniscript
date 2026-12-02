@@ -1,10 +1,19 @@
+// src/Backends/llvm/LLVMAOTBackend.cpp
 #include <cctype>
+#include <algorithm>
+#include <cstdlib>
 #include <omniscript/Backends/llvm/LLVMAOTBackend.h>
+#include <omniscript/CompilationErrors.h>
+#include <omniscript/BuildCache.h>
+#include <omniscript/Toolchain/Toolchain.h>
+#include <omniscript/utils.h>
+#include <omniscript/Backends/llvm/LLVMJITBackend.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/Support/CodeGen.h>
 #include <llvm/Target/TargetMachine.h>
@@ -63,7 +72,7 @@ void LLVMAOTBackend::setupTargetMachine(const Config& config) {
         const llvm::Target* target = llvm::TargetRegistry::lookupTarget(llvm::Triple(targetTriple), error);
         if (!target) {
             logError(config, "Target lookup failed for '" + targetTriple + "': " + error);
-            throw std::runtime_error("Target lookup failed: " + error);
+            throw CompilationAborted("Target lookup failed: " + error);
         }
 
         llvm::TargetOptions opt = buildTargetOptions(config);
@@ -85,7 +94,7 @@ void LLVMAOTBackend::setupTargetMachine(const Config& config) {
 
         if (!tm) {
             logError(config, "Failed to create target machine for: " + targetTriple);
-            throw std::runtime_error("Failed to create target machine");
+            throw CompilationAborted("Failed to create target machine");
         }
 
         configureTargetMachineSettings(config, tm);
@@ -164,21 +173,33 @@ void LLVMAOTBackend::configureTargetMachineSettings(const Config& config, std::s
 }
 
 void LLVMAOTBackend::setupExternalResolvers(const Config& config) {
-    // Commented out due to missing IRGenerator methods
-    /*
-    for (const auto& lib : config.aot.libraries) {
-        irGen->registerExternalLibrary(lib, config.aot.libraryPaths);
+    // Same resolvers the JIT backend registers. Without them nothing resolves OS functions
+    // ("searched in static: '', dynamic: ''") and Thread.os fails to compile.
+    irGen->addExternalResolver("C", std::make_unique<CStdLibResolver>());
+    switch (config.resolveTargetOS()) {
+        case TargetOS::Windows:
+            irGen->addExternalResolver("kernel32", std::make_unique<WindowsAPIResolver>("kernel32"));
+            irGen->addExternalResolver("user32", std::make_unique<WindowsAPIResolver>("user32"));
+            irGen->addExternalResolver("msvcrt", std::make_unique<WindowsAPIResolver>("msvcrt"));
+            break;
+        case TargetOS::Linux:
+        case TargetOS::FreeBSD:
+            irGen->addExternalResolver("libc", std::make_unique<PosixResolver>());
+            irGen->addExternalResolver("libm", std::make_unique<PosixResolver>());
+            irGen->addExternalResolver("libdl", std::make_unique<PosixResolver>());
+            irGen->addExternalResolver("libpthread", std::make_unique<PosixResolver>());
+            break;
+        case TargetOS::MacOS:
+        case TargetOS::iOS:
+            irGen->addExternalResolver("libSystem", std::make_unique<DarwinResolver>());
+            break;
+        case TargetOS::Android:
+            irGen->addExternalResolver("libc", std::make_unique<AndroidResolver>());
+            irGen->addExternalResolver("libm", std::make_unique<AndroidResolver>());
+            break;
+        default:
+            break;
     }
-    for (const auto& framework : config.aot.frameworks) {
-        irGen->registerFramework(framework, config.aot.frameworkPaths);
-    }
-    if (!config.environmentVariables.empty()) {
-        for (const auto& [key, value] : config.environmentVariables) {
-            irGen->setEnvironmentVariable(key, value);
-        }
-    }
-    */
-    DEBUG_LOG("External resolvers setup skipped due to missing IRGenerator methods");
 }
 
 bool LLVMAOTBackend::isLinkerAvailable(const std::string& linker, const Config& config) {
@@ -194,7 +215,7 @@ bool LLVMAOTBackend::isLinkerAvailable(const std::string& linker, const Config& 
     return std::system(cmd.c_str()) == 0;
 }
 
-void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) {
+void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) try {
     compilationStartTime = std::chrono::system_clock::now();
     initializeProfiler(config);
     executePluginCallbacks(config, "pre-execute");
@@ -202,18 +223,11 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     std::string validationError;
     if (!config.validate(validationError)) {
         logError(config, "Configuration validation failed: " + validationError);
-        throw std::runtime_error("Configuration validation failed: " + validationError);
+        throw CompilationAborted("Configuration validation failed: " + validationError);
     }
 
     if (config.diagnostics.verbose) {
         config.printSummary();
-    }
-
-    if (config.incremental.enabled && areAllFilesUpToDate(config) && fs::exists(config.outputPath)) {
-        DEBUG_LOG("Skipping compilation: All source files up to date and output exists");
-        executePluginCallbacks(config, "post-execute");
-        finalizeProfiler(config);
-        return;
     }
 
     scope->setName(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile);
@@ -247,7 +261,7 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
                                     "3. Check for infinite loops or recursive functions that might consume too much memory.\n"
                                     "See compiler options at: https://github.com/0m0g1/omniscript/blob/main/docs/Compiler.md";
             console.reportError(Console::ErrorType::RUNTIME_ERROR, message, suggestion);
-            throw std::runtime_error("Compilation memory limit exceeded");
+            throw CompilationAborted("Compilation memory limit exceeded");
         }
 
         DEBUG_LOG("Evaluating " + statement->toString());
@@ -256,11 +270,11 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         if (!expr) {
             if (config.errorHandling.mode == ErrorRecoveryMode::StopOnFirst) {
                 logError(config, "Expression evaluation failed for statement: " + statement->toString());
-                throw std::runtime_error("Expression evaluation failed");
+                throw CompilationAborted("Expression evaluation failed");
             }
             if (++errorCount >= config.errorHandling.maxErrorCount) {
                 logError(config, "Maximum error count reached");
-                throw std::runtime_error("Too many errors");
+                throw CompilationAborted("Too many errors");
             }
             continue;
         }
@@ -278,6 +292,39 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         irGen->addMainFunction();
     } else {
         DEBUG_LOG("Using custom entry point: " + config.entry);
+        // Export the entry function under its plain name so a linker can find it.
+        llvm::Module* entryModule = irGen->getCurrentModule();
+        llvm::Function* entryFn = nullptr;
+        int matches = 0;
+        if (entryModule) {
+            const std::string prefix = config.entry + "(";
+            for (llvm::Function& f : *entryModule) {
+                if (f.isDeclaration()) continue;
+                if (f.getName() == config.entry || f.getName().starts_with(prefix)) {
+                    entryFn = &f;
+                    ++matches;
+                }
+            }
+        }
+        if (matches != 1) {
+            const std::string msg = matches == 0
+                ? "Entry function '" + config.entry + "' was not found"
+                : "Entry function '" + config.entry + "' is overloaded; it must be unique";
+            logError(config, msg);
+            throw CompilationAborted(msg);
+        }
+        entryFn->setName(config.entry);
+        entryFn->setLinkage(llvm::GlobalValue::ExternalLinkage);
+
+        // A custom entry point means there is no CRT (UEFI, kernels). Firmware provides a committed
+        // stack, and __chkstk / ___chkstk_ms don't exist without the CRT, so don't emit stack probes.
+        if (entryModule) {
+            for (llvm::Function& f : *entryModule) {
+                if (!f.isDeclaration()) {
+                    f.addFnAttr("no-stack-arg-probe");
+                }
+            }
+        }
     }
 
     if (config.diagnostics.logFinalCode) {
@@ -286,6 +333,10 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     }
 
     irGen->printErrors();
+
+    if (auto* vm = irGen->getCurrentModule(); vm && llvm::verifyModule(*vm, &llvm::errs())) {
+        throw CompilationFailed("Module verification failed; no output was written");
+    }
 
     // The optimizer needs the real target layout, so set it before optimizing, not only at emit time.
     if (!targetMachines.empty()) {
@@ -311,11 +362,73 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
 
     linkerDependencies = irGen->getLinkDependencies();
     emitToFile(config);
-    updateFileCache(config);
-    saveFileCache("file_cache.json");
+    // Libraries named by file on the link line are inputs too.
+    std::vector<std::string> linkInputs = linkerDependencies.getLinkerFlags();
+    linkInputs.insert(linkInputs.end(), config.aot.linkerFlags.begin(), config.aot.linkerFlags.end());
+    for (std::string input : linkInputs) {
+        std::erase(input, '"');
+        std::error_code ec;
+        if (fs::is_regular_file(input, ec)) BuildCache::global().record(input);
+    }
     executePluginCallbacks(config, "post-execute");
     finalizeProfiler(config);
+} catch (...) {
+    failCompilation();
 }
+
+namespace {
+
+// lld-link for --target uefi: --toolchain folder, $OMNISCRIPT_TOOLCHAIN/bin, <exe dir>/toolchain/bin,
+// the default LLVM install folder (Windows), then PATH. Empty if none is found.
+std::string findLldLink(const Config& config) {
+    std::error_code ec;
+    std::vector<fs::path> dirs;
+    if (!config.toolchainPath.empty()) dirs.emplace_back(config.toolchainPath);
+    if (const char* env = std::getenv("OMNISCRIPT_TOOLCHAIN")) dirs.emplace_back(fs::path(env) / "bin");
+    const std::string exe = llvm::sys::fs::getMainExecutable(nullptr, nullptr);
+    if (!exe.empty()) dirs.push_back(fs::path(exe).parent_path() / "toolchain" / "bin");
+#ifdef _WIN32
+    dirs.emplace_back("C:/Program Files/LLVM/bin");
+    const char* name = "lld-link.exe";
+    const char* probe = "where lld-link >nul 2>&1";
+#else
+    const char* name = "lld-link";
+    const char* probe = "which lld-link >/dev/null 2>&1";
+#endif
+    for (const auto& d : dirs) {
+        const fs::path c = d / name;
+        if (fs::is_regular_file(c, ec)) return c.string();
+    }
+    return std::system(probe) == 0 ? std::string("lld-link") : std::string();
+}
+
+// Links a freestanding UEFI application: PE32+ with the EFI application subsystem, no C runtime.
+void linkUefi(const std::string& objFile, const std::string& efiFile, const Config& config) {
+    const std::string lld = findLldLink(config);
+    if (lld.empty()) {
+        throw CompilationFailed("--target uefi needs lld-link and could not find it. Pass --toolchain <folder with lld-link>, "
+                                 "put it on PATH, or install LLVM.");
+    }
+    std::string cmd = "\"" + lld + "\" /machine:x64 /subsystem:efi_application /entry:" + config.entry +
+                      " /nodefaultlib /out:\"" + efiFile + "\" \"" + objFile + "\"";
+    for (const auto& f : config.aot.linkerFlags) cmd += " " + f;
+    DEBUG_LOG("UEFI link: " + cmd);
+#ifdef _WIN32
+    const std::string shellCmd = "\"" + cmd + "\"";   // cmd.exe strips one outer quote pair
+#else
+    const std::string& shellCmd = cmd;
+#endif
+    if (std::system(shellCmd.c_str()) != 0) {
+        throw CompilationFailed("lld-link failed (its message is above). An 'undefined symbol' means the program needs a "
+                                 "hosted or runtime function; UEFI builds link with /nodefaultlib.");
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(efiFile, ec)) {
+        throw CompilationFailed("lld-link reported success but " + efiFile + " was not written");
+    }
+}
+
+} // namespace
 
 void LLVMAOTBackend::emitToFile(const Config& config) {
     fs::path outputPath(config.outputPath);
@@ -338,7 +451,8 @@ void LLVMAOTBackend::emitToFile(const Config& config) {
             case OutputFormat::Executable: {
                 fs::path objPath = getTemporaryPath(config, ".o" + suffix);
                 emitObjectFile(objPath.string(), tm);
-                linkExecutable(objPath.string(), targetOutput, config);
+                if (config.uefi) linkUefi(objPath.string(), targetOutput, config);
+                else linkExecutable(objPath.string(), targetOutput, config);
                 if (!config.keepIntermediateFiles) {
                     fs::remove(objPath);
                 }
@@ -416,7 +530,7 @@ void LLVMAOTBackend::emitToFile(const Config& config) {
             }
             default:
                 logError(config, "Unsupported output format");
-                throw std::runtime_error("Unsupported output format");
+                throw CompilationAborted("Unsupported output format");
         }
     }
 
@@ -432,15 +546,15 @@ void LLVMAOTBackend::emitObjectFile(const std::string& objFile, const std::share
     std::error_code ec;
     llvm::raw_fd_ostream dest(objFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open output file: " + ec.message());
+        throw CompilationFailed("Failed to open output file: " + ec.message());
     }
 
     if (!irGen) {
-        throw std::runtime_error("AOT: nothing to emit (no IR was generated; was execute() run?)");
+        throw CompilationFailed("AOT: nothing to emit (no IR was generated; was execute() run?)");
     }
     auto module = irGen->getModule();
     if (!module) {
-        throw std::runtime_error("AOT: the LLVM module is no longer available (already emitted or moved)");
+        throw CompilationFailed("AOT: the LLVM module is no longer available (already emitted or moved)");
     }
     module->setTargetTriple(tm->getTargetTriple());
     module->setDataLayout(tm->createDataLayout());
@@ -456,7 +570,7 @@ void LLVMAOTBackend::emitObjectFile(const std::string& objFile, const std::share
     // `main` in it, and MinGW's startup code then reports "undefined reference to `WinMain'".
     llvm::legacy::PassManager codegenPasses;
     if (tm->addPassesToEmitFile(codegenPasses, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
-        throw std::runtime_error("The target machine cannot emit an object file: " + objFile);
+        throw CompilationFailed("The target machine cannot emit an object file: " + objFile);
     }
     codegenPasses.run(*module);
     dest.flush();
@@ -468,7 +582,7 @@ void LLVMAOTBackend::emitAssemblyFile(const std::string& asmFile, const std::sha
     std::error_code ec;
     llvm::raw_fd_ostream dest(asmFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open output file: " + ec.message());
+        throw CompilationFailed("Failed to open output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -477,7 +591,7 @@ void LLVMAOTBackend::emitAssemblyFile(const std::string& asmFile, const std::sha
 
     llvm::legacy::PassManager codegenPasses;
     if (tm->addPassesToEmitFile(codegenPasses, dest, nullptr, llvm::CodeGenFileType::AssemblyFile)) {
-        throw std::runtime_error("The target machine cannot emit assembly: " + asmFile);
+        throw CompilationFailed("The target machine cannot emit assembly: " + asmFile);
     }
     codegenPasses.run(*module);
     dest.flush();
@@ -489,7 +603,7 @@ void LLVMAOTBackend::emitLLVMIR(const std::string& irFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(irFile, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        throw std::runtime_error("Failed to open IR output file: " + ec.message());
+        throw CompilationFailed("Failed to open IR output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -502,7 +616,7 @@ void LLVMAOTBackend::emitBitcode(const std::string& bcFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(bcFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open bitcode output file: " + ec.message());
+        throw CompilationFailed("Failed to open bitcode output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -520,7 +634,7 @@ void LLVMAOTBackend::createStaticLibrary(const std::string& objFile, const std::
 #endif
     DEBUG_LOG("Creating static library with command: " + cmd);
     if (std::system(cmd.c_str()) != 0) {
-        throw std::runtime_error("Failed to create static library: " + libFile);
+        throw CompilationFailed("Failed to create static library: " + libFile);
     }
     DEBUG_LOG("Static library created: " + libFile);
 }
@@ -529,48 +643,64 @@ namespace {
 
 // Finds the Android NDK's clang wrapper for the target architecture, e.g.
 //   <ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang.cmd
-// The wrapper already passes --target, --sysroot and the API level. The NDK is looked up in
-// config.toolchainPath, then $ANDROID_NDK_HOME, $ANDROID_NDK_ROOT and $ANDROID_NDK. The API level
-// comes from $ANDROID_API (default 24, Android 7.0, the first release with Vulkan).
+// The wrapper already passes --target, --sysroot and the API level. The NDK comes from the shared
+// toolchain locator (Toolchain::locateAndroid): --toolchain, the engine's bundled folder
+// (installed by `osengine --setup android`), ANDROID_HOME/ANDROID_SDK_ROOT (its ndk/ folder) and
+// ANDROID_NDK_HOME/ANDROID_NDK_ROOT/ANDROID_NDK. The API level comes from $ANDROID_API, default
+// Toolchain::androidPins().minApi.
 std::string findAndroidNdkClang(const Config& config, TargetArch arch, std::string& error) {
-    std::string triple;
+    Toolchain::AndroidAbi abi;
     switch (arch) {
-        case TargetArch::ARM64:  triple = "aarch64-linux-android"; break;
-        case TargetArch::ARM32:  triple = "armv7a-linux-androideabi"; break;
-        case TargetArch::X86_64: triple = "x86_64-linux-android"; break;
-        case TargetArch::X86_32: triple = "i686-linux-android"; break;
+        case TargetArch::ARM64:  abi = Toolchain::AndroidAbi::Arm64; break;
+        case TargetArch::ARM32:  abi = Toolchain::AndroidAbi::Arm32; break;
+        case TargetArch::X86_64: abi = Toolchain::AndroidAbi::X86_64; break;
+        case TargetArch::X86_32: abi = Toolchain::AndroidAbi::X86_32; break;
         default:
             error = "Android builds support arm64, arm32, x86_64 and x86_32 (use --target-arch).";
             return "";
     }
 
-    std::vector<std::string> roots;
-    if (!config.toolchainPath.empty()) roots.push_back(config.toolchainPath);
-    for (const char* var : {"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK"}) {
-        const char* value = std::getenv(var);
-        if (value && *value) roots.push_back(value);
-    }
     const char* apiEnv = std::getenv("ANDROID_API");
-    const std::string api = (apiEnv && *apiEnv) ? apiEnv : "24";
-
-#ifdef _WIN32
-    const std::string hostTag = "windows-x86_64", suffix = ".cmd";
-#elif defined(__APPLE__)
-    const std::string hostTag = "darwin-x86_64", suffix = "";
-#else
-    const std::string hostTag = "linux-x86_64", suffix = "";
-#endif
-    const std::string wrapper = triple + api + "-clang" + suffix;
-
-    for (const auto& root : roots) {
-        const fs::path standard = fs::path(root) / "toolchains" / "llvm" / "prebuilt" / hostTag / "bin" / wrapper;
-        if (fs::exists(standard)) return standard.string();
-        const fs::path direct = fs::path(root) / wrapper;   // toolchainPath may already be the NDK's bin folder
-        if (fs::exists(direct)) return direct.string();
+    int api = Toolchain::androidPins().minApi;
+    if (apiEnv && *apiEnv) {
+        try { api = std::stoi(apiEnv); } catch (...) { /* keep the default */ }
     }
-    error = "Android NDK not found. Install the NDK and set ANDROID_NDK_HOME to its folder "
-            "(it contains toolchains/llvm/prebuilt/" + hostTag + "/bin/" + wrapper + "), or pass --toolchain.";
-    return "";
+
+    // Older behaviour kept: --toolchain may point straight at the folder holding the clang wrappers.
+    if (!config.toolchainPath.empty()) {
+        const fs::path direct = fs::path(config.toolchainPath) /
+            Toolchain::AndroidToolchain{}.ndkClang(abi, api).filename();
+        std::error_code ec;
+        if (fs::exists(direct, ec)) return direct.string();
+    }
+
+    Toolchain::Locations loc;
+    loc.explicitNdk = config.toolchainPath;
+    if (loc.explicitNdk.empty()) {
+        for (const char* var : {"ANDROID_NDK"}) {   // the one variable the locator does not read itself
+            const char* value = std::getenv(var);
+            if (value && *value) loc.explicitNdk = value;
+        }
+    }
+    static int anchor = 0;
+    const fs::path exeDir = fs::path(llvm::sys::fs::getMainExecutable(nullptr, &anchor)).parent_path();
+    loc.bundledDir = Toolchain::defaultBundledDir(toolchainRoot(), exeDir);
+
+    const Toolchain::AndroidToolchain tc = Toolchain::locateAndroid(loc);
+    if (!tc.ndk.found()) {
+        error = "Android NDK not found. Run 'osengine --setup android' to install it, or pass --toolchain <ndk root> "
+                "(or set ANDROID_NDK_HOME).";
+        for (const auto& note : tc.notes) error += "\n  note: " + note;
+        return "";
+    }
+    const fs::path clang = tc.ndkClang(abi, api);
+    std::error_code ec;
+    if (!fs::exists(clang, ec)) {
+        error = "The Android NDK at " + tc.ndk.path.string() + " has no " + clang.filename().string() +
+                " (API level " + std::to_string(api) + "). Set ANDROID_API to a level that NDK supports.";
+        return "";
+    }
+    return clang.string();
 }
 
 } // namespace
@@ -580,7 +710,7 @@ void LLVMAOTBackend::createSharedLibrary(const std::string& objFile, const std::
         // Android: link with the NDK's clang, never with the host linker.
         std::string error;
         const std::string clang = findAndroidNdkClang(config, config.resolveTargetArch(), error);
-        if (clang.empty()) throw std::runtime_error(error);
+        if (clang.empty()) throw CompilationFailed(error);
 
         std::string cmd = "\"" + clang + "\" -shared -o \"" + libFile + "\" \"" + objFile + "\" -llog -landroid -lm -ldl";
         for (const auto& flag : config.aot.linkerFlags) cmd += " " + flag;
@@ -591,7 +721,7 @@ void LLVMAOTBackend::createSharedLibrary(const std::string& objFile, const std::
         const std::string& shellCmd = cmd;
 #endif
         if (std::system(shellCmd.c_str()) != 0) {
-            throw std::runtime_error("Failed to create the Android shared library: " + libFile);
+            throw CompilationFailed("Failed to create the Android shared library: " + libFile);
         }
         DEBUG_LOG("Android shared library created: " + libFile);
         return;
@@ -628,7 +758,7 @@ void LLVMAOTBackend::createSharedLibrary(const std::string& objFile, const std::
     }
 
     if (!success) {
-        throw std::runtime_error("Failed to create shared library: " + libFile);
+        throw CompilationFailed("Failed to create shared library: " + libFile);
     }
     DEBUG_LOG("Shared library created: " + libFile);
 }
@@ -637,7 +767,7 @@ void LLVMAOTBackend::emitMachineCode(const std::string& mcFile, const std::share
     std::error_code ec;
     llvm::raw_fd_ostream dest(mcFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open machine code output file: " + ec.message());
+        throw CompilationFailed("Failed to open machine code output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -651,7 +781,7 @@ void LLVMAOTBackend::emitModuleFile(const std::string& modFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(modFile, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        throw std::runtime_error("Failed to open module output file: " + ec.message());
+        throw CompilationFailed("Failed to open module output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -667,7 +797,7 @@ void LLVMAOTBackend::emitPrecompiledHeader(const std::string& pchFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(pchFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open precompiled header output file: " + ec.message());
+        throw CompilationFailed("Failed to open precompiled header output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -680,7 +810,7 @@ void LLVMAOTBackend::emitWebAssembly(const std::string& wasmFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(wasmFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open WebAssembly output file: " + ec.message());
+        throw CompilationFailed("Failed to open WebAssembly output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -690,14 +820,14 @@ void LLVMAOTBackend::emitWebAssembly(const std::string& wasmFile) {
     std::string error;
     auto target = llvm::TargetRegistry::lookupTarget(llvm::Triple(wasmTriple), error);
     if (!target) {
-        throw std::runtime_error("WebAssembly target not available: " + error);
+        throw CompilationFailed("WebAssembly target not available: " + error);
     }
 
     auto wasmTM = std::unique_ptr<llvm::TargetMachine>(
         target->createTargetMachine(llvm::Triple(wasmTriple), "", "", {}, {})
     );
     if (!wasmTM) {
-        throw std::runtime_error("Failed to create WebAssembly target machine");
+        throw CompilationFailed("Failed to create WebAssembly target machine");
     }
 
     module->setDataLayout(wasmTM->createDataLayout());
@@ -709,7 +839,7 @@ void LLVMAOTBackend::emitPTX(const std::string& ptxFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(ptxFile, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        throw std::runtime_error("Failed to open PTX output file: " + ec.message());
+        throw CompilationFailed("Failed to open PTX output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -719,14 +849,14 @@ void LLVMAOTBackend::emitPTX(const std::string& ptxFile) {
     std::string error;
     auto target = llvm::TargetRegistry::lookupTarget(llvm::Triple(ptxTriple), error);
     if (!target) {
-        throw std::runtime_error("NVPTX target not available: " + error);
+        throw CompilationFailed("NVPTX target not available: " + error);
     }
 
     auto ptxTM = std::unique_ptr<llvm::TargetMachine>(
         target->createTargetMachine(llvm::Triple(ptxTriple), "", "", {}, {})
     );
     if (!ptxTM) {
-        throw std::runtime_error("Failed to create NVPTX target machine");
+        throw CompilationFailed("Failed to create NVPTX target machine");
     }
 
     module->setDataLayout(ptxTM->createDataLayout());
@@ -738,7 +868,7 @@ void LLVMAOTBackend::emitSPIRV(const std::string& spirvFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(spirvFile, ec, llvm::sys::fs::OF_None);
     if (ec) {
-        throw std::runtime_error("Failed to open SPIR-V output file: " + ec.message());
+        throw CompilationFailed("Failed to open SPIR-V output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -748,14 +878,14 @@ void LLVMAOTBackend::emitSPIRV(const std::string& spirvFile) {
     std::string error;
     auto target = llvm::TargetRegistry::lookupTarget(llvm::Triple(spirvTriple), error);
     if (!target) {
-        throw std::runtime_error("SPIR target not available: " + error);
+        throw CompilationFailed("SPIR target not available: " + error);
     }
 
     auto spirvTM = std::unique_ptr<llvm::TargetMachine>(
         target->createTargetMachine(llvm::Triple(spirvTriple), "", "", {}, {})
     );
     if (!spirvTM) {
-        throw std::runtime_error("Failed to create SPIR target machine");
+        throw CompilationFailed("Failed to create SPIR target machine");
     }
 
     module->setDataLayout(spirvTM->createDataLayout());
@@ -767,7 +897,7 @@ void LLVMAOTBackend::emitDebugInfo(const std::string& debugFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(debugFile, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        throw std::runtime_error("Failed to open debug info output file: " + ec.message());
+        throw CompilationFailed("Failed to open debug info output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -798,7 +928,7 @@ void LLVMAOTBackend::emitSymbolTable(const std::string& symFile) {
     std::error_code ec;
     llvm::raw_fd_ostream dest(symFile, ec, llvm::sys::fs::OF_Text);
     if (ec) {
-        throw std::runtime_error("Failed to open symbol table output file: " + ec.message());
+        throw CompilationFailed("Failed to open symbol table output file: " + ec.message());
     }
 
     auto module = irGen->getModule();
@@ -983,6 +1113,26 @@ std::string buildUtf8ManifestRes(const std::string& exeFile) {
 
 } // namespace
 
+namespace {
+// <exe dir>/toolchain/bin (or $OMNISCRIPT_TOOLCHAIN/bin): a bundled llvm-mingw. Empty if absent.
+std::string bundledLinkerPath() {
+    std::error_code ec;
+    std::vector<fs::path> roots;
+    if (const char* env = std::getenv("OMNISCRIPT_TOOLCHAIN")) roots.emplace_back(env);
+    std::string exe = llvm::sys::fs::getMainExecutable(nullptr, nullptr);
+    if (!exe.empty()) roots.push_back(fs::path(exe).parent_path() / "toolchain");
+    for (const auto& root : roots) {
+#ifdef _WIN32
+        fs::path cand = root / "bin" / "clang++.exe";
+#else
+        fs::path cand = root / "bin" / "clang++";
+#endif
+        if (fs::is_regular_file(cand, ec)) return cand.string();
+    }
+    return {};
+}
+} // namespace
+
 void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::string& exeFile, const Config& config) {
     std::vector<std::string> additionalLibs = linkerDependencies.getLinkerFlags();
     // `-lopengl32.dll` names no library the linker can find (it looks for libopengl32.dll.a /
@@ -1027,11 +1177,21 @@ void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::strin
             {config.aot.linkerPath, buildLinkerArgs(exeFile, objFile, additionalLibs, defaultLibs, config)});
     }
 
+    // A bundled toolchain beats whatever is on PATH, but not an explicit linkerPath. PATH linkers stay
+    // available as the fallback, so a machine with its own clang/gcc keeps working.
+    if (const std::string bundled = bundledLinkerPath(); !bundled.empty()) {
+        auto args = buildLinkerArgs(exeFile, objFile, additionalLibs, defaultLibs, config);
+        args.push_back("-fuse-ld=lld");
+        const size_t at = config.aot.linkerPath.empty() ? 0 : 1;
+        linkerOptions.insert(linkerOptions.begin() + at, {bundled, std::move(args)});
+    }
+
     bool linked = false;
     std::vector<std::string> cmds, errors, triedLinkers;
 
     for (const auto& [linker, args] : linkerOptions) {
-        if (!isLinkerAvailable(linker, config)) continue;
+        const bool isFile = fs::path(linker).is_absolute() && fs::exists(fs::path(linker));
+        if (!isFile && !isLinkerAvailable(linker, config)) continue;
 
         std::string cmd = "\"" + linker + "\"";
         for (const auto& arg : args) {
@@ -1075,7 +1235,7 @@ void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::strin
                    << "Error: " << errors[i] << "\n\n";
         }
         logError(config, report.str());
-        throw std::runtime_error("Linking failed");
+        throw CompilationAborted("Linking failed");
     }
 
 #ifndef _WIN32
@@ -1111,6 +1271,23 @@ std::vector<std::string> LLVMAOTBackend::buildLinkerArgs(
         // libraries, which breaks the C runtime. They are only meaningful for MSVC's link.exe.
         if (isWindowsSystemDir(fs::path(stripQuotes(path)))) continue;
         args.push_back("-L\"" + path + "\"");
+    }
+    // Libraries the compiler copied next to the build (stb.dll, lunasvg.dll, ...) are found by GNU ld
+    // when linking `-l<name>` against <name>.dll, but only if that folder is a -L path.
+    {
+        std::vector<std::string> extra;
+        std::error_code ec;
+        extra.push_back(fs::current_path(ec).string());
+        extra.push_back(fs::absolute(fs::path(stripQuotes(exeFile)), ec).parent_path().string());
+        const fs::path cwd = fs::current_path(ec);
+        extra.push_back((cwd / "dependencies" / "vk").string());
+        if (const char* sdk = std::getenv("VULKAN_SDK")) extra.push_back((fs::path(sdk) / "Lib").string());
+        for (const auto& d : extra) {
+            if (d.empty() || !fs::is_directory(d, ec)) continue;
+            if (isWindowsSystemDir(fs::path(d))) continue;
+            const std::string flag = "-L\"" + d + "\"";
+            if (std::find(args.begin(), args.end(), flag) == args.end()) args.push_back(flag);
+        }
     }
     for (const auto& flag : config.aot.linkerFlags) {
         args.push_back(flag);

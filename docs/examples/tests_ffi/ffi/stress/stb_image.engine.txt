@@ -1,0 +1,144 @@
+﻿// [ExternResolver] docs/examples/tests_ffi/ffi/third_party/stb/stb_image.h parsed with libclang
+
+// ========================================================================
+// [ExternResolver] generated .os for: docs/examples/tests_ffi/ffi/third_party/stb/stb_image.h
+// ========================================================================
+// -- structs from: C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\third_party\stb\stb_image.h --
+struct stbi_io_callbacks {
+    read: void* = nullptr;
+    skip: void* = nullptr;
+    eof: void* = nullptr;
+}
+struct stbi_info_res {
+    type_: int = 0;
+    x: int = 0;
+    y: int = 0;
+    comp: int = 0;
+    is_16_bit: int = 0;
+    is_hdr: int = 0;
+    is_iphone_png: int = 0;
+}
+
+const STBI_VERSION: int = 1;
+// enum <anonymous>
+const STBI_default: uint = 0;
+const STBI_grey: uint = 1;
+const STBI_grey_alpha: uint = 2;
+const STBI_rgb: uint = 3;
+const STBI_rgb_alpha: uint = 4;
+// enum <anonymous>
+const STBI_type_unsupported: uint = 0;
+const STBI_type_jpeg: uint = 1;
+const STBI_type_png: uint = 2;
+const STBI_type_gif: uint = 3;
+const STBI_type_bmp: uint = 4;
+const STBI_type_psd: uint = 5;
+const STBI_type_pnm: uint = 6;
+const STBI_type_hdr: uint = 7;
+const STBI_type_tga: uint = 8;
+
+// typedef stbi_uc = u8
+// typedef stbi_us = u16
+// typedef stbi_io_callbacks = stbi_io_callbacks
+// typedef stbi_info_res = stbi_info_res
+
+extern "docs/examples/tests_ffi/ffi/ffitest.dll" {
+    fn stbi_load_from_memory(buffer: u8*, len: int, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u8*;
+    fn stbi_load_from_callbacks(clbk: stbi_io_callbacks*, user: void*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u8*;
+    fn stbi_load(filename: char*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u8*;
+    fn stbi_load_from_file(f: _iobuf*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u8*;
+    fn stbi_load_gif_from_memory(buffer: u8*, len: int, delays: int**, x: int*, y: int*, z: int*, comp: int*, req_comp: int) => u8*;
+    fn stbi_load_16_from_memory(buffer: u8*, len: int, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u16*;
+    fn stbi_load_16_from_callbacks(clbk: stbi_io_callbacks*, user: void*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u16*;
+    fn stbi_load_16(filename: char*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u16*;
+    fn stbi_load_from_file_16(f: _iobuf*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => u16*;
+    fn stbi_loadf_from_memory(buffer: u8*, len: int, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => float*;
+    fn stbi_loadf_from_callbacks(clbk: stbi_io_callbacks*, user: void*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => float*;
+    fn stbi_loadf(filename: char*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => float*;
+    fn stbi_loadf_from_file(f: _iobuf*, x: int*, y: int*, channels_in_file: int*, desired_channels: int) => float*;
+    fn stbi_hdr_to_ldr_gamma(gamma: float) => void;
+    fn stbi_hdr_to_ldr_scale(scale: float) => void;
+    fn stbi_ldr_to_hdr_gamma(gamma: float) => void;
+    fn stbi_ldr_to_hdr_scale(scale: float) => void;
+    fn stbi_is_hdr_from_callbacks(clbk: stbi_io_callbacks*, user: void*) => int;
+    fn stbi_is_hdr_from_memory(buffer: u8*, len: int) => int;
+    fn stbi_is_hdr(filename: char*) => int;
+    fn stbi_is_hdr_from_file(f: _iobuf*) => int;
+    fn stbi_failure_reason() => char*;
+    fn stbi_image_free(retval_from_stbi_load: void*) => void;
+    fn stbi_info2_from_memory(buffer: u8*, len: int) => stbi_info_res;
+    fn stbi_info2_from_callbacks(clbk: stbi_io_callbacks*, user: void*) => stbi_info_res;
+    fn stbi_info2(filename: char*) => stbi_info_res;
+    fn stbi_info2_from_file(f: _iobuf*) => stbi_info_res;
+    fn stbi_info_from_memory(buffer: u8*, len: int, x: int*, y: int*, comp: int*) => int;
+    fn stbi_info_from_callbacks(clbk: stbi_io_callbacks*, user: void*, x: int*, y: int*, comp: int*) => int;
+    fn stbi_is_16_bit_from_memory(buffer: u8*, len: int) => int;
+    fn stbi_is_16_bit_from_callbacks(clbk: stbi_io_callbacks*, user: void*) => int;
+    fn stbi_info(filename: char*, x: int*, y: int*, comp: int*) => int;
+    fn stbi_info_from_file(f: _iobuf*, x: int*, y: int*, comp: int*) => int;
+    fn stbi_is_16_bit(filename: char*) => int;
+    fn stbi_is_16_bit_from_file(f: _iobuf*) => int;
+    fn stbi_set_unpremultiply_on_load(flag_true_if_should_unpremultiply: int) => void;
+    fn stbi_convert_iphone_png_to_rgb(flag_true_if_should_convert: int) => void;
+    fn stbi_set_flip_vertically_on_load(flag_true_if_should_flip: int) => void;
+    fn stbi_set_unpremultiply_on_load_thread(flag_true_if_should_unpremultiply: int) => void;
+    fn stbi_convert_iphone_png_to_rgb_thread(flag_true_if_should_convert: int) => void;
+    fn stbi_set_flip_vertically_on_load_thread(flag_true_if_should_flip: int) => void;
+    fn stbi_zlib_decode_malloc_guesssize(buffer: char*, len: int, initial_size: int, outlen: int*) => char*;
+    fn stbi_zlib_decode_malloc_guesssize_headerflag(buffer: char*, len: int, initial_size: int, outlen: int*, parse_header: int) => char*;
+    fn stbi_zlib_decode_malloc(buffer: char*, len: int, outlen: int*) => char*;
+    fn stbi_zlib_decode_buffer(obuffer: char*, olen: int, ibuffer: char*, ilen: int) => int;
+    fn stbi_zlib_decode_noheader_malloc(buffer: char*, len: int, outlen: int*) => char*;
+    fn stbi_zlib_decode_noheader_buffer(obuffer: char*, olen: int, ibuffer: char*, ilen: int) => int;
+}
+
+link error: Symbol 'stbi_load_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_gif_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_16_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_16_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_16' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_load_from_file_16' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_loadf_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_loadf_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_loadf' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_loadf_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_hdr_to_ldr_gamma' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_hdr_to_ldr_scale' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_ldr_to_hdr_gamma' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_ldr_to_hdr_scale' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_hdr_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_hdr_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_hdr' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_hdr_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_failure_reason' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_image_free' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info2_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info2_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info2' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info2_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_16_bit_from_memory' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_16_bit_from_callbacks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_info_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_16_bit' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_is_16_bit_from_file' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_set_unpremultiply_on_load' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_convert_iphone_png_to_rgb' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_set_flip_vertically_on_load' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_set_unpremultiply_on_load_thread' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_convert_iphone_png_to_rgb_thread' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_set_flip_vertically_on_load_thread' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_malloc_guesssize' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_malloc_guesssize_headerflag' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_malloc' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_buffer' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_noheader_malloc' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'stbi_zlib_decode_noheader_buffer' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+Not executing: 47 error(s) reported during IR generation
+terminate called after throwing an instance of 'std::runtime_error'
+  what():  Not executing: 47 error(s) reported during IR generation

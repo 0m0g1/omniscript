@@ -13,6 +13,23 @@
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/DynamicLibraryLLVMResolver.h>
 
 namespace Omniscript {
+
+namespace {
+// True when `target` is the OS this compiler runs on, i.e. loading a library into the host
+// process (LoadLibrary/dlopen) is meaningful. Never true for a cross target.
+bool targetRunsOnHost(TargetOS target) {
+#if defined(_WIN32)
+    return target == TargetOS::Windows;
+#elif defined(__APPLE__)
+    return target == TargetOS::MacOS;
+#elif defined(__linux__)
+    return target == TargetOS::Linux;
+#else
+    (void)target;
+    return false;
+#endif
+}
+} // namespace
 void IRGenerator::finalize() {
     // Find the top-level function
     llvm::Function* topFunc = Module->getFunction("__top_level__");
@@ -395,9 +412,15 @@ void IRGenerator::setupExternalResolvers() {
     }
     
     // Add user-specified libraries
-    for (const auto& lib : configs.aot.libraries) {
-        addExternalResolver("dynamic_lib", 
-            std::make_unique<DynamicLibraryResolver>(lib));
+    // These names (m, pthread, dl, rt, log, android, ...) are for the TARGET linker, which
+    // LLVMAOTBackend already receives as -l flags. Loading them into the host process only
+    // makes sense when the target is the host; for a cross target it can never work.
+    if (targetRunsOnHost(targetOS)) {
+        for (const auto& lib : configs.aot.libraries) {
+            if (lib.empty()) continue;
+            addExternalResolver("dynamic_lib", 
+                std::make_unique<DynamicLibraryResolver>(lib));
+        }
     }
     
     DEBUG_LOG("External function resolver setup completed");

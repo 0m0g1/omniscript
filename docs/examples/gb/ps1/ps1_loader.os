@@ -54,6 +54,9 @@ function biosLoad(path: char*) => bool {
 //   an interrupt acknowledges all of I_STAT and returns.
 // Values >= 0x80000000 are written in decimal (same practice as the constants in ps1_mem.os).
 function stubKernel() => void {
+    SR = SR - (SR & 0x400000);          // clear BEV: exceptions / interrupts use the RAM vector at 0x80
+    R[29] = 2149580784;                 // sp = 0x801FFFF0 (exeApply overrides it if the EXE header sets one)
+    R[30] = R[29];
     // exception vector 0x80: jump out of the way, because 0xA0 and 0xB0 follow closely
     ram32w(0x80, 134217856);            // j 0x80000200            (0x08000080)
     ram32w(0x84, 0);

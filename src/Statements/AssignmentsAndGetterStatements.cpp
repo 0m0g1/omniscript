@@ -76,7 +76,7 @@ std::shared_ptr<Expression> AddressOf::express(SymbolTableType scope) {
         setRootType(Type::createPointerType(referent->getType()));
     }
 
-    auto addrOf = std::make_shared<AddressOfExpression>(name, referent);
+    auto addrOf = std::make_shared<AddressOfExpression>(scope->resolveName(name), referent);
     addrOf->setSpan(this->getSpan());
     return addrOf;
 }
@@ -124,7 +124,13 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
         }
         setType(refType ? refType : Type::createPointerType(referentExpr->getType()));
         setRootType(type);
-        auto ref = std::make_shared<ReferenceExpression>(name, referentExpr);
+        std::string referenceName = name;
+        if (!name.empty()) {
+            if (auto access = std::dynamic_pointer_cast<VariableAccessExpression>(referentExpr)) {
+                referenceName = access->variableName;
+            }
+        }
+        auto ref = std::make_shared<ReferenceExpression>(referenceName, referentExpr);
         ref->type = type;
         ref->setSpan(this->getSpan());
         return ref;
@@ -181,7 +187,7 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
 
     setType(Type::createPointerType(variable->getType()));
     setRootType(type);
-    auto ref = std::make_shared<ReferenceExpression>(name, variable);
+    auto ref = std::make_shared<ReferenceExpression>(scope->resolveName(name), variable);
     ref->type = type;
     ref->setSpan(this->getSpan());
     return ref;
@@ -243,6 +249,11 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     // assignment itself); keep the name we looked it up under rather than building an access to ''.
     if (auto va = std::dynamic_pointer_cast<VariableAssignment>(expr)) {
         if (!va->getName().empty()) resolvedName = va->getName();
+    }
+    // A bare or imported name for a module global: emit the variable's unique name.
+    {
+        const auto symbol = scope->lookup(resolvedName);
+        if (!symbol.irName.empty()) resolvedName = symbol.irName;
     }
 
     if (type) {
@@ -444,6 +455,10 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     DEBUG_LOG("Assigning variable " + variable + (type? " of type " + type->toString() : ""));
 
     std::shared_ptr<Expression> result;
+
+    // Reassigning a module global: remember its unique name BEFORE the scope entry is rewritten.
+    const std::string irName = isReassign ? scope->lookup(variable).irName : std::string();
+    const std::string emittedName = irName.empty() ? variable : irName;
 
     // When a typed declaration fails (bad initializer, type mismatch), still declare the variable with
     // its annotated type. Otherwise every later use reports a bogus "Symbol 'x' could not be resolved"
@@ -668,13 +683,28 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         result = cast;
     }
 
+    // `let p: volatile u32* = 0xB8000 as u32*;`: the initializer's type has no `volatile`, and the scope entry takes
+    // the initializer's type, so every later access through `p` would lose the qualifier. Keep the declared pointer
+    // type by wrapping the initializer in a (no-op) pointer cast to it.
+    if (type && !isReassign && !isExtern && result && result->getType() && type->isPointer() && result->getType()->isPointer()) {
+        auto declaredPtr = std::dynamic_pointer_cast<PointerType>(type);
+        auto actualPtr = std::dynamic_pointer_cast<PointerType>(result->getType());
+        if (declaredPtr && actualPtr && declaredPtr->isVolatile && !actualPtr->isVolatile) {
+            auto cast = std::make_shared<CastExpression>(result, type);
+            cast->setSpan(this->getSpan());
+            result = cast;
+        }
+    }
+
     if (isConstant) {
         scope->setConstant(variable, result);
     } else {
         scope->setVariable(variable, result);
     }
+    // The entry just written (possibly in a function's scope) must keep pointing at the global.
+    if (!irName.empty()) scope->setIrName(variable, irName);
 
-    auto assignment = make_expression<VariableAssignment>(variable, result, isGlobal, isReassign);
+    auto assignment = make_expression<VariableAssignment>(emittedName, result, isGlobal, isReassign);
     // The node above takes its type from the initializer, which drops a declared `T?`
     // (e.g. `let a: Stats? = null;` ended up as plain `Stats`). Keep the declared nullable type.
     if (type && std::dynamic_pointer_cast<NullableType>(type)) {
@@ -715,6 +745,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             } else {
                 scope->setVariable(variable, assignment);
             }
+            if (!irName.empty()) scope->setIrName(variable, irName);
         }
     }
     assignment->isStatic = isStatic;

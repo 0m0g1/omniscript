@@ -4,14 +4,19 @@
 // Not done: dithering, textured-rectangle flip bits, display range registers (the picture always starts at the
 //       display start and has the width / height of the display mode), interlace field timing, perspective correction (the PS1 has none).
 
-let VRAM: u16[524288];          // 1024 x 512 pixels, 15 bit colour, bit 15 = mask
+// EXPERIMENT (engine overlap bug: FB landed 49584 bytes inside VRAM): FB first, padding around VRAM.
 let FB: u8[1228800];            // RGBA output, FBW x FBH packed (max 640 x 480)
+let GPAD1: u8[262144];
+let VRAM: u16[524288];          // 1024 x 512 pixels, 15 bit colour, bit 15 = mask
+let GPAD2: u8[262144];
 let FBW: int = 320;
 let FBH: int = 240;
 
 let GPFIFO: i64[16];            // words of the GP0 command being collected (12 is the longest)
 let GPN: int = 0;
 let GPNEED: int = 1;
+let ENVLOG: int = 0;           // debug: draw-environment / display commands (E1-E5, GP1 00/05-08) still to print
+let GPTRACE: int = 0;           // debug: number of GP0 / GP1 commands still to print
 let GPMODE: int = 0;            // 0 = commands, 1 = CPU -> VRAM pixel data, 2 = line / polyline vertices
 
 // CPU -> VRAM (GP0 A0) and VRAM -> CPU (GP0 C0) transfers
@@ -97,6 +102,22 @@ function vramW(x: int, y: int, v: int) => void {
 
 function rgb15(r: int, g: int, b: int) => int {
     return (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10);
+}
+
+// 4x4 dither offsets (-4..3), stored as digits "value + 4"
+let DTAB: char* = "0415627315047362";
+
+function dClamp(v: int) => int {
+    let r: int = v;
+    if (r < 0) { r = 0; }
+    if (r > 255) { r = 255; }
+    return r;
+}
+
+// like rgb15, but with the PS1 ordered dither (used for gouraud shaded polygons when DITHER is on)
+function rgb15d(r: int, g: int, b: int, x: int, y: int) => int {
+    let o: int = ((DTAB[((y & 3) << 2) + (x & 3)] as int) - 52);
+    return rgb15(dClamp(r + o), dClamp(g + o), dClamp(b + o));
 }
 
 function blendCh(b: int, f: int, mode: int) => int {
@@ -213,11 +234,11 @@ function drawTri(a: int, b: int, c: int, tex: bool, gour: bool, semiP: bool, raw
     let u2: int = VU[i2];
     let t2: int = VV[i2];
     // top-left fill rule: an edge only owns the pixels exactly on it when it is a top or left edge
-    let bias0: int = -1;
+    let bias0: int = 0 - 1;
     if (y1 > y2 || (y1 == y2 && x2 > x1)) { bias0 = 0; }
-    let bias1: int = -1;
+    let bias1: int = 0 - 1;
     if (y2 > y0 || (y2 == y0 && x0 > x2)) { bias1 = 0; }
-    let bias2: int = -1;
+    let bias2: int = 0 - 1;
     if (y0 > y1 || (y0 == y1 && x1 > x0)) { bias2 = 0; }
 
     for (let y: int = miny; y <= maxy; y = y + 1) {
@@ -242,7 +263,8 @@ function drawTri(a: int, b: int, c: int, tex: bool, gour: bool, semiP: bool, raw
                         plotPix(x, y, texColor(t, pr, pg, pb, rawTex), semiP && ((t & 0x8000) != 0));
                     }
                 } else {
-                    plotPix(x, y, rgb15(pr, pg, pb), semiP);
+                    if (gour && DITHER != 0) { plotPix(x, y, rgb15d(pr, pg, pb, x, y), semiP); }
+                    else { plotPix(x, y, rgb15(pr, pg, pb), semiP); }
                 }
             }
         }
@@ -559,6 +581,21 @@ function polyWord(w: i64) => void {
 function gp0Exec() => void {
     let w0: i64 = GPFIFO[0];
     let cmd: int = ((w0 >> 24) & 255) as int;
+    if (GPTRACE > 0 && QDBG != 0) {
+        GPTRACE = GPTRACE - 1;
+        Console.print("GP0");
+        for (let ti: int = 0; ti < GPNEED && ti < 12; ti = ti + 1) {
+            Console.print(" ");
+            printHex(GPFIFO[ti]);
+        }
+        Console.print("\n");
+    }
+    if (QDBG != 0 && ENVLOG > 0 && cmd >= 0xE1 && cmd <= 0xE5) {
+        ENVLOG = ENVLOG - 1;
+        Console.print("ENV GP0 ");
+        printHex(w0);
+        Console.print("\n");
+    }
     if (cmd == 0x02) { gpFill(w0, GPFIFO[1], GPFIFO[2]); }
     else if (cmd >= 0x20 && cmd < 0x40) { execPoly(cmd); }
     else if (cmd >= 0x60 && cmd < 0x80) { execRect(cmd); }
@@ -624,6 +661,18 @@ function gp0Write(w: i64) => void {
 
 function gp1Write(w: i64) => void {
     let cmd: int = ((w >> 24) & 255) as int;
+    if (GPTRACE > 0 && QDBG != 0) {
+        GPTRACE = GPTRACE - 1;
+        Console.print("GP1 ");
+        printHex(w);
+        Console.print("\n");
+    }
+    if (QDBG != 0 && ENVLOG > 0 && (cmd == 0x00 || cmd == 0x05 || cmd == 0x06 || cmd == 0x07 || cmd == 0x08)) {
+        ENVLOG = ENVLOG - 1;
+        Console.print("ENV GP1 ");
+        printHex(w);
+        Console.print("\n");
+    }
     if (cmd == 0x00) { gpuReset(); }
     else if (cmd == 0x01) { GPN = 0; GPMODE = 0; }
     else if (cmd == 0x02) { GPIRQ = 0; }

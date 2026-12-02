@@ -1,4 +1,5 @@
 #include <omniscript/utils.h>
+#include <omniscript/CompilationErrors.h>
 #include <omniscript/Console.h>
 #include <omniscript/omniscript_pch.h>
 #include <cstdlib>
@@ -425,7 +426,8 @@ void sleep_ms(int milliseconds) {
 std::string readFile(const std::string& path) {
     std::ifstream file(path);
     if (!file) {
-        throw std::runtime_error("Error opening file: " + path);
+        throw Omniscript::CompilationFailed("Could not open file '" + path + "'",
+                                            "Check that the path is correct, the file exists and you have permission to read it.");
     }
 
     std::stringstream buffer;

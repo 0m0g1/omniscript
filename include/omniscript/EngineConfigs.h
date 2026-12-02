@@ -233,6 +233,10 @@ struct Config {
     std::vector<std::string> scriptArgs; // arguments for the script itself (after the source file, or after "--")
     std::string outputPath = "a.out";
     std::string entry;
+    bool uefi = false;   // --target uefi: freestanding PE32+ EFI application, linked with lld-link
+    bool runAfterBuild = false;   // --run: boot the built UEFI app in QEMU
+    std::string qemuPath;         // --qemu <exe>: overrides QEMU discovery
+    std::string ovmfPath;         // --ovmf <file.fd>: overrides firmware discovery
     CompileMode mode = CompileMode::JIT;
     std::vector<std::pair<TargetArch, TargetOS>> multiTargets;
     std::string targetTriple;

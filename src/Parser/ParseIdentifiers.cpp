@@ -13,6 +13,7 @@
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/SizeOfStatement.h>
+#include <omniscript/Statements/OffsetOfStatement.h>
 
 namespace Omniscript {
 
@@ -47,6 +48,191 @@ bool g_deferAssignmentToUnary = false;
 std::shared_ptr<Statement> Parser::parseIdentifier() {
     const bool deferAssignment = g_deferAssignmentToUnary;
     g_deferAssignmentToUnary = false;  // consume: must not leak into nested identifiers
+    // Inline assembly. `asm` is a keyword only in these shapes, so a variable named asm still works:
+    //   asm("text")  asm("text" : outputs : inputs : clobbers)  asm att("text" ...)  asm { code: "text"; ... }
+    if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "asm") {
+        const TokenTypes next = lexer.peekToken(1).getType();
+        bool isAsm = false;
+        if (next == TokenTypes::LeftParen && lexer.peekToken(2).getType() == TokenTypes::StringLiteral) {
+            isAsm = true;
+        } else if (next == TokenTypes::Identifier &&
+                   (lexer.peekToken(1).getValue() == "att" || lexer.peekToken(1).getValue() == "intel") &&
+                   lexer.peekToken(2).getType() == TokenTypes::LeftParen &&
+                   lexer.peekToken(3).getType() == TokenTypes::StringLiteral) {
+            isAsm = true;
+        } else if (next == TokenTypes::LeftBrace) {
+            int k = 2;
+            while (lexer.peekToken(k).getType() == TokenTypes::Newline) ++k;
+            const std::string w = lexer.peekToken(k).getValue();
+            isAsm = (w == "code" || w == "in" || w == "out" || w == "clobber" || w == "dialect");
+        }
+
+        if (isAsm) {
+            Token startToken = currentToken;
+            eat(TokenTypes::Identifier);   // eat "asm"
+            auto node = std::make_shared<AsmStatement>();
+            auto skipNewlines = [&]() { while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline); };
+            auto asmError = [&](const std::string& msg) {
+                console.reportError(Console::SYNTAX_ERROR, msg,
+                    "Inline asm forms:\n  asm(\"cli\");\n  asm(\"out dx, al\" : : \"{al}\"(v), \"{dx}\"(p));\n  asm { code: \"cli\"; in dx: p; clobber memory; }",
+                    errorSpanAtCurrentToken());
+            };
+
+            if (currentToken.getType() == TokenTypes::LeftBrace) {
+                // ---- structured block ----
+                //   asm { code: "out dx, al"; in al: val; in dx: port; out al: u8; clobber memory; dialect: att; }
+                eat(TokenTypes::LeftBrace);
+                skipNewlines();
+                bool haveCode = false;
+                while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
+                    const std::string key = currentToken.getValue();
+                    if (key == "code") {
+                        eat(currentToken.getType());
+                        eat(TokenTypes::Colon, "Expected ':' after 'code' in an asm block, e.g. code: \"cli\";");
+                        node->text = currentToken.getValue();
+                        eat(TokenTypes::StringLiteral, "The asm 'code' must be a string.");
+                        haveCode = true;
+                    } else if (key == "dialect") {
+                        eat(currentToken.getType());
+                        eat(TokenTypes::Colon, "Expected ':' after 'dialect', e.g. dialect: att;");
+                        const std::string which = currentToken.getValue();
+                        if (which != "att" && which != "intel") {
+                            asmError("asm dialect must be 'att' or 'intel', found '" + which + "'");
+                        }
+                        node->attDialect = (which == "att");
+                        eat(currentToken.getType());
+                    } else if (key == "in" || key == "out") {
+                        eat(currentToken.getType());
+                        // register name (`dx`) -> "{dx}"; a string is taken as a raw constraint ("r", "i")
+                        std::string constraint = currentToken.getValue();
+                        if (currentToken.getType() != TokenTypes::StringLiteral) constraint = "{" + constraint + "}";
+                        eat(currentToken.getType());
+                        eat(TokenTypes::Colon, "Expected ':' after the register, e.g. in dx: port;  out al: u8;");
+                        if (key == "in") {
+                            node->inputs.push_back({constraint, parseExpression()});
+                        } else {
+                            auto outType = resolveType(parseType());
+                            node->outputs.push_back({"=" + constraint, outType});
+                        }
+                    } else if (key == "clobber") {
+                        eat(currentToken.getType());
+                        while (true) {
+                            node->clobbers.push_back(currentToken.getValue());
+                            eat(currentToken.getType());
+                            if (currentToken.getType() != TokenTypes::Comma) break;
+                            eat(TokenTypes::Comma);
+                        }
+                    } else {
+                        asmError("Unknown asm block entry '" + key + "' (expected code, in, out, clobber or dialect)");
+                        eat(currentToken.getType());   // always advance
+                    }
+                    if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);
+                    skipNewlines();
+                }
+                eat(TokenTypes::RightBrace);
+                if (!haveCode) {
+                    asmError("An asm block needs a code: \"...\"; entry");
+                }
+            } else {
+                // ---- GCC-style: asm("text" : outputs : inputs : clobbers) ----
+                if (currentToken.getType() == TokenTypes::Identifier) {   // asm att(...) / asm intel(...)
+                    node->attDialect = (currentToken.getValue() == "att");
+                    eat(TokenTypes::Identifier);
+                }
+                eat(TokenTypes::LeftParen);
+                skipNewlines();
+                node->text = currentToken.getValue();
+                eat(TokenTypes::StringLiteral);
+                skipNewlines();
+
+                int section = 0;   // 0 = template only, 1 = outputs, 2 = inputs, 3 = clobbers
+                while (currentToken.getType() == TokenTypes::Colon || currentToken.getType() == TokenTypes::ScopeResolution) {
+                    section += (currentToken.getType() == TokenTypes::ScopeResolution) ? 2 : 1;   // `::` = an empty section
+                    eat(currentToken.getType());
+                    skipNewlines();
+                    if (section > 3) {
+                        asmError("asm has at most three ':' sections (outputs, inputs, clobbers)");
+                        break;
+                    }
+                    while (currentToken.getType() == TokenTypes::StringLiteral) {
+                        const std::string constraint = currentToken.getValue();
+                        eat(TokenTypes::StringLiteral);
+                        if (section == 3) {
+                            node->clobbers.push_back(constraint);
+                        } else {
+                            eat(TokenTypes::LeftParen, section == 1
+                                ? "An asm output is written \"={reg}\"(type), e.g. \"={al}\"(u8)."
+                                : "An asm input is written \"{reg}\"(value), e.g. \"{dx}\"(port).");
+                            if (section == 1) {
+                                auto outType = resolveType(parseType());
+                                node->outputs.push_back({constraint, outType});
+                            } else {
+                                node->inputs.push_back({constraint, parseExpression()});
+                            }
+                            eat(TokenTypes::RightParen);
+                        }
+                        skipNewlines();
+                        if (currentToken.getType() != TokenTypes::Comma) break;
+                        eat(TokenTypes::Comma);
+                        skipNewlines();
+                    }
+                }
+                eat(TokenTypes::RightParen);
+            }
+
+            if (node->outputs.size() > 1) {
+                asmError("asm supports at most one output in this version");
+            }
+            auto resultType = (!node->outputs.empty() && node->outputs[0].type)
+                                  ? node->outputs[0].type
+                                  : Type::createPrimitiveType(Kind::Void);
+            node->setType(resultType);
+            node->setRootType(resultType);
+            node->setPosition(startToken, currentToken);
+            return node;
+        }
+    }
+
+    // offsetof(Type, field)
+    if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "offsetof") {
+        Token startToken = currentToken;
+        eat(TokenTypes::Identifier);   // eat "offsetof"
+        eat(TokenTypes::LeftParen);
+        std::vector<std::string> typeTokens = parseType();
+        auto type = resolveType(typeTokens);
+        eat(TokenTypes::Comma);
+        const std::string field = currentToken.getValue();
+        eat(TokenTypes::Identifier, "offsetof expects a field name after the comma, e.g. offsetof(Point, y).");
+        eat(TokenTypes::RightParen);
+
+        auto node = std::make_shared<OffsetOfStatement>();
+        node->measuredType = type;
+        node->fieldName = field;
+        node->setType(Type::createPrimitiveType(Kind::Int32));
+        node->setRootType(std::make_shared<Type>(Kind::Int8));
+        node->setPosition(startToken, currentToken);
+        return node;
+    }
+
+    // static_assert(condition) or static_assert(condition, "message")
+    if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "static_assert") {
+        Token startToken = currentToken;
+        eat(TokenTypes::Identifier);   // eat "static_assert"
+        eat(TokenTypes::LeftParen);
+        auto node = std::make_shared<StaticAssertStatement>();
+        node->condition = parseExpression();
+        if (currentToken.getType() == TokenTypes::Comma) {
+            eat(TokenTypes::Comma);
+            node->message = currentToken.getValue();   // the message literal
+            eat(currentToken.getType());
+        }
+        eat(TokenTypes::RightParen);
+        node->setType(Type::createPrimitiveType(Kind::Void));
+        node->setRootType(Type::createPrimitiveType(Kind::Void));
+        node->setPosition(startToken, currentToken);
+        return node;
+    }
+
     if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "sizeof") {
         Token startToken = currentToken;
         eat(TokenTypes::Identifier); // eat "sizeof"

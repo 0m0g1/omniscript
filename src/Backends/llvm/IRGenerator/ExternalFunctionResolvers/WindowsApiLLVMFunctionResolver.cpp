@@ -1,11 +1,56 @@
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/WindowsAPILLVMResolver.h>
 
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include <filesystem>
 #ifdef _WIN32
 #include <libloaderapi.h>
 #endif
 
 namespace Omniscript {
+namespace {
+// Which system DLL exports `name`? Probed once per name against the real export tables, so the gate
+// and the library choice no longer depend on a hand-written prefix list. ws2_32 is left out on
+// purpose: it exports generic C names (select, bind, accept, ...) that user externs may mean as libc.
+// Host-only: when not running on Windows this returns "" and the callers keep their old behaviour.
+std::string findExportingSystemLibrary(const std::string& name) {
+#ifdef _WIN32
+    static std::mutex mu;
+    static std::unordered_map<std::string, std::string> cache;
+    std::lock_guard<std::mutex> lock(mu);
+    auto hit = cache.find(name);
+    if (hit != cache.end()) return hit->second;
+
+    static const char* const libs[] = {
+        "kernel32", "user32", "gdi32", "advapi32", "shell32", "ole32", "winmm", "comdlg32", "shlwapi"
+    };
+    static std::unordered_map<std::string, HMODULE> loaded;   // handles stay loaded for the process
+
+    std::string found;
+    for (const char* lib : libs) {
+        HMODULE mod;
+        auto lit = loaded.find(lib);
+        if (lit != loaded.end()) mod = lit->second;
+        else { mod = LoadLibraryA((std::string(lib) + ".dll").c_str()); loaded[lib] = mod; }
+        if (!mod) continue;
+        // Exports are ANSI/wide-suffixed (CopyFileA), but scripts may declare the plain name.
+        if (GetProcAddress(mod, name.c_str()) || GetProcAddress(mod, (name + "A").c_str())) {
+            found = lib;
+            break;
+        }
+    }
+    cache[name] = found;
+    return found;
+#else
+    (void)name;
+    return {};
+#endif
+}
+} // namespace
+
 WindowsAPIResolver::WindowsAPIResolver() {
 }
 
@@ -102,6 +147,12 @@ std::string WindowsAPIResolver::getRequiredLibraryForFunction(const std::string&
         return it->second;
     }
     
+    // Ask the system DLLs themselves (this is what makes Sleep, WaitForSingleObject, ... resolve).
+    {
+        const std::string exporter = findExportingSystemLibrary(name);
+        if (!exporter.empty()) return exporter;
+    }
+
     // Default fallback based on function prefixes
     if (name.find("Wsa") == 0 || name.find("WSA") == 0) {
         return "ws2_32";
@@ -120,12 +171,20 @@ std::string WindowsAPIResolver::getRequiredLibraryForFunction(const std::string&
 }
 
 bool WindowsAPIResolver::isLikelyWindowsAPIFunction(const std::string& name) {
+    if (!findExportingSystemLibrary(name).empty()) {
+        return true;
+    }
+    // Not exported by a probed system DLL (or not running on Windows): fall back to name patterns.
     // Check if function name matches common Windows API patterns
     static const std::vector<std::string> windowsApiPrefixes = {
         "Get", "Set", "Create", "Delete", "Open", "Close", "Read", "Write",
         "Find", "Load", "Free", "Query", "Reg", "Shell", "Show", "Update",
         "Message", "Window", "File", "Handle", "Process", "Thread", "WSA",
-        "Copy", "Move", "Remove", "Rename"
+        "Copy", "Move", "Remove", "Rename",
+        // Synchronization, threading and timing (Thread.os): none of these matched a prefix above,
+        // so the AOT backend never treated them as Windows API calls.
+        "Sleep", "Wait", "Initialize", "Enter", "TryEnter", "Leave", "Wake", "Switch",
+        "Release", "Acquire", "Interlocked"
     };
     
     for (const auto& prefix : windowsApiPrefixes) {

@@ -15,6 +15,7 @@ run_vkt.ps1
 dependencies/llvm/
 dependencies/ffmpeg/
 dependencies/openssl/
+dependencies/toolchain
 *.pdb
 bin/
 /.vscode/*
@@ -56,3 +57,4 @@ docs/examples/bench/bench_build_*.csv
 
 docs/examples/grep/fix
 docs/examples/gb/roms
+docs/examples/gb/data

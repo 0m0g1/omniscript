@@ -15,6 +15,7 @@
 //   resolver.expand(statements);          // mutates in place; idempotent
 
 #include <omniscript/extern/CHeaderParser.h>
+#include <omniscript/extern/ClangHeaderParser.h>
 #include <omniscript/extern/OsEmitter.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/ExternHeaderBlock.h>
@@ -43,6 +44,24 @@ struct ResolverConfig {
 
     // Destination of the debug print (std::cout when null).
     std::ostream* debugOut = nullptr;
+
+    // ---- libclang backend ----
+    // Try libclang first; fall back to the hand-written CHeaderParser if it is
+    // unavailable, fails, or returns nothing.
+    bool preferClang = true;
+
+    // Optional dir holding lib/clang/<ver>/include (forwarded to ClangHeaderParser).
+    std::string clangToolchainDir;
+
+    // Extra raw arguments passed to clang as-is (e.g. "-std=c++20").
+    std::vector<std::string> clangExtraArgs;
+
+    // Parse .h files as C++.
+    bool clangForceCpp = false;
+
+    // Also take declarations from the project headers the header includes (its own directory tree and
+    // dependencies/<lib>/), so umbrella headers and cross-header types are emitted. System headers never are.
+    bool clangFollowIncludes = true;
 };
 
 class ExternResolver {
@@ -62,6 +81,9 @@ private:
 
     std::string findHeader(const std::string& hp) const;
     std::string readFile(const std::string& path) const;
+
+    // Returns true if libclang produced a usable result (stored in out).
+    bool parseWithClang(const std::string& fullPath, CHeaderResult& out) const;
 
     std::vector<std::shared_ptr<Statement>> expandOne(const ExternHeaderBlock& block);
 

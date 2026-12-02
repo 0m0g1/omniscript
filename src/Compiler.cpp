@@ -8,6 +8,7 @@
 #include <iostream>
 #include <fstream>
 #include <future>
+#include <optional>
 #ifdef __linux__
 #include <sys/resource.h>
 #include <malloc.h>
@@ -79,7 +80,8 @@ Compiler::compile(const std::vector<std::shared_ptr<Statement>>& statements,
 
     trackMemoryUsage();
     updateProgress(callback, "Compiling", 30.0);
-    perf::ScopedTimer parseTimer(lastStats_.parseTime);
+    std::optional<perf::ScopedTimer> parseTimer;   // reset() below ends the timer exactly once
+    parseTimer.emplace(lastStats_.parseTime);
 
     std::vector<std::shared_ptr<Statement>> parsedStatements = statements;
     if (!config.sourcePaths.empty()) {
@@ -125,7 +127,7 @@ Compiler::compile(const std::vector<std::shared_ptr<Statement>>& statements,
                 .parent_path().string());
         resolver.expand(parsedStatements);
     }
-    parseTimer.~ScopedTimer();
+    parseTimer.reset();
     updateProgress(callback, "Parsing complete", 50.0);
 
     if (cancelled_.load(std::memory_order_acquire)) OMNISCRIPT_UNLIKELY {

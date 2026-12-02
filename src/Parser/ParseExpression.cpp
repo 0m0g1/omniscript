@@ -1,6 +1,7 @@
 // ParseExpression.cpp
 #include <cstdio>
 #include <variant>
+#include <functional>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/NewStatement.h>
 #include <omniscript/Statements/AccessStatements.h>
@@ -69,25 +70,43 @@ std::shared_ptr<Statement> Parser::parseTernaryExpression() {
     return condition;
 }
 
-// Addition and Subtraction (lowest precedence binary operators)
+// Arithmetic / shift / bitwise binary operators, by precedence-climbing (lowest to highest):
+//     level 0: |      level 1: ^      level 2: &
+//     level 3: << >>  level 4: + -    level 5: * / %
+// Same ordering as Rust (and C, except that comparisons sit below the bitwise operators, see
+// comparisonExpression(), so `x & m == 0` means `(x & m) == 0`). All levels are left-associative.
+// Previously `* / % & | ^ << >>` shared ONE level, so `1 + 2 << 3` parsed as `1 + (2 << 3)` and
+// `1 | 6 ^ 3 & 2` as `((1 | 6) ^ 3) & 2`.
 std::shared_ptr<Statement> Parser::parseBinaryExpression() {
-    std::shared_ptr<Statement> left = term(); // Fixed: should call higher precedence
-
-    while (currentToken.getType() == TokenTypes::Plus || currentToken.getType() == TokenTypes::Minus) {
-        Token opToken = currentToken;
-        TokenTypes op = currentToken.getType();
-        
-        if (op == TokenTypes::Plus) {
-            eat(TokenTypes::Plus);
-        } else if (op == TokenTypes::Minus) {
-            eat(TokenTypes::Minus);
+    auto levelOf = [](TokenTypes t) -> int {
+        switch (t) {
+            case TokenTypes::BitwiseOr:   return 0;
+            case TokenTypes::BitwiseXor:  return 1;
+            case TokenTypes::BitwiseAnd:  return 2;
+            case TokenTypes::ShiftLeft:
+            case TokenTypes::ShiftRight:  return 3;
+            case TokenTypes::Plus:
+            case TokenTypes::Minus:       return 4;
+            case TokenTypes::Multiply:
+            case TokenTypes::Divide:
+            case TokenTypes::Modulo:      return 5;
+            default:                      return -1;
         }
+    };
 
-        std::shared_ptr<Statement> right = term(); // Fixed: call same level for left-associativity
-        left = makeBinary(left, opToken, right);
-    }
-
-    return left;
+    std::function<std::shared_ptr<Statement>(int)> climb = [&](int minLevel) -> std::shared_ptr<Statement> {
+        std::shared_ptr<Statement> left = parseAs();
+        for (;;) {
+            const int lvl = levelOf(currentToken.getType());
+            if (lvl < minLevel) break;              // also covers lvl == -1 (not a binary operator)
+            Token opToken = currentToken;
+            eat(opToken.getType());
+            std::shared_ptr<Statement> right = climb(lvl + 1);   // lvl + 1 => left-associative
+            left = makeBinary(left, opToken, right);
+        }
+        return left;
+    };
+    return climb(0);
 }
 
 // Logical OR (lowest precedence)
@@ -118,7 +137,7 @@ std::shared_ptr<Statement> Parser::logicalAndExpression() {
     return left;
 }
 
-// Comparison operators
+// Comparison operators (below all arithmetic/shift/bitwise operators)
 std::shared_ptr<Statement> Parser::comparisonExpression() {
     std::shared_ptr<Statement> left = parseBinaryExpression(); // Fixed: call addition/subtraction level
 
@@ -149,41 +168,9 @@ std::shared_ptr<Statement> Parser::comparisonExpression() {
     return left;
 }
 
-// Multiplicative, bitwise, and shift operators (highest precedence binary)
+// Kept for the header declaration; all binary operators now go through parseBinaryExpression().
 std::shared_ptr<Statement> Parser::term() {
-    std::shared_ptr<Statement> left = parseAs();
-
-    while (currentToken.getType() == TokenTypes::Multiply || currentToken.getType() == TokenTypes::Divide ||
-           currentToken.getType() == TokenTypes::Modulo || currentToken.getType() == TokenTypes::BitwiseAnd ||
-           currentToken.getType() == TokenTypes::BitwiseOr || currentToken.getType() == TokenTypes::BitwiseXor ||
-           currentToken.getType() == TokenTypes::ShiftLeft || currentToken.getType() == TokenTypes::ShiftRight) {
-        
-        Token opToken = currentToken;
-        TokenTypes op = currentToken.getType();
-
-        if (op == TokenTypes::Multiply) {
-            eat(TokenTypes::Multiply);
-        } else if (op == TokenTypes::Divide) {
-            eat(TokenTypes::Divide);
-        } else if (op == TokenTypes::Modulo) {
-            eat(TokenTypes::Modulo);
-        } else if (op == TokenTypes::BitwiseAnd) {
-            eat(TokenTypes::BitwiseAnd);
-        } else if (op == TokenTypes::BitwiseOr) {
-            eat(TokenTypes::BitwiseOr);
-        } else if (op == TokenTypes::BitwiseXor) {
-            eat(TokenTypes::BitwiseXor);
-        } else if (op == TokenTypes::ShiftLeft) {
-            eat(TokenTypes::ShiftLeft);
-        } else if (op == TokenTypes::ShiftRight) {
-            eat(TokenTypes::ShiftRight);
-        } 
-
-        std::shared_ptr<Statement> right = parseAs(); // Fixed: call same level
-        left = makeBinary(left, opToken, right);
-    }
-
-    return left;
+    return parseBinaryExpression();
 }
 
 // Rest of the methods remain the same...

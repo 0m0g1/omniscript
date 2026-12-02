@@ -1,9 +1,19 @@
 // src/Backends/llvm/IRGenerator/IRGeneratorAccess.cpp
 #include <omniscript/Backends/LLVM/IRGenerator.h>
+#include <omniscript/Types/DerivedTypes.h>
 
 namespace Omniscript { std::string instanceAliasTarget(const std::string& name); std::string canonicalTypeName(const std::string& name); }
 
 namespace Omniscript {
+
+// True when the access goes through a pointer declared `volatile T*`: its loads and stores must be volatile
+// (memory-mapped registers, framebuffers), so the optimizer neither removes, merges nor reorders them.
+static bool throughVolatilePointer(const std::shared_ptr<Expression>& base) {
+    if (!base || !base->getType()) return false;
+    auto p = std::dynamic_pointer_cast<PointerType>(base->getType());
+    return p && p->isVolatile;
+}
+
 llvm::Value* IRGenerator::handleAccessExpression(
     std::shared_ptr<AccessExpression> expr, 
     SymbolTableType scope
@@ -249,14 +259,14 @@ llvm::Value* IRGenerator::handleMemberAccess(
             valueToStore = generateCast(valueToStore, currentType);
             if (!valueToStore) return nullptr;
         }
-        Builder->CreateStore(valueToStore, currentPtr);
+        Builder->CreateStore(valueToStore, currentPtr, throughVolatilePointer(expr->expr));
         return valueToStore;
     }
     
     // Aggregates (structs and arrays) evaluate to their address, like array-to-pointer decay
     // in C. Loading an array member by value broke '&this.array' and 'this.array[i]'.
     if (!preservePointer && !currentType->isStructTy() && !currentType->isArrayTy()) {
-        return Builder->CreateLoad(currentType, currentPtr);
+        return Builder->CreateLoad(currentType, currentPtr, throughVolatilePointer(expr->expr));
     }
     return currentPtr;
 }
@@ -357,7 +367,7 @@ llvm::Value* IRGenerator::handleArrowAccess(
             valueToStore = generateCast(valueToStore, fieldType);
             if (!valueToStore) return nullptr;
         }
-        Builder->CreateStore(valueToStore, fieldPtr);
+        Builder->CreateStore(valueToStore, fieldPtr, throughVolatilePointer(expr->expr));
         return valueToStore;
     }
 
@@ -366,7 +376,7 @@ llvm::Value* IRGenerator::handleArrowAccess(
     if (fieldType->isStructTy() || fieldType->isArrayTy()) {
         return fieldPtr;
     }
-    return Builder->CreateLoad(fieldType, fieldPtr);
+    return Builder->CreateLoad(fieldType, fieldPtr, throughVolatilePointer(expr->expr));
 }
 
 llvm::Value* IRGenerator::handleDereference(
@@ -443,12 +453,16 @@ llvm::Value* IRGenerator::handleDereference(
         } else if (valueToStore->getType() != pointeeType) {
             valueToStore = Builder->CreateBitCast(valueToStore, pointeeType, "bitcast.store");
         }
-        Builder->CreateStore(valueToStore, loadedPtr);
+        Builder->CreateStore(valueToStore, loadedPtr, throughVolatilePointer(expr->expr));
         return valueToStore;
     }
 
     // Regular dereference (*ptr)
-    return Builder->CreateLoad(pointeeType, loadedPtr, "load.deref");
+    {
+        auto* derefLoad = Builder->CreateLoad(pointeeType, loadedPtr, "load.deref");
+        if (throughVolatilePointer(expr->expr)) derefLoad->setVolatile(true);
+        return derefLoad;
+    }
 }
 
 llvm::Value* IRGenerator::handleIndexAccess(
@@ -579,7 +593,7 @@ llvm::Value* IRGenerator::handleIndexAccess(
             valueToStore = generateCast(valueToStore, elemTy);
             if (!valueToStore) return nullptr;
         }
-        Builder->CreateStore(valueToStore, elementPtr);
+        Builder->CreateStore(valueToStore, elementPtr, throughVolatilePointer(expr->expr));
         return valueToStore;
     }
 
@@ -587,7 +601,11 @@ llvm::Value* IRGenerator::handleIndexAccess(
     if (isAggregate) {
         return elementPtr;
     }
-    return Builder->CreateLoad(elemTy, elementPtr, "load.index");
+    {
+        auto* indexLoad = Builder->CreateLoad(elemTy, elementPtr, "load.index");
+        if (throughVolatilePointer(expr->expr)) indexLoad->setVolatile(true);
+        return indexLoad;
+    }
 }
 
 }

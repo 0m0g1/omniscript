@@ -47,6 +47,10 @@ std::string findUpwards(std::filesystem::path start, const std::string& rel) {
 
 DynamicLibraryResolver::DynamicLibraryResolver(const std::string& libPath) 
     : libPath_(normalizePath(libPath)) {
+    // Linkage-only extern ("C", "C++"): there is no library to load.
+    // Calling getPermanentLibrary("") is what produced the '' error on Windows.
+    if (libPath_.empty()) return;
+
     namespace fs = std::filesystem;
     std::error_code ec;
     const bool hasDirectory = libPath_.find_first_of("/\\") != std::string::npos;
@@ -99,6 +103,9 @@ llvm::Function* DynamicLibraryResolver::resolve(IRGenerator& generator, const st
         console.reportError(Console::LINK_ERROR, "Symbol '" + name + "' does not exist in the library '" + libPath_ + "'.", FileSpan{});
     }
     
+    // Linkage-only extern: nothing to hand to the linker.
+    if (libPath_.empty()) return func;
+
     // Add library dependency
     LinkDependencies::LibraryInfo info;
     info.name = libPath_;

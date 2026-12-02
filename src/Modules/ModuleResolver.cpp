@@ -1,12 +1,14 @@
 // src/Modules/ModuleResolver.cpp
 #include <omniscript/Modules/ModuleResolver.h>
 #include <omniscript/Modules/Sha256.h>
+#include <omniscript/BuildCache.h>
 #include <omniscript/utils.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 
 namespace Omniscript {
@@ -46,6 +48,7 @@ std::optional<fs::path> firstExisting(const std::vector<fs::path>& candidates, s
         const bool ok = fs::is_regular_file(c, ec);
         tried.push_back("  " + c.generic_string() + (ok ? "  (found)" : ""));
         if (ok) return c;
+        BuildCache::global().recordMissing(c.string());
     }
     return std::nullopt;
 }
@@ -59,6 +62,7 @@ std::optional<ResolvedModule> load(const fs::path& file, const ModuleId& id, std
     m.id = id;
     m.displayPath = file.generic_string();
     m.contentHash = hashContent(m.sourceText);
+    BuildCache::global().record(file.string());
     return m;
 }
 
@@ -173,8 +177,10 @@ public:
         std::vector<fs::path> candidates;
         std::vector<std::string> spellings{rest};
         if (toLower(rest) != rest) spellings.push_back(toLower(rest));
+        const std::vector<fs::path> dirs = stdSearchDirs(fs::path(root_), edition);   // platform overlays first
         for (const auto& sp : spellings)
-            addModuleCandidates(candidates, fs::path(root_) / "standard" / edition, sp);
+            for (const auto& dir : dirs)
+                addModuleCandidates(candidates, dir, sp);
 
         auto found = firstExisting(candidates, tried);
         if (!found) return std::nullopt;
@@ -253,6 +259,24 @@ void recordWatchDependency(const std::string& path) {
     if (out) out << path << '\n';
 }
 
+namespace {
+std::vector<std::string>& platformSlot() {
+    static std::vector<std::string> folders;
+    return folders;
+}
+} // namespace
+
+void setStdPlatforms(std::vector<std::string> folders) { platformSlot() = std::move(folders); }
+const std::vector<std::string>& stdPlatforms() { return platformSlot(); }
+
+std::vector<fs::path> stdSearchDirs(const fs::path& root, const std::string& edition) {
+    const fs::path base = root / "standard" / edition;
+    std::vector<fs::path> dirs;
+    for (const auto& folder : platformSlot()) dirs.push_back(base / "platform" / folder);
+    dirs.push_back(base);
+    return dirs;
+}
+
 ModuleResolver::ModuleResolver(std::string toolchainRoot,
                                std::optional<PackageManifest> manifest,
                                std::optional<Lockfile> lock) {
@@ -280,6 +304,7 @@ ModuleResolver& ModuleResolver::global() {
             ? fs::current_path()
             : toolchainRoot();
         auto manifest = findManifest(root.string(), error);
+        if (!manifest && !error.empty()) std::cerr << "warning: ignoring package manifest: " << error << "\n";
         configureGlobal(root.string(), std::move(manifest), std::nullopt);
     }
     return *globalSlot();

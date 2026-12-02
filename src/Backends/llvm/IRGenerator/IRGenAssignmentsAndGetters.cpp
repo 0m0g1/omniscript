@@ -1,5 +1,6 @@
 // IRGenAssignmentsAndGetters.cpp
 #include <omniscript/Backends/LLVM/IRGenerator.h>
+#include <omniscript/VariableAttributes.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/WindowsAPILLVMResolver.h>
 #include <omniscript/Statements/Statement.h>
@@ -8,8 +9,15 @@
 #include <omniscript/Expressions/CallableExpression.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Types/DerivedTypes.h>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace Omniscript {
+
+// Storage (alloca / global) of variables declared `volatile`. Every later load and store of such a
+// variable is emitted volatile too, so the optimizer cannot remove, merge or reorder them.
+static std::unordered_set<const llvm::Value*> volatileStorage;
 
 // generateCast is signless and always sign-extends. A u8/u16/u32 value widened into a wider
 // variable (`let x: int = A[0]`) must zero-extend or bytes >= 0x80 turn negative.
@@ -23,6 +31,9 @@ static bool isUnsignedSource(const std::shared_ptr<Expression>& e) {
             return false;
     }
 }
+
+// Where each global was first declared ("file:line"), for the duplicate-declaration error.
+static std::unordered_map<const llvm::GlobalVariable*, std::string> globalDeclSites;
 
 llvm::Value* IRGenerator::assignVariable(
     std::shared_ptr<VariableAssignment> statement,
@@ -192,6 +203,21 @@ llvm::Value* IRGenerator::assignVariable(
         return externVar;
     }
 
+    // A global may only be declared once: reusing its storage ignores the new type and size.
+    if (isGlobal && !statement->isReassignment && !statement->isExtern) {
+        if (auto* previous = llvm::dyn_cast_or_null<llvm::GlobalVariable>(activeScope->get(name))) {
+            std::string message = "Global '" + name + "' is already declared";
+            auto site = globalDeclSites.find(previous);
+            if (site != globalDeclSites.end()) message += " (first declared at " + site->second + ")";
+            console.reportError(
+                Console::TYPE_ERROR,
+                message,
+                "Rename one of the declarations (included files and modules can currently collide too)",
+                statement->getSpan());
+            return nullptr;
+        }
+    }
+
     // --- If variable exists, reassign value ---
     // A local `let` is a new declaration even when the name is already visible (a sibling block's variable
     // or one from an enclosing scope): it gets its own alloca, so `let dv: double` never reuses the slot of
@@ -229,7 +255,7 @@ llvm::Value* IRGenerator::assignVariable(
                 // aggregates evaluate to their address; copy the value
                 newValue = Builder->CreateLoad(type, newValue);
             }
-            llvm::StoreInst* store = Builder->CreateStore(newValue, existingVar, isVolatile);
+            llvm::StoreInst* store = Builder->CreateStore(newValue, existingVar, isVolatile || volatileStorage.count(existingVar) > 0);
             store->setAlignment(activeModule->getDataLayout().getPrefTypeAlign(newValue->getType()));
         }
 
@@ -320,6 +346,12 @@ llvm::Value* IRGenerator::assignVariable(
             initVal,
             name
         );
+        const auto declSpan = statement->getSpan();
+        globalDeclSites[gVar] = std::string(declSpan.start.filePath) + ":" + std::to_string(declSpan.start.line);
+        if (isVolatile) volatileStorage.insert(gVar);
+        if (const unsigned wanted = variableAlignment(statement->variableName)) {
+            gVar->setAlignment(llvm::Align(wanted));   // `let x: T align(N)`
+        }
 
         // No initializer: apply the struct's field defaults (constant initializer when every default is a
         // constant, otherwise stores in the global-init function, like a non-constant initializer below).
@@ -503,6 +535,15 @@ llvm::Value* IRGenerator::assignVariable(
                         val = Builder->CreateLoad(type, val);
                     }
 
+                    // Non-constant scalar initializer (e.g. `BASE + 4` is a runtime add in the init
+                    // function): the builder has an insert point here, so widen/convert it like a local.
+                    if (val->getType() != type && !val->getType()->isPointerTy() && !type->isPointerTy() &&
+                        !val->getType()->isAggregateType() && !type->isAggregateType()) {
+                        if (auto* cast = generateCast(val, type, isUnsignedSource(statement->getValue()))) {
+                            val = cast;
+                        }
+                    }
+
                     if (val->getType() != type) {
                         console.reportError(
                             Console::TYPE_ERROR,
@@ -552,9 +593,13 @@ llvm::Value* IRGenerator::assignVariable(
     Builder->SetInsertPoint(entryBlock, entryBlock->begin());
     llvm::AllocaInst* alloca = Builder->CreateAlloca(type, nullptr, name);
     Builder->restoreIP(savedIP);
+    if (isVolatile) volatileStorage.insert(alloca);
 
     // Set alignment
     llvm::Align align = activeModule->getDataLayout().getPrefTypeAlign(type);
+    if (const unsigned wanted = variableAlignment(statement->variableName); wanted > align.value()) {
+        align = llvm::Align(wanted);   // `let x: T align(N)`
+    }
     alloca->setAlignment(align);
 
     // --- Handle initialization ---
@@ -671,9 +716,13 @@ llvm::Value* IRGenerator::getVariable(const std::string& name, bool extractValue
 
     llvm::Value* loaded;
     if (llvm::AllocaInst* alloca = llvm::dyn_cast<llvm::AllocaInst>(val)) {
-        loaded = Builder->CreateLoad(alloca->getAllocatedType(), alloca, name + ".val");
+        auto* load = Builder->CreateLoad(alloca->getAllocatedType(), alloca, name + ".val");
+        if (volatileStorage.count(val)) load->setVolatile(true);
+        loaded = load;
     } else if (llvm::GlobalVariable* gvar = llvm::dyn_cast<llvm::GlobalVariable>(val)) {
-        loaded = Builder->CreateLoad(gvar->getValueType(), gvar, name + ".val");
+        auto* load = Builder->CreateLoad(gvar->getValueType(), gvar, name + ".val");
+        if (volatileStorage.count(val)) load->setVolatile(true);
+        loaded = load;
     } else {
         loaded = val;
     }

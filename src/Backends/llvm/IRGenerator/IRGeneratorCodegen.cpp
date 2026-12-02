@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <llvm/IR/InlineAsm.h>
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Semantic/GenericInstantiator.h>
@@ -14,6 +15,7 @@
 #include <omniscript/Expressions/AccessExpressions.h>
 #include <omniscript/Expressions/CallableExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
+#include <omniscript/AsmEmit.h>   // after LiteralExpressions.h
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/ControlFlowExpressions.h>
 #include <omniscript/Expressions/NullableExpressions.h>
@@ -68,6 +70,41 @@ static llvm::Function* defineAtomicIntrinsic(
         cb.CreateCall(calleeTy, target, { obj });
         cb.CreateRetVoid();
         return fn;
+    }
+    // `intrinsic fn volatile_load_u32(p: u32*) => u32;` / `intrinsic fn volatile_store_u32(p: u32*, v: u32) => void;`
+    // A load or store the optimizer must keep, in order: memory-mapped hardware registers, framebuffers, ...
+    // Like the atomics, the function is defined here with a one-block body that is always inlined.
+    if (mod && (intrinsicName.rfind("volatile_load", 0) == 0 || intrinsicName.rfind("volatile_store", 0) == 0)) {
+        const bool isLoad = intrinsicName.rfind("volatile_load", 0) == 0;
+        if (paramTys.size() != (isLoad ? 1u : 2u) || (isLoad && retTy->isVoidTy())) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                isLoad ? "Intrinsic 'volatile_load_<type>' must be declared as (p: T*) => T"
+                       : "Intrinsic 'volatile_store_<type>' must be declared as (p: T*, v: T) => void",
+                FileSpan{});
+            return nullptr;
+        }
+        llvm::Function* vfn = mod->getFunction(mangledName);
+        if (vfn && !vfn->empty()) return vfn;   // already defined
+        if (!vfn) {
+            auto* vfnTy = llvm::FunctionType::get(retTy, paramTys, false);
+            vfn = llvm::Function::Create(vfnTy, llvm::GlobalValue::InternalLinkage, mangledName, mod);
+        }
+        vfn->addFnAttr(llvm::Attribute::AlwaysInline);
+        auto* ventry = llvm::BasicBlock::Create(mod->getContext(), "entry", vfn);
+        llvm::IRBuilder<> vb(ventry);
+        auto vit = vfn->arg_begin();
+        llvm::Value* vptr = &*vit++;
+        if (isLoad) {
+            auto* ld = vb.CreateAlignedLoad(retTy, vptr, mod->getDataLayout().getABITypeAlign(retTy));
+            ld->setVolatile(true);
+            vb.CreateRet(ld);
+        } else {
+            llvm::Value* vval = &*vit++;
+            auto* st = vb.CreateAlignedStore(vval, vptr, mod->getDataLayout().getABITypeAlign(vval->getType()));
+            st->setVolatile(true);
+            if (retTy->isVoidTy()) vb.CreateRetVoid(); else vb.CreateRet(vval);
+        }
+        return vfn;
     }
     const std::string atomicPrefix = "atomic_";
     if (!mod || intrinsicName.rfind(atomicPrefix, 0) != 0) return nullptr;
@@ -354,6 +391,111 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
         llvm::Module* m = currentModule ? &*currentModule : &*Module;
         const uint64_t sz = m->getDataLayout().getTypeAllocSize(ty).getFixedValue();
         return llvm::ConstantInt::get(llvm::Type::getInt32Ty(*Context), sz);
+    }
+
+    if (auto oo = std::dynamic_pointer_cast<OffsetOfExpression>(value)) {
+        prepareType(oo->measuredType);   // generic instances / later-declared structs must exist first
+        std::string structName;
+        if (auto udt = std::dynamic_pointer_cast<UserDefinedType>(oo->measuredType)) structName = udt->getName();
+        else if (auto unres = std::dynamic_pointer_cast<UnresolvedType>(oo->measuredType)) structName = unres->getTypeString();
+        if (structName.empty()) {
+            console.reportError(Console::TYPE_ERROR,
+                "offsetof: '" + (oo->measuredType ? oo->measuredType->toString() : std::string("?")) + "' is not a struct type",
+                oo->getSpan());
+            return nullptr;
+        }
+        std::vector<std::string> names = { structName, canonicalTypeName(structName) };
+        const size_t dotPos = structName.rfind('.');
+        if (dotPos != std::string::npos) names.push_back(structName.substr(dotPos + 1));
+
+        llvm::StructType* st = nullptr;
+        std::shared_ptr<StructExpression> decl;
+        for (const auto& n : names) {
+            if (!st) {
+                if (auto* t = activeScope->getType(n)) st = llvm::dyn_cast<llvm::StructType>(t);
+                if (!st) st = llvm::StructType::getTypeByName(*Context, n);
+            }
+            if (!decl) decl = findStructDecl(n);
+        }
+        if (!st || !decl || st->isOpaque()) {
+            console.reportError(Console::TYPE_ERROR,
+                "offsetof: cannot find the layout of struct '" + structName + "'", oo->getSpan());
+            return nullptr;
+        }
+        // Field index = position among the declared fields (methods are not part of the LLVM struct).
+        int fieldIndex = -1, position = 0;
+        for (const auto& f : decl->parameters) {
+            if (auto input = std::dynamic_pointer_cast<FunctionInputExpression>(f)) {
+                if (input->name == oo->fieldName) { fieldIndex = position; break; }
+                ++position;
+            }
+        }
+        if (fieldIndex < 0 || static_cast<unsigned>(fieldIndex) >= st->getNumElements()) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "offsetof: struct '" + structName + "' has no field named '" + oo->fieldName + "'", oo->getSpan());
+            return nullptr;
+        }
+        llvm::Module* m = currentModule ? &*currentModule : &*Module;
+        const uint64_t off = m->getDataLayout().getStructLayout(st)->getElementOffset(static_cast<unsigned>(fieldIndex));
+        return llvm::ConstantInt::get(llvm::Type::getInt32Ty(*Context), off);
+    }
+
+    if (auto sa = std::dynamic_pointer_cast<StaticAssertExpression>(value)) {
+        llvm::Value* c = codegen(sa->condition, scope);
+        auto* ci = llvm::dyn_cast_or_null<llvm::ConstantInt>(c);
+        if (!ci) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "static_assert: the condition is not a compile-time constant (use sizeof, offsetof and literals)",
+                sa->getSpan());
+            return nullptr;
+        }
+        if (ci->isZero()) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "static_assert failed" + (sa->message.empty() ? std::string() : ": " + sa->message),
+                sa->getSpan());
+        }
+        return nullptr;
+    }
+
+    // Inline assembly (see AsmExpression / AsmEmit.h): asm("text"), asm("text" : outs : ins : clobbers), asm { ... }.
+    // Intel syntax on x86 (AT&T elsewhere unless the source says otherwise); always has side effects and clobbers memory.
+    if (auto asmExpr = std::dynamic_pointer_cast<AsmExpression>(value)) {
+        if (!Builder->GetInsertBlock()) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "asm can only be used inside a function body", asmExpr->getSpan());
+            return nullptr;
+        }
+        const auto asmArch = configs.resolveTargetArch();
+        const bool x86 = asmArch == TargetArch::X86_64 || asmArch == TargetArch::X86_32;
+
+        std::vector<llvm::Value*> asmInputs;
+        for (const auto& in : asmExpr->inputs) {
+            llvm::Value* v = codegen(in.value, scope);
+            if (!v) return nullptr;   // the operand already reported its error
+            asmInputs.push_back(v);
+        }
+
+        llvm::Type* asmOutType = nullptr;
+        if (!asmExpr->outputs.empty()) {
+            asmOutType = resolveLLVMType(asmExpr->outputs[0].type);
+            if (!asmOutType) {
+                console.reportError(Console::TYPE_ERROR, "asm: unresolved output type", asmExpr->getSpan());
+                return nullptr;
+            }
+        }
+
+        AsmExpression effective = *asmExpr;
+        if (!x86) effective.attDialect = true;
+        AsmEmitResult emitted = emitInlineAsm(*Builder, effective, asmInputs, asmOutType);
+        if (!emitted.error.empty()) {
+            console.reportError(Console::SEMANTIC_ERROR, emitted.error, asmExpr->getSpan());
+            return nullptr;
+        }
+        if (!asmExpr->outputs.empty() && !emitted.value) {
+            console.reportError(Console::INTERNAL_ERROR, "asm with an output produced no value", asmExpr->getSpan());
+            return nullptr;
+        }
+        return emitted.value;   // nullptr for an asm with no output
     }
 
     // Handle VariableAssignment
@@ -1120,6 +1262,40 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
                 return nullptr;
             }
             auto* fnTy = llvm::cast<llvm::FunctionType>(llvmFnTy);
+
+            // Coerce each argument to the parameter type, as createCall does for named callees.
+            // An array value (`msg` loaded as [N x T]) decays to a pointer to its first element.
+            if (!fnTy->isVarArg() && args.size() != fnTy->getNumParams()) {
+                console.reportError(Console::TYPE_ERROR,
+                    "Function pointer call expects " + std::to_string(fnTy->getNumParams()) +
+                    " argument(s) but " + std::to_string(args.size()) + " were provided", FileSpan{});
+                return nullptr;
+            }
+            for (size_t i = 0; i < std::min<size_t>(args.size(), fnTy->getNumParams()); ++i) {
+                llvm::Type* want = fnTy->getParamType(i);
+                if (args[i]->getType() == want) continue;
+                if (args[i]->getType()->isArrayTy() && want->isPointerTy()) {
+                    llvm::Value* base = nullptr;
+                    if (auto* ld = llvm::dyn_cast<llvm::LoadInst>(args[i])) {
+                        base = ld->getPointerOperand();
+                    } else {
+                        llvm::Function* fn = Builder->GetInsertBlock()->getParent();
+                        llvm::IRBuilder<> entry(&fn->getEntryBlock(), fn->getEntryBlock().begin());
+                        auto* tmp = entry.CreateAlloca(args[i]->getType(), nullptr, "arr.decay");
+                        Builder->CreateStore(args[i], tmp);
+                        base = tmp;
+                    }
+                    args[i] = base;   // opaque pointers: the array's address is the element pointer
+                    continue;
+                }
+                llvm::Value* casted = generateCast(args[i], want);
+                if (!casted) {
+                    console.reportError(Console::TYPE_ERROR,
+                        "Argument " + std::to_string(i) + " type mismatch in function pointer call", FileSpan{});
+                    return nullptr;
+                }
+                args[i] = casted;
+            }
             return Builder->CreateCall(fnTy, calleeVal, args);
         }
         

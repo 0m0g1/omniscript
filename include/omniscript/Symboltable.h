@@ -39,6 +39,7 @@ struct SymbolInfo {
     size_t column = 0;
     std::string filePath;
     std::string documentation;
+    std::string irName;   // set when this entry stands for a variable with a different unique name
     
     SymbolInfo() = default;
     SymbolInfo(T val, const std::string& n, bool constant = false, bool pub = true)
@@ -93,6 +94,7 @@ struct LookupResult {
     T value = {};
     std::vector<T> overloads;
     std::string name;
+    std::string irName;
     bool isConstant = false;
     bool isPublic = true;
 
@@ -229,6 +231,30 @@ public:
 
     bool exists(const std::string& name) const {
         return lookup(name).found();
+    }
+
+    // ---- Unique variable names (module globals) ----
+    // The name the code generator must use for `name`.
+    std::string resolveName(const std::string& name) const {
+        auto result = lookup(name);
+        return result.irName.empty() ? name : result.irName;
+    }
+
+    // Applies to an entry in THIS scope only. Call after setVariable / setConstant, which reset it.
+    void setIrName(const std::string& name, const std::string& irName) {
+        auto it = symbols_.find(name);
+        if (it != symbols_.end()) it->second.irName = irName;
+    }
+
+    std::optional<SymbolInfo<T>> getLocalSymbol(const std::string& name) const {
+        auto it = symbols_.find(name);
+        if (it == symbols_.end()) return std::nullopt;
+        return it->second;
+    }
+
+    void restoreLocalSymbol(const std::string& name, const std::optional<SymbolInfo<T>>& previous) {
+        if (previous) symbols_[name] = *previous;
+        else symbols_.erase(name);
     }
     
     bool setVariable(const std::string& name, T value, bool isPublic = true) {
@@ -1314,6 +1340,7 @@ private:
             result.type = it->second.isConstant ? LookupResultType::Type::Constant : LookupResultType::Type::Variable;
             result.value = it->second.value;
             result.name = name;
+            result.irName = it->second.irName;
             result.isConstant = it->second.isConstant;
             result.isPublic = it->second.isPublic;
             return result;

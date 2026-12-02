@@ -432,9 +432,10 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
             }
 
             type = fp.fn->getReturnType();
-            auto callExpr = std::make_shared<CallExpression>(callee, argExprs, type);
+            const std::string calleeVariable = scope->resolveName(callee);
+            auto callExpr = std::make_shared<CallExpression>(calleeVariable, argExprs, type);
             // Non-empty functionTypeName marks this as an indirect call in the IR generator.
-            callExpr->functionTypeName = fp.typeName.empty() ? callee : fp.typeName;
+            callExpr->functionTypeName = fp.typeName.empty() ? calleeVariable : fp.typeName;
             callExpr->setSpan(this->getSpan());
             return callExpr;
         }

@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+#include <unordered_map>
 #include <omniscript/Expressions/Expression.h>
 
 namespace Omniscript {
@@ -141,6 +143,7 @@ public:
 struct ModuleExpression : 
 public AggregateExpression {
     std::vector<std::shared_ptr<ModuleMemberExpression>> members;
+    std::unordered_map<std::string, std::string> globals;   // source name -> unique name ("M32" -> "gba.M32")
 
     ModuleExpression(const std::string& moduleName, const std::vector<std::shared_ptr<ModuleMemberExpression>>& members = {})
         : members(members) {
@@ -162,7 +165,9 @@ public AggregateExpression {
         for (const auto& member : members) {
             clonedMembers.push_back(std::dynamic_pointer_cast<ModuleMemberExpression>(member->clone()));
         }
-        return std::make_shared<ModuleExpression>(name, clonedMembers);
+        auto cloned = std::make_shared<ModuleExpression>(name, clonedMembers);
+        cloned->globals = globals;
+        return cloned;
     }
 
     // Silent lookup (no error is reported on a miss). Module functions/variables are registered under

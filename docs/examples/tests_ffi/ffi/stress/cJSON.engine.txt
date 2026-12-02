@@ -1,0 +1,203 @@
+﻿// [ExternResolver] docs/examples/tests_ffi/ffi/third_party/cjson/cJSON.h parsed with libclang
+
+// ========================================================================
+// [ExternResolver] generated .os for: docs/examples/tests_ffi/ffi/third_party/cjson/cJSON.h
+// ========================================================================
+// -- structs from: C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\third_party\cjson\cJSON.h --
+struct cJSON {
+    next: cJSON* = nullptr;
+    prev: cJSON* = nullptr;
+    child: cJSON* = nullptr;
+    type_: int = 0;
+    valuestring: char* = nullptr;
+    valueint: int = 0;
+    valuedouble: double = 0.0;
+    string: char* = nullptr;
+}
+struct cJSON_Hooks {
+    malloc_fn: void* = nullptr;
+    free_fn: void* = nullptr;
+}
+
+const CJSON_VERSION_MAJOR: int = 1;
+const CJSON_VERSION_MINOR: int = 7;
+const CJSON_VERSION_PATCH: int = 18;
+const cJSON_Invalid: int = 0;
+const cJSON_False: int = 1;
+const cJSON_True: int = 2;
+const cJSON_NULL: int = 4;
+const cJSON_Number: int = 8;
+const cJSON_String: int = 16;
+const cJSON_Array: int = 32;
+const cJSON_Object: int = 64;
+const cJSON_Raw: int = 128;
+const cJSON_IsReference: int = 256;
+const cJSON_StringIsConst: int = 512;
+const CJSON_NESTING_LIMIT: int = 1000;
+
+// typedef cJSON = cJSON
+// typedef cJSON_Hooks = cJSON_Hooks
+// typedef cJSON_bool = int
+
+extern "docs/examples/tests_ffi/ffi/ffitest.dll" {
+    fn cJSON_Version() => char*;
+    fn cJSON_InitHooks(hooks: cJSON_Hooks*) => void;
+    fn cJSON_Parse(value: char*) => cJSON*;
+    fn cJSON_ParseWithLength(value: char*, buffer_length: u64) => cJSON*;
+    fn cJSON_ParseWithOpts(value: char*, return_parse_end: char**, require_null_terminated: int) => cJSON*;
+    fn cJSON_ParseWithLengthOpts(value: char*, buffer_length: u64, return_parse_end: char**, require_null_terminated: int) => cJSON*;
+    fn cJSON_Print(item: cJSON*) => char*;
+    fn cJSON_PrintUnformatted(item: cJSON*) => char*;
+    fn cJSON_PrintBuffered(item: cJSON*, prebuffer: int, fmt: int) => char*;
+    fn cJSON_PrintPreallocated(item: cJSON*, buffer: char*, length: int, format: int) => int;
+    fn cJSON_Delete(item: cJSON*) => void;
+    fn cJSON_GetArraySize(array: cJSON*) => int;
+    fn cJSON_GetArrayItem(array: cJSON*, index: int) => cJSON*;
+    fn cJSON_GetObjectItem(object: cJSON*, string: char*) => cJSON*;
+    fn cJSON_GetObjectItemCaseSensitive(object: cJSON*, string: char*) => cJSON*;
+    fn cJSON_HasObjectItem(object: cJSON*, string: char*) => int;
+    fn cJSON_GetErrorPtr() => char*;
+    fn cJSON_GetStringValue(item: cJSON*) => char*;
+    fn cJSON_GetNumberValue(item: cJSON*) => double;
+    fn cJSON_IsInvalid(item: cJSON*) => int;
+    fn cJSON_IsFalse(item: cJSON*) => int;
+    fn cJSON_IsTrue(item: cJSON*) => int;
+    fn cJSON_IsBool(item: cJSON*) => int;
+    fn cJSON_IsNull(item: cJSON*) => int;
+    fn cJSON_IsNumber(item: cJSON*) => int;
+    fn cJSON_IsString(item: cJSON*) => int;
+    fn cJSON_IsArray(item: cJSON*) => int;
+    fn cJSON_IsObject(item: cJSON*) => int;
+    fn cJSON_IsRaw(item: cJSON*) => int;
+    fn cJSON_CreateNull() => cJSON*;
+    fn cJSON_CreateTrue() => cJSON*;
+    fn cJSON_CreateFalse() => cJSON*;
+    fn cJSON_CreateBool(boolean: int) => cJSON*;
+    fn cJSON_CreateNumber(num: double) => cJSON*;
+    fn cJSON_CreateString(string: char*) => cJSON*;
+    fn cJSON_CreateRaw(raw: char*) => cJSON*;
+    fn cJSON_CreateArray() => cJSON*;
+    fn cJSON_CreateObject() => cJSON*;
+    fn cJSON_CreateStringReference(string: char*) => cJSON*;
+    fn cJSON_CreateObjectReference(child: cJSON*) => cJSON*;
+    fn cJSON_CreateArrayReference(child: cJSON*) => cJSON*;
+    fn cJSON_CreateIntArray(numbers: int*, count: int) => cJSON*;
+    fn cJSON_CreateFloatArray(numbers: float*, count: int) => cJSON*;
+    fn cJSON_CreateDoubleArray(numbers: double*, count: int) => cJSON*;
+    fn cJSON_CreateStringArray(strings: char**, count: int) => cJSON*;
+    fn cJSON_AddItemToArray(array: cJSON*, item: cJSON*) => int;
+    fn cJSON_AddItemToObject(object: cJSON*, string: char*, item: cJSON*) => int;
+    fn cJSON_AddItemToObjectCS(object: cJSON*, string: char*, item: cJSON*) => int;
+    fn cJSON_AddItemReferenceToArray(array: cJSON*, item: cJSON*) => int;
+    fn cJSON_AddItemReferenceToObject(object: cJSON*, string: char*, item: cJSON*) => int;
+    fn cJSON_DetachItemViaPointer(parent: cJSON*, item: cJSON*) => cJSON*;
+    fn cJSON_DetachItemFromArray(array: cJSON*, which: int) => cJSON*;
+    fn cJSON_DeleteItemFromArray(array: cJSON*, which: int) => void;
+    fn cJSON_DetachItemFromObject(object: cJSON*, string: char*) => cJSON*;
+    fn cJSON_DetachItemFromObjectCaseSensitive(object: cJSON*, string: char*) => cJSON*;
+    fn cJSON_DeleteItemFromObject(object: cJSON*, string: char*) => void;
+    fn cJSON_DeleteItemFromObjectCaseSensitive(object: cJSON*, string: char*) => void;
+    fn cJSON_InsertItemInArray(array: cJSON*, which: int, newitem: cJSON*) => int;
+    fn cJSON_ReplaceItemViaPointer(parent: cJSON*, item: cJSON*, replacement: cJSON*) => int;
+    fn cJSON_ReplaceItemInArray(array: cJSON*, which: int, newitem: cJSON*) => int;
+    fn cJSON_ReplaceItemInObject(object: cJSON*, string: char*, newitem: cJSON*) => int;
+    fn cJSON_ReplaceItemInObjectCaseSensitive(object: cJSON*, string: char*, newitem: cJSON*) => int;
+    fn cJSON_Duplicate(item: cJSON*, recurse: int) => cJSON*;
+    fn cJSON_Compare(a: cJSON*, b: cJSON*, case_sensitive: int) => int;
+    fn cJSON_Minify(json: char*) => void;
+    fn cJSON_AddNullToObject(object: cJSON*, name: char*) => cJSON*;
+    fn cJSON_AddTrueToObject(object: cJSON*, name: char*) => cJSON*;
+    fn cJSON_AddFalseToObject(object: cJSON*, name: char*) => cJSON*;
+    fn cJSON_AddBoolToObject(object: cJSON*, name: char*, boolean: int) => cJSON*;
+    fn cJSON_AddNumberToObject(object: cJSON*, name: char*, number: double) => cJSON*;
+    fn cJSON_AddStringToObject(object: cJSON*, name: char*, string: char*) => cJSON*;
+    fn cJSON_AddRawToObject(object: cJSON*, name: char*, raw: char*) => cJSON*;
+    fn cJSON_AddObjectToObject(object: cJSON*, name: char*) => cJSON*;
+    fn cJSON_AddArrayToObject(object: cJSON*, name: char*) => cJSON*;
+    fn cJSON_SetNumberHelper(object: cJSON*, number: double) => double;
+    fn cJSON_SetValuestring(object: cJSON*, valuestring: char*) => char*;
+    fn cJSON_malloc(size: u64) => void*;
+    fn cJSON_free(object: void*) => void;
+}
+
+link error: Symbol 'cJSON_Version' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_InitHooks' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Parse' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ParseWithLength' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ParseWithOpts' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ParseWithLengthOpts' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Print' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_PrintUnformatted' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_PrintBuffered' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_PrintPreallocated' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Delete' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetArraySize' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetArrayItem' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetObjectItem' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetObjectItemCaseSensitive' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_HasObjectItem' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetErrorPtr' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetStringValue' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_GetNumberValue' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsInvalid' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsFalse' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsTrue' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsBool' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsNull' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsNumber' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsString' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_IsRaw' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateNull' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateTrue' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateFalse' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateBool' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateNumber' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateString' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateRaw' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateStringReference' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateObjectReference' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateArrayReference' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateIntArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateFloatArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateDoubleArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_CreateStringArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddItemToArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddItemToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddItemToObjectCS' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddItemReferenceToArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddItemReferenceToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DetachItemViaPointer' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DetachItemFromArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DeleteItemFromArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DetachItemFromObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DetachItemFromObjectCaseSensitive' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DeleteItemFromObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_DeleteItemFromObjectCaseSensitive' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_InsertItemInArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ReplaceItemViaPointer' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ReplaceItemInArray' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ReplaceItemInObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_ReplaceItemInObjectCaseSensitive' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Duplicate' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Compare' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_Minify' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddNullToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddTrueToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddFalseToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddBoolToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddNumberToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddStringToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddRawToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddObjectToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_AddArrayToObject' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_SetNumberHelper' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_SetValuestring' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_malloc' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+link error: Symbol 'cJSON_free' does not exist in the library 'C:\dev\omniscript\omniscript\docs\examples\tests_ffi\ffi\ffitest.dll'.
+Not executing: 78 error(s) reported during IR generation
+terminate called after throwing an instance of 'std::runtime_error'
+  what():  Not executing: 78 error(s) reported during IR generation

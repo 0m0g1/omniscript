@@ -1,6 +1,7 @@
 #pragma once
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Target_config.h>
+#include <omniscript/BuildCache.h>
 #include <omniscript/Backends/JITBackend.h>
 #include <omniscript/Backends/LLVM/LLVMExternalFunctionResolver.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/CLLVMResolver.h>
@@ -69,6 +70,9 @@ public:
     void initialize() override;
     void execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) override;
     void cleanup();
+
+    // Runs a cached object. Returns false (nothing executed) if it cannot be linked.
+    bool executeCached(const CachedBuild& build, const Config& config);
 
     // JIT-specific methods
     bool isCompiled(const std::string& functionName) const;

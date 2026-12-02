@@ -5,6 +5,7 @@
 #include <llvm/Support/Format.h>
 #include <chrono>
 #include <omniscript/Backends/llvm/LLVMJITBackend.h>
+#include <omniscript/CompilationErrors.h>
 #include <omniscript/Core.h>
 #include <omniscript/omniscript_pch.h>
 #include <llvm/Transforms/Utils/Cloning.h>
@@ -19,6 +20,8 @@
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/ExecutionEngine/Orc/CompileUtils.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <thread>
 #include <fstream>
 #include <filesystem>
@@ -69,13 +72,13 @@ void LLVMJITBackend::setupJITEngine(const Config& config) {
     DEBUG_LOG("Setting up the JIT engine");
     if (config.isCrossCompilation()) {
         logError(config, "JIT compilation is not supported for cross-compilation targets");
-        throw std::runtime_error("JIT compilation not supported for cross-compilation");
+        throw CompilationAborted("JIT compilation not supported for cross-compilation");
     }
 
     auto jtmbExpected = createTargetMachineBuilder(config);
     if (!jtmbExpected) {
         logError(config, "Failed to create JIT target machine builder: " + llvm::toString(jtmbExpected.takeError()));
-        throw std::runtime_error("Failed to create JIT target machine builder");
+        throw CompilationAborted("Failed to create JIT target machine builder");
     }
 
     auto jtmb = std::move(*jtmbExpected);
@@ -85,7 +88,7 @@ void LLVMJITBackend::setupJITEngine(const Config& config) {
 
     if (!jitOrError) {
         logError(config, "Failed to create LLJIT: " + llvm::toString(jitOrError.takeError()));
-        throw std::runtime_error("Failed to create LLJIT");
+        throw CompilationAborted("Failed to create LLJIT");
     }
 
     jit = std::move(jitOrError.get());
@@ -272,7 +275,7 @@ void LLVMJITBackend::registerRuntimeSymbols(const Config& config) {
     DEBUG_LOG("Registered runtime symbols");
 }
 
-void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) {
+void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) try {
     compilationStartTime = std::chrono::system_clock::now();
     initializeProfiler(config);
     executePluginCallbacks(config, "pre-execute");
@@ -280,18 +283,11 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     std::string validationError;
     if (!config.validate(validationError)) {
         logError(config, "Configuration validation failed: " + validationError);
-        throw std::runtime_error("Configuration validation failed");
+        throw CompilationAborted("Configuration validation failed");
     }
 
     if (config.diagnostics.verbose) {
         config.printSummary();
-    }
-
-    if (config.incremental.enabled && isFileUpToDate(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile)) {
-        DEBUG_LOG("Skipping JIT compilation: Source file up to date");
-        executePluginCallbacks(config, "post-execute");
-        finalizeProfiler(config);
-        return;
     }
 
     scope->setName(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile);
@@ -322,7 +318,7 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
             logError(config, msg);
             console.reportError(Console::ErrorType::RUNTIME_ERROR, msg,
                 "Run with --debug and check the last DEBUG line before this message.");
-            throw std::runtime_error("Compiler crashed during: " + phase);
+            throw CompilationAborted("Compiler crashed during: " + phase);
         }
 #else
         (void)phase;
@@ -336,8 +332,19 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         if (n > 0) {
             std::string msg = "Not executing: " + std::to_string(n) + " error(s) reported during " + phase;
             logError(config, msg);
-            throw std::runtime_error(msg);
+            throw CompilationAborted(msg);
         }
+    };
+
+    // With OMNISCRIPT_TIMINGS set, each phase reports how long it took.
+    using Clock = std::chrono::steady_clock;
+    const bool timings = std::getenv("OMNISCRIPT_TIMINGS") != nullptr;
+    Clock::duration expressTime{}, irTime{};
+    auto report = [&](const char* name, Clock::duration d) {
+        if (!timings) return;
+        llvm::errs() << "[timings] " << name << "="
+                     << llvm::format("%.1f", std::chrono::duration<double, std::milli>(d).count()) << "\n";
+        llvm::errs().flush();
     };
 
     size_t errorCount = 0;
@@ -356,33 +363,41 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
                                     "3. Check for infinite loops or recursive functions that might consume too much memory.\n"
                                     "See compiler options at: https://github.com/0m0g1/omniscript/blob/main/docs/Compiler.md";
             console.reportError(Console::ErrorType::RUNTIME_ERROR, message, suggestion);
-            throw std::runtime_error("Compilation memory limit exceeded");
+            throw CompilationAborted("Compilation memory limit exceeded");
         }
 
         DEBUG_LOG("Evaluating " + statement->toString());
         setSpan(statement->getSpan());
         std::decay_t<decltype(statement->express(scope))> expr;
+        auto phaseStart = Clock::now();
         guard("evaluating: " + statement->toString(), [&] { expr = statement->express(scope); });
+        expressTime += Clock::now() - phaseStart;
         if (!expr) {
             if (config.errorHandling.mode == ErrorRecoveryMode::StopOnFirst) {
                 logError(config, "Expression evaluation failed for statement: " + statement->toString());
-                throw std::runtime_error("Expression evaluation failed");
+                throw CompilationAborted("Expression evaluation failed");
             }
             if (++errorCount >= config.errorHandling.maxErrorCount) {
                 logError(config, "Maximum error count reached");
-                throw std::runtime_error("Too many errors");
+                throw CompilationAborted("Too many errors");
             }
             continue;
         }
 
         DEBUG_LOG("Generating LLVM IR for: " + expr->toString());
+        phaseStart = Clock::now();
         guard("IR generation for: " + expr->toString(), [&] { irGen->codegen(expr, scope); });
+        irTime += Clock::now() - phaseStart;
         trackMemoryUsage(config);
     }
 
+    auto phaseStart = Clock::now();
     guard("compiling function bodies", [&] { irGen->compileAllFunctionBodies(scope); });
     guard("finalizing global initializers", [&] { irGen->finalizeGlobalInitializers(); });
     guard("finalizing the module", [&] { irGen->finalize(); });
+    irTime += Clock::now() - phaseStart;
+    report("express_ms", expressTime);   // includes parsing imports
+    report("irgen_ms", irTime);
 
     if (config.diagnostics.logFinalCode) {
         console.log("========= JIT LLVM IR =========");
@@ -394,6 +409,7 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     failIfErrors("IR generation");
 
     // Do not hand a broken module to the JIT.
+    phaseStart = Clock::now();
     if (auto verifyTarget = irGen->getCurrentModule()) {
         // Set OMNISCRIPT_DUMP_IR=path\to\file.ll to write the module out before it is verified.
         // A crash while verifying then leaves the IR behind so the bad function can be found.
@@ -423,10 +439,13 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
             console.reportError(Console::ErrorType::RUNTIME_ERROR,
                 "LLVM module verification failed:\n" + verifyLog,
                 "The generated IR is invalid. This is a compiler bug, not a problem in your program.");
-            throw std::runtime_error("LLVM module verification failed");
+            throw CompilationAborted("LLVM module verification failed");
         }
     }
 
+    report("verify_ms", Clock::now() - phaseStart);
+
+    phaseStart = Clock::now();
     if (config.optimization.level > 0) {
         // for (const auto& [pass, options] : config.optimization.customPasses) {
         //     irGen->addCustomPass(pass, options);
@@ -437,6 +456,8 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
             irGen->printIR();
         }
     }
+
+    report("optimize_ms", Clock::now() - phaseStart);
 
     std::string entryPoint;
     if (!config.entry.empty()) {
@@ -459,11 +480,32 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     }
 
     auto module = irGen->getModule();
-    auto tsm = llvm::orc::ThreadSafeModule(std::move(module), irGen->getContext());
-    auto err = jit->addIRModule(std::move(tsm));
-    if (err) {
-        logError(config, "Failed to add module to JIT: " + llvm::toString(std::move(err)));
-        throw std::runtime_error("Failed to add module to JIT");
+    std::string objectBytes;   // filled only when caching
+    if (BuildCache::global().active()) {
+        // Compile to an object ourselves so the same bytes can be run now and saved.
+        auto jtmb = createTargetMachineBuilder(config);
+        if (!jtmb) throw CompilationFailed(llvm::toString(jtmb.takeError()));
+        auto tm = jtmb->createTargetMachine();
+        if (!tm) throw CompilationFailed(llvm::toString(tm.takeError()));
+        module->setDataLayout(jit->getDataLayout());
+        module->setTargetTriple(jit->getTargetTriple());
+        llvm::orc::SimpleCompiler compiler(**tm);
+        phaseStart = Clock::now();
+        auto object = compiler(*module);
+        if (!object) throw CompilationFailed(llvm::toString(object.takeError()));
+        report("object_ms", Clock::now() - phaseStart);   // machine code generation
+        objectBytes = (*object)->getBuffer().str();
+        if (auto err = jit->addObjectFile(std::move(*object))) {
+            std::string msg = "Failed to add object to JIT: " + llvm::toString(std::move(err));
+            logError(config, msg);
+            throw CompilationAborted(msg);
+        }
+    } else {
+        auto tsm = llvm::orc::ThreadSafeModule(std::move(module), irGen->getContext());
+        if (auto err = jit->addIRModule(std::move(tsm))) {
+            logError(config, "Failed to add module to JIT: " + llvm::toString(std::move(err)));
+            throw CompilationAborted("Failed to add module to JIT");
+        }
     }
 
     // Pre-flight: every external symbol must resolve before we run anything.
@@ -481,7 +523,7 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
             std::string msg = "Not executing: " + std::to_string(missingCount) +
                 " unresolved external symbol(s): " + missing;
             logError(config, msg);
-            throw std::runtime_error(msg);
+            throw CompilationAborted(msg);
         }
     }
 
@@ -493,10 +535,46 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         DEBUG_LOG("Hybrid AOT output emitted to: " + aotOutput.string());
     }
 
+    // Save before running: the program may call exit().
+    if (!objectBytes.empty() && console.getErrorCount() == 0) {
+        BuildCache::global().store({std::move(objectBytes), entryPoint});
+    }
+
     executeFunction(entryPoint, config);
-    updateFileCache(config);
     executePluginCallbacks(config, "post-execute");
     finalizeProfiler(config);
+} catch (...) {
+    failCompilation();
+}
+
+bool LLVMJITBackend::executeCached(const CachedBuild& build, const Config& config) try {
+    compilationStartTime = std::chrono::system_clock::now();
+    std::string validationError;
+    if (!config.validate(validationError)) return false;
+
+    setupJITEngine(config);
+    setupExternalResolvers(config);
+
+    auto buffer = llvm::MemoryBuffer::getMemBufferCopy(build.object, "oscache");
+    if (auto err = jit->addObjectFile(std::move(buffer))) {
+        llvm::consumeError(std::move(err));
+        return false;
+    }
+    // Linking happens here, so a missing symbol is found before anything runs.
+    if (auto symbol = jit->lookup(build.entry); !symbol) {
+        llvm::consumeError(symbol.takeError());
+        return false;
+    }
+
+    initializeProfiler(config);
+    executePluginCallbacks(config, "pre-execute");
+    executeFunction(build.entry, config);
+    executePluginCallbacks(config, "post-execute");
+    finalizeProfiler(config);
+    return true;
+} catch (...) {
+    // The cached path is only an optimisation: any failure falls back to a normal build, which reports it.
+    return false;
 }
 
 void LLVMJITBackend::initializeProfiler(const Config& config) {
@@ -600,7 +678,7 @@ void LLVMJITBackend::executeFunction(const std::string& functionName, const Conf
     auto symbol = jit->lookup(functionName);
     if (!symbol) {
         logError(config, "Function '" + functionName + "' not found: " + llvm::toString(symbol.takeError()));
-        throw std::runtime_error("Function not found");
+        throw CompilationAborted("Function not found");
     }
 
     auto fnAddr = symbol.get();
@@ -609,7 +687,7 @@ void LLVMJITBackend::executeFunction(const std::string& functionName, const Conf
     auto fn = fnAddr.toPtr<int(int, char**)>();
     if (!fn) {
         logError(config, "Failed to get function pointer for: " + functionName);
-        throw std::runtime_error("Failed to get function pointer");
+        throw CompilationAborted("Failed to get function pointer");
     }
 
     DEBUG_LOG("Executing JIT-compiled function: " + functionName);
@@ -670,14 +748,16 @@ bool LLVMJITBackend::isCompiled(const std::string& functionName) const {
     return static_cast<bool>(jit->lookup(functionName));
 }
 
-void LLVMJITBackend::compileFunction(const std::string& functionName) {
+void LLVMJITBackend::compileFunction(const std::string& functionName) try {
     auto symbol = jit->lookup(functionName);
     if (!symbol) {
         logError(Config(), "Function not found for compilation: " + functionName);
-        throw std::runtime_error("Function not found for compilation");
+        throw CompilationAborted("Function not found for compilation");
     }
     // Implement lazy compilation if needed
     DEBUG_LOG("Compiled function: " + functionName);
+} catch (...) {
+    failCompilation();
 }
 
 void LLVMJITBackend::invalidateFunction(const std::string& functionName) {
@@ -757,18 +837,18 @@ void LLVMJITBackend::logError(const Config& config, const std::string& message) 
     }
 }
 
-void LLVMJITBackend::emitAOTOutput(std::unique_ptr<llvm::Module> module, const std::string& outputPath, const Config& config) {
+void LLVMJITBackend::emitAOTOutput(std::unique_ptr<llvm::Module> module, const std::string& outputPath, const Config& config) try {
     std::error_code ec;
     llvm::raw_fd_ostream dest(outputPath, ec, llvm::sys::fs::OF_None);
     if (ec) {
         logError(config, "Failed to open AOT output file: " + ec.message());
-        throw std::runtime_error("Failed to open AOT output file");
+        throw CompilationAborted("Failed to open AOT output file");
     }
 
     auto jtmbExpected = createTargetMachineBuilder(config);
     if (!jtmbExpected) {
         logError(config, "Failed to create JIT target machine builder: " + llvm::toString(jtmbExpected.takeError()));
-        throw std::runtime_error("Failed to create JIT target machine builder");
+        throw CompilationAborted("Failed to create JIT target machine builder");
     }
 
     auto jtmb = std::move(*jtmbExpected);
@@ -780,7 +860,7 @@ void LLVMJITBackend::emitAOTOutput(std::unique_ptr<llvm::Module> module, const s
     auto targetMachineExpected = jtmb.createTargetMachine();
     if (!targetMachineExpected) {
         logError(config, "Failed to create target machine: " + llvm::toString(targetMachineExpected.takeError()));
-        throw std::runtime_error("Failed to create target machine");
+        throw CompilationAborted("Failed to create target machine");
     }
     
     auto targetMachine = std::move(*targetMachineExpected);
@@ -797,7 +877,7 @@ void LLVMJITBackend::emitAOTOutput(std::unique_ptr<llvm::Module> module, const s
 
     if (!jitOrError) {
         logError(config, "Failed to create LLJIT: " + llvm::toString(jitOrError.takeError()));
-        throw std::runtime_error("Failed to create LLJIT");
+        throw CompilationAborted("Failed to create LLJIT");
     }
 
     auto& jitInstance = *jitOrError;
@@ -809,12 +889,14 @@ void LLVMJITBackend::emitAOTOutput(std::unique_ptr<llvm::Module> module, const s
     auto tsm = llvm::orc::ThreadSafeModule(std::move(module), *threadSafeContext);
     if (auto err = jitInstance->addIRModule(std::move(tsm))) {
         logError(config, "Failed to add module to JIT: " + llvm::toString(std::move(err)));
-        throw std::runtime_error("Failed to add module to JIT");
+        throw CompilationAborted("Failed to add module to JIT");
     }
     
     // Additional AOT compilation logic can be added here
     // For now, this creates a JIT-compiled version for hybrid mode
     dest.close();
+} catch (...) {
+    failCompilation();
 }
 
 size_t LLVMJITBackend::estimateFunctionSize(const std::string& functionName) {
@@ -870,7 +952,7 @@ bool LLVMJITBackend::checkTimeLimit(const Config& config) {
                                 "3. Use `--parallel-jobs [n]` to speed up compilation with multiple threads.\n"
                                 "See compiler options at: https://omniscript.dev/docs";
         console.reportError(Console::ErrorType::RUNTIME_ERROR, message, suggestion);
-        throw std::runtime_error("Compilation time limit exceeded");
+        throw CompilationAborted("Compilation time limit exceeded");
     }
     return true;
 }

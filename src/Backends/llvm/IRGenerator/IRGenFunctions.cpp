@@ -2,6 +2,7 @@
 // src/Backends/LLVM/IRGenFunctions.cpp
 #include <omniscript/Types/Types.h>
 #include <omniscript/utils.h>
+#include <omniscript/FunctionAttributes.h>
 
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Backends/LLVM/LLVMExternalFunctionResolver.h>
@@ -479,6 +480,36 @@ bool isBareLibraryName(const std::string& libPath) {
     return libPath.find_first_of("/\\:") == std::string::npos;
 }
 
+// Human-readable target name for diagnostics.
+const char* targetOSDisplayName(TargetOS os) {
+    switch (os) {
+        case TargetOS::Windows:     return "windows";
+        case TargetOS::Linux:       return "linux";
+        case TargetOS::FreeBSD:     return "freebsd";
+        case TargetOS::Android:     return "android";
+        case TargetOS::MacOS:       return "macos";
+        case TargetOS::iOS:         return "ios";
+        case TargetOS::WebAssembly: return "webassembly";
+        default:                    return "this target";
+    }
+}
+
+// True when code for `target` can run inside this compiler process, i.e. when loading a
+// library into the host process (LoadLibrary/dlopen) is meaningful. For a cross target it
+// never is: the library belongs to the target's linker, not to the host loader.
+bool targetRunsOnHost(TargetOS target) {
+#if defined(_WIN32)
+    return target == TargetOS::Windows;
+#elif defined(__APPLE__)
+    return target == TargetOS::MacOS;
+#elif defined(__linux__)
+    return target == TargetOS::Linux;
+#else
+    (void)target;
+    return false;
+#endif
+}
+
 } // anonymous namespace
 
 llvm::Function* IRGenerator::createExternFunction(
@@ -568,6 +599,27 @@ llvm::Function* IRGenerator::createExternFunction(
         }
     }
     
+    // The extern lists libraries, but none for this target (e.g. only "ws2_32.dll" on a Linux build).
+    // Without this check the function falls through to the C-library resolver, which can bind a
+    // same-named libc symbol (socket, send, ...) to a declaration written for the Windows ABI, or
+    // report a "Failed to resolve" error that does not say why.
+    if (genericDynamic.empty() && genericStatic.empty()) {
+        const std::string* listed = nullptr;
+        for (const std::string* p : { &func->windowsDynamic, &func->windowsStatic,
+                                      &func->linuxShared,    &func->linuxStatic,
+                                      &func->macosShared,    &func->macosStatic }) {
+            if (!p->empty()) { listed = p; break; }
+        }
+        if (listed) {
+            console.reportError(Console::LINK_ERROR,
+                "Extern function '" + externName + "' lists only '" + *listed +
+                "'; no library was given for target " + targetOSDisplayName(targetOS) +
+                ". Add a library for this target to the extern, or import the platform module for it.",
+                FileSpan{});
+            return nullptr;
+        }
+    }
+
     llvm::Type* returnType = resolveLLVMType(func->returnType);
     std::vector<std::shared_ptr<Expression>>& params = func->parameters;
     bool isVarArg = func->isVarArg;
@@ -728,7 +780,7 @@ llvm::Function* IRGenerator::createExternFunction(
             src.close();
             dest.close();
             
-            console.info("Copied DLL: " + dllPath + " -> " + destPath);
+            if (configs.diagnostics.verbose) console.info("Copied DLL: " + dllPath + " -> " + destPath);
             return destPath;
             
         } catch (const std::exception& e) {
@@ -773,7 +825,7 @@ llvm::Function* IRGenerator::createExternFunction(
         if (fileExists(destPath) && destPath != dllPath) {
             try {
                 std::remove(destPath.c_str());
-                console.info("Deleted unused DLL: " + destPath);
+                if (configs.diagnostics.verbose) console.info("Deleted unused DLL: " + destPath);
             } catch (const std::exception& e) {
                 console.reportError(Console::IO_ERROR, "Failed to delete unused DLL " + destPath + ": " + e.what(), FileSpan{});
             }
@@ -836,6 +888,20 @@ llvm::Function* IRGenerator::createExternFunction(
             }
         }
 
+        // Android target, no library listed: NDK system libraries (liblog, libandroid, libvulkan,
+        // libEGL, ...) are chosen by symbol name and added to the link line as -l flags. The host OS
+        // does not matter, so this also works when cross-compiling from Windows.
+        if (!function && !staticExists && !dynamicExists &&
+            genericStatic.empty() && genericDynamic.empty() &&
+            targetOS == TargetOS::Android) {
+            auto resolver = tryAddResolver("<android>", [&]() -> std::unique_ptr<ExternalFunctionResolver> {
+                return std::make_unique<AndroidResolver>();
+            });
+            if (resolver) {
+                function = resolver->resolve(*this, externName, funcType, linkerDependencies);
+            }
+        }
+
         if (!function && !staticExists && !dynamicExists) {
             // Try common system libraries as fallback - user should provide explicit paths
             if (CStdLibResolver::isCStdLibFunction(externName)) {
@@ -857,7 +923,7 @@ llvm::Function* IRGenerator::createExternFunction(
                 genericDynamic = detectedLib + ".dll";
                 staticExists = true;
                 dynamicExists = true;
-                console.info("Auto-detected Windows API function '" + externName + "' in library: " + detectedLib);
+                if (configs.diagnostics.verbose) console.info("Auto-detected Windows API function '" + externName + "' in library: " + detectedLib);
             }
         }
 
@@ -892,7 +958,20 @@ llvm::Function* IRGenerator::createExternFunction(
         }
 
         // If static resolution failed, try dynamic library
-        if (!function && dynamicExists) {
+        if (!function && dynamicExists && !targetRunsOnHost(targetOS)) {
+            // Cross target: never load the library into the host process (a Linux "m" or
+            // "pthread" can not be LoadLibrary'd on Windows). Declare the symbol and record
+            // the library so the backend passes it to the target linker as a -l flag.
+            function = Module->getFunction(externName);
+            if (!function) {
+                function = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage,
+                                                  externName, Module.get());
+            }
+            LinkDependencies::LibraryInfo info;
+            info.name = genericDynamic;
+            info.path = genericDynamic;
+            linkerDependencies.addRequiredLibrary(genericDynamic, info);
+        } else if (!function && dynamicExists) {
             // Copy dynamic library to output directory for AOT mode
             copiedDynamicPath = copyDllToOutputDir(genericDynamic);
             dynamicWasCopied = (copiedDynamicPath != genericDynamic);
@@ -923,9 +1002,22 @@ llvm::Function* IRGenerator::createExternFunction(
     }
 
     if (!function) {
+        if (targetOS != TargetOS::Windows && WindowsAPIResolver::isLikelyWindowsAPIFunction(externName)) {
+            console.reportError(Console::LINK_ERROR,
+                "'" + externName + "' is a Windows API function and does not exist on target " +
+                std::string(targetOSDisplayName(targetOS)) +
+                ". Use the platform module for this target instead of declaring it directly.",
+                FileSpan{});
+            return nullptr;
+        }
         console.reportError(Console::LINK_ERROR, "Failed to resolve external function: " + externName + 
                      " (searched in static: '" + genericStatic + 
-                     "', dynamic: '" + genericDynamic + "')", FileSpan{});
+                     "', dynamic: '" + genericDynamic + "')" +
+                     (targetOS != TargetOS::Windows
+                          ? std::string("; target is ") + targetOSDisplayName(targetOS) +
+                            ", and the declaration may be Windows-only"
+                          : std::string()),
+                     FileSpan{});
         return nullptr;
     }
 
@@ -1052,6 +1144,36 @@ llvm::Function* IRGenerator::registerFunction(
         name,
         currentModule
     );
+
+    // Attributes written before `function` (see FunctionAttributes.h).
+    if (const auto attrs = functionAttributesFor(name); !attrs.empty()) {
+        if (attrs.count("naked")) {
+            // No prologue/epilogue: the body is only `asm("...")` and must end the function itself (ret, iretq, ...).
+            function->addFnAttr(llvm::Attribute::Naked);
+        }
+        if (attrs.count("interrupt")) {
+            const auto arch = configs.resolveTargetArch();
+            const bool x86 = arch == TargetArch::X86_64 || arch == TargetArch::X86_32;
+            if (!x86) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "'interrupt' functions are only supported on x86 and x86_64 targets (function '" + name + "')", FileSpan{});
+            } else if (!returnType->isVoidTy()) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "An 'interrupt' function must return nothing (function '" + name + "')", FileSpan{});
+            } else if (function->arg_size() < 1 || function->arg_size() > 2 || !function->getArg(0)->getType()->isPointerTy()) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "An 'interrupt' function takes (frame: void*) or (frame: void*, error_code: u64): '" + name + "'", FileSpan{});
+            } else {
+                // x86_intrcc: the first argument is the CPU's interrupt frame, passed byval.
+                llvm::Type* word = arch == TargetArch::X86_64 ? llvm::Type::getInt64Ty(*Context) : llvm::Type::getInt32Ty(*Context);
+                const unsigned words = arch == TargetArch::X86_64 ? 5 : 3;   // rip cs rflags rsp ss  /  eip cs eflags
+                llvm::Type* frameTy = llvm::StructType::get(*Context, std::vector<llvm::Type*>(words, word));
+                function->setCallingConv(llvm::CallingConv::X86_INTR);
+                function->addParamAttr(0, llvm::Attribute::getWithByValType(*Context, frameTy));
+                function->addFnAttr(llvm::Attribute::NoRedZone);   // the CPU pushes the frame under the red zone
+            }
+        }
+    }
 
     // `T.constructor(this, o: T&)` is the copy constructor: by-value struct arguments are copied through it.
     if (params.size() == 2 && params[1] && params[1]->getType() && params[1]->getType()->isReference()) {

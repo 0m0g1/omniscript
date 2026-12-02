@@ -59,6 +59,13 @@ std::shared_ptr<ModuleExpression> findModuleWithMember(SymbolTableType scope, co
     }
     return nullptr;
 }
+
+// The scope key for `alias.member`: the selected module's own unique name for it.
+// Entries not in `globals` (externs) are still stored under their bare name.
+std::string moduleVariableName(const std::shared_ptr<ModuleExpression>& module, const std::string& member) {
+    auto it = module->globals.find(member);
+    return it == module->globals.end() ? member : it->second;
+}
 } // namespace
 
 MemberAccess::MemberAccess(const std::string& obj, const std::string& member, std::shared_ptr<Statement> assignVal) {
@@ -157,7 +164,7 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
             console.reportError(Console::SEMANTIC_ERROR, "Variable '" + objectName + "' not found in scope", getSpan());
             return nullptr;
         }
-        baseExpr = std::make_shared<VariableAccessExpression>(objectName, expr->getType());
+        baseExpr = std::make_shared<VariableAccessExpression>(scope->resolveName(objectName), expr->getType());
         baseTypeName = extractTypeName(unwrapNullableType(expr->getType()));
         resolvedObjectName = objectName;
     } else {
@@ -252,8 +259,10 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
         // under its bare name, which is exactly how code inside the module calls it.
         if (!method) {
             std::string aliasName = resolvedObjectName.empty() ? objectName : resolvedObjectName;
-            if (findModuleWithMember(scope, aliasName, accessContext, memberName) && scope->get(memberName)) {
-                auto variableCall = std::make_shared<Call>(memberName, arguments);
+            auto owner = findModuleWithMember(scope, aliasName, accessContext, memberName);
+            const std::string variableName = owner ? moduleVariableName(owner, memberName) : std::string();
+            if (owner && scope->get(variableName)) {
+                auto variableCall = std::make_shared<Call>(variableName, arguments);
                 variableCall->setSpan(this->getSpan());
                 auto result = variableCall->express(scope);
                 if (result && result->getType()) this->type = result->getType();
@@ -390,7 +399,9 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
     // `Alias.NAME` on a module alias: read or reassign the module-level variable.
     {
         std::string aliasName = resolvedObjectName.empty() ? objectName : resolvedObjectName;
-        if (findModuleWithMember(scope, aliasName, accessContext, memberName) && scope->get(memberName)) {
+        auto owner = findModuleWithMember(scope, aliasName, accessContext, memberName);
+        const std::string variableName = owner ? moduleVariableName(owner, memberName) : std::string();
+        if (owner && scope->get(variableName)) {
             if (assignmentValue) {
                 // A module's own code can assign to its own module-level variables.
                 // `extendContextOf` rewrites a bare `rules = r` inside the module's
@@ -415,19 +426,19 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
                 // constructor stores it via setType(), and AssignVariable::express
                 // needs it to check compatibility with the RHS.
                 std::shared_ptr<Type> existingType;
-                if (auto existing = scope->get(memberName)) {
+                if (auto existing = scope->get(variableName)) {
                     existingType = existing->getType();
                 }
 
                 // isReassign=true: this is an assignment to an existing variable,
                 // not a fresh `let`/`const` declaration.
                 auto assign = std::make_shared<AssignVariable>(
-                    memberName, existingType, assignmentValue, /*isReassign=*/true);
+                    variableName, existingType, assignmentValue, /*isReassign=*/true);
                 assign->setSpan(this->getSpan());
                 return assign->express(scope);
             }
 
-            auto variableGet = std::make_shared<GetVariable>(memberName);
+            auto variableGet = std::make_shared<GetVariable>(variableName);
             variableGet->setSpan(this->getSpan());
             auto result = variableGet->express(scope);
             if (result && result->getType()) this->type = result->getType();
@@ -537,7 +548,7 @@ MemberAccess::resolveVariableBase(SymbolTableType scope, const std::string& varN
     }
     
     auto baseTypeName = extractTypeName(expr->getType());
-    auto baseExpr = std::make_shared<VariableAccessExpression>(resolvedName, expr->getType());
+    auto baseExpr = std::make_shared<VariableAccessExpression>(scope->resolveName(resolvedName), expr->getType());
     
     DEBUG_LOG("Resolved variable '" + varName + "' as type '" + baseTypeName + "'");
     return {baseExpr, baseTypeName, resolvedName};

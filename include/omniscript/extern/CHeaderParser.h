@@ -122,6 +122,8 @@ struct CStructDecl {
     std::vector<CField>      fields;
     bool                     isDefinition = false;
     bool                     isTemplate   = false;
+    long long                size  = -1;  // sizeof in bytes as the compiler sees it (-1 = unknown; libclang backend only)
+    long long                align = -1;  // alignof in bytes (-1 = unknown)
 
     void print(std::ostream& os, int indent = 0) const;
 };
@@ -163,6 +165,10 @@ struct CHeaderResult {
     std::vector<CTypedef>      typedefs;
     std::vector<CVarDecl>      constants;  // object-like numeric/string #define macros
     std::vector<std::string>   errors;
+
+    // True when `linkage` on the functions is reliable (libclang backend). The hand-written parser
+    // defaults everything to C++ linkage, so the emitter must not filter on it for that parser.
+    bool                       strictLinkage = false;
 
     void print(std::ostream& os) const;
 };

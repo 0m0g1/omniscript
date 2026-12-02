@@ -11,6 +11,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/SizeOfStatement.h>
+#include <omniscript/Statements/OffsetOfStatement.h>
 
 namespace Omniscript {
 
@@ -238,6 +239,14 @@ void GenericInstantiator::substituteInStatement(const std::shared_ptr<Statement>
     // declared type of the target), so substitute that field explicitly.
     if (auto so = std::dynamic_pointer_cast<SizeOfStatement>(stmt)) {
         so->measuredType = applyType(so->measuredType);
+        return;
+    }
+    if (auto oo = std::dynamic_pointer_cast<OffsetOfStatement>(stmt)) {
+        oo->measuredType = applyType(oo->measuredType);
+        return;
+    }
+    if (auto sa = std::dynamic_pointer_cast<StaticAssertStatement>(stmt)) {
+        visit(sa->condition);
         return;
     }
 

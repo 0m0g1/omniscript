@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "comment": "Native shims the standard library links against. --make builds what is missing for the chosen target and caches it by source hash. 'triple' for android is chosen from the project's abis; the compiler is <ndk>/toolchains/llvm/prebuilt/<host>/bin/<triple><minApi>-clang.",
+  "libraries": {
+    "stb": {
+      "sources": ["dependencies/stb/src/stb_impl.c"],
+      "includes": ["dependencies/stb/include"],
+      "targets": {
+        "windows": { "output": "dependencies/stb/bin/stb.dll",
+                     "flags": ["-O2", "-shared", "-Wl,--export-all-symbols"], "libs": [] },
+        "linux":   { "output": "libstb.so",
+                     "flags": ["-O2", "-shared", "-fPIC", "-fvisibility=hidden"], "libs": ["m"] },
+        "android": { "output": "libstb.so",
+                     "flags": ["-O2", "-shared", "-fPIC", "-fvisibility=hidden"], "libs": ["m"] }
+      },
+      "mustExport": ["stbi_load", "stbi_load_from_memory", "stbi_image_free", "stbi_write_png",
+                     "stbtt_InitFont", "stbtt_BakeFontBitmap", "om_alloc", "om_free"]
+    },
+    "miniaudio": {
+      "sources": ["dependencies/miniaudio/miniaudio_dll.c"],
+      "includes": ["dependencies/miniaudio"],
+      "targets": {
+        "windows": { "output": "dependencies/miniaudio/miniaudio.dll",
+                     "flags": ["-O2", "-shared"], "libs": [] },
+        "linux":   { "output": "libminiaudio.so",
+                     "flags": ["-O2", "-shared", "-fPIC", "-fvisibility=hidden"], "libs": ["dl", "m", "pthread"] },
+        "android": { "output": "libminiaudio.so",
+                     "flags": ["-O2", "-shared", "-fPIC", "-fvisibility=hidden"], "libs": ["dl", "m"] }
+      },
+      "mustExport": ["ma_engine_init", "ma_device_init", "ma_decoder_init_file", "ma_sound_start"]
+    },
+    "glfw": {
+      "desktopOnly": true,
+      "targets": {
+        "windows": { "prebuilt": "dependencies/glfw/glfw-3.4/bin/lib-mingw-w64/glfw3.dll" },
+        "linux":   { "system": "libglfw.so.3" }
+      }
+    }
+  }
+}

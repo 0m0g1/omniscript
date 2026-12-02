@@ -77,12 +77,22 @@ private:
 
     void emitFunction(std::ostream& os, const CFunctionDecl& fn) const;
     void emitVariable(std::ostream& os, const CVarDecl& var)     const;
-    void emitStruct  (std::ostream& os, const CStructDecl& s)    const;
+    void emitStruct  (std::ostream& os, const CStructDecl& s,
+                      const CHeaderResult& result)                const;
     void emitEnum    (std::ostream& os, const CEnumDecl& e)      const;
     void emitConstant(std::ostream& os, const CVarDecl& c)       const;
     void emitTypedef (std::ostream& os, const CTypedef& td)      const;
 
     bool shouldSkip(const std::string& name) const;
+
+    // Size / alignment of a field type as OmniScript lays it out (natural alignment, 64-bit pointers).
+    // False when it cannot be determined (unknown or undefined struct type, void by value, ...).
+    static bool typeLayout(const CType& t, const CHeaderResult& result,
+                           long long& size, long long& align);
+
+    // True when the struct as emitted field by field has the same size and alignment as the compiler
+    // reported (CStructDecl::size/align). Structs without a reported size always match.
+    static bool layoutMatches(const CStructDecl& s, const CHeaderResult& result);
 
     // Map a C/C++ primitive name to an OS primitive.
     // Returns "" if no direct mapping exists.

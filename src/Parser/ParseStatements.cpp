@@ -10,6 +10,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/DeleteStatement.h>
 #include <omniscript/Statements/DeferStatement.h>
+#include <omniscript/FunctionAttributes.h>
 
 namespace Omniscript {
 // Parse a single statement
@@ -82,6 +83,36 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             }
             if (word == "switch" && lexer.peekToken(1).getType() == TokenTypes::LeftParen) {
                 statement = parseSwitch();
+                break;
+            }
+            // `naked function f() { }` / `interrupt function isr(frame: void*) { }` (several may be stacked):
+            // contextual keywords, only when they lead up to `function`. They are recorded in the attribute
+            // registry under the function's name and applied when the function is registered.
+            {
+                auto isAttribute = [](const std::string& w) { return w == "naked" || w == "interrupt"; };
+                if (isAttribute(word)) {
+                    int k = 1;
+                    while (lexer.peekToken(k).getType() == TokenTypes::Identifier && isAttribute(lexer.peekToken(k).getValue())) ++k;
+                    if (lexer.peekToken(k).getType() == TokenTypes::Function) {
+                        std::vector<std::string> attributes;
+                        while (currentToken.getType() == TokenTypes::Identifier && isAttribute(currentToken.getValue())) {
+                            attributes.push_back(currentToken.getValue());
+                            eat(TokenTypes::Identifier);
+                        }
+                        const std::string declaredName = lexer.peekToken(1).getValue();   // currentToken is `function`
+                        statement = parseFunctionDeclaration("", {});
+                        for (const auto& a : attributes) functionAttributeRegistry()[declaredName].insert(a);
+                        break;
+                    }
+                }
+            }
+            // `packed struct Name { ... }`: no padding between fields (hardware tables, wire formats). Contextual
+            // keyword, only when `struct` follows. Recorded by name; IRGenerator::createStructType reads it.
+            if (word == "packed" && lexer.peekToken(1).getType() == TokenTypes::Struct) {
+                const std::string packedName = lexer.peekToken(2).getValue();   // currentToken is `packed`
+                eat(TokenTypes::Identifier);                                    // eat "packed"
+                packedStructRegistry().insert(packedName);
+                statement = parseStruct();
                 break;
             }
             // `defer` is a keyword only when a statement follows it (`defer f();`, `defer { }`,

@@ -1,6 +1,9 @@
 // docs/examples/gb/emu.os
-// Omni Emu: emulator front end (library, profiles, on-screen pad, save states, themes). Cores today: Game Boy, Game Boy Color
-// and Game Boy Advance. The core is picked by file extension: ".gba" uses gba.os, anything else uses gb.os.
+// Omni Emu: emulator front end (library, profiles, on-screen pad, save states, themes). Cores today: Game Boy, Game Boy Color,
+// Game Boy Advance and PlayStation (experimental). Picked by extension: ".gba" = gba.os; ".exe" / ".psexe" / ".psx" / ".bin"
+// (a 512 KB BIOS) = ps1.os; anything else = gb.os.
+// PS1: no disc games, sound or save states yet. A BIOS at PS1_BIOS is used if present. Keys: Z = cross, X = circle,
+// W = triangle, D = square, A / S = L1 / R1, Q / E = L2 / R2. F10 saves a screenshot; debug mode logs speed and PC.
 // Adding a core: import it, give it a platform id (setPlat / LPLAT), a ROM loader in loadGame(), a runFrame + video/audio
 // branch in the game screen and a saveState/loadState pair (see saveStateFile / loadStateFile). Sound goes through audio_al.os.
 //
@@ -32,12 +35,14 @@
 //         While a game runs the bar also carries the game controls; the sun / moon button at its right end switches light and dark theme.
 // Carts:  GB / GBC: no mapper, MBC1, MBC2, MBC3 (+clock), MBC5, up to 2 MB (GBC mode when header 0x143 bit 7 is set). GBA: up to 32 MB.
 module Console = import "standard/1/Console.os";
+let LOG_EMU: bool = false;     // DEBUG log switch: timing lines ("average ms per frame", "frames + saves took", "starved", "waited"); needs the F9 debug toggle too
 module IO = import "standard/1/IO.os";
 module Str = import "standard/1/String.os";
 module Time = import "standard/1/Time.os";
 module C = import "standard/1/Canvas.os";
 module GB = import "gb.os";
 module GBA = import "gba.os";
+module PS1 = import "ps1.os";
 module UI = import "standard/1/Ui.os";
 module Audio = import "audio_al.os";
 module D = import "standard/1/Dialogs.os";
@@ -53,6 +58,8 @@ module Thr = import "standard/1/Thread.os";
 let ROM_PATH: char* = "";
 // Data folder override ("" = portable "data" folder beside the exe, else %APPDATA%/OmniEmu).
 let DATA_DIR: char* = "";
+// PlayStation BIOS (512 KB), relative to the launch folder. If it is missing, PS1 programs use the small stand-in kernel.
+let PS1_BIOS: char* = "docs/examples/gb/ps1/bios.bin";
 let PAD_H: int = 190;         // height of the on-screen pad panel
 let TB_H: int = 36;           // height of the custom title bar (TitleBar.os); pen.* coordinates are window-absolute, so add it to y
 let ROW_H: int = 106;          // height of one library row
@@ -64,6 +71,11 @@ let RTCB: u8[16];
 let PIX: u8[92160];
 let PAL: u8[48];
 let ICON: u8[2304];           // 24 x 24 RGBA theme-toggle icon (sun / moon), painted in code
+let PSSHOW: u8[1228800];        // last finished PS1 frame (guarded by ctx.fm)
+let PSW: int = 320;
+let PSH: int = 240;
+let BMPHDR: u8[54];
+let BMPROW: u8[1920];          // 640 pixels x 3
 let FFB: i16[8192];           // fast-forward audio: every 6th stereo sample of the frames run in one tick
 
 function setPal(p: int, s: int, r: int, g: int, b: int) => void {
@@ -352,10 +364,132 @@ function ensureProfileDirs(p: int) => void {
     Fs.createDirAll(c.cstr());
 }
 
-// Loads a ROM into the matching core. Returns 0 = failed, 1 = GB, 2 = GBA. The caller sets savePath first (gameFile()).
+function hasExt(path: char*, a: int, b: int, c: int) => bool {
+    let n: int = 0;
+    while (path[n] != 0 as char) { n = n + 1; }
+    let r: bool = false;
+    if (n >= 4) {
+        let c0: int = path[n - 4];
+        let c1: int = path[n - 3];
+        let c2: int = path[n - 2];
+        let c3: int = path[n - 1];
+        r = (c0 == 46 && (c1 | 32) == a && (c2 | 32) == b && (c3 | 32) == c);
+    }
+    return r;
+}
+
+// ---------- PlayStation helpers ----------
+// ".psexe" (five letters, any case)
+function isPsexeName(path: char*) => bool {
+    let n: int = 0;
+    while (path[n] != 0 as char) { n = n + 1; }
+    let r: bool = false;
+    if (n >= 6) {
+        let c0: int = path[n - 6];
+        let c1: int = path[n - 5];
+        let c2: int = path[n - 4];
+        let c3: int = path[n - 3];
+        let c4: int = path[n - 2];
+        let c5: int = path[n - 1];
+        r = (c0 == 46 && (c1 | 32) == 112 && (c2 | 32) == 115 && (c3 | 32) == 101 && (c4 | 32) == 120 && (c5 | 32) == 101);
+    }
+    return r;
+}
+
+// Copies the core's picture for the window thread. Call from the thread that holds ctx.em (and ctx.fm).
+function psGrab() => void {
+    PSW = PS1.ps1Width();
+    PSH = PS1.ps1Height();
+    let p: u8* = PS1.ps1Pixels();
+    let n: int = PSW * PSH * 4;
+    for (let i: int = 0; i < n; i = i + 1) { PSSHOW[i] = p[i]; }
+}
+
+function bmpPut32(off: int, v: int) => void {
+    BMPHDR[off] = (v & 255) as u8;
+    BMPHDR[off + 1] = ((v >> 8) & 255) as u8;
+    BMPHDR[off + 2] = ((v >> 16) & 255) as u8;
+    BMPHDR[off + 3] = ((v >> 24) & 255) as u8;
+}
+
+// Writes PSSHOW as a 24 bit BMP (rows bottom-up, BGR). Widths 256/320/368/512/640 need no row padding.
+function psShot(path: char*) => bool {
+    let ok: bool = false;
+    let w: int = PSW;
+    let h: int = PSH;
+    for (let i: int = 0; i < 54; i = i + 1) { BMPHDR[i] = 0 as u8; }
+    BMPHDR[0] = 66 as u8;
+    BMPHDR[1] = 77 as u8;
+    bmpPut32(2, 54 + w * h * 3);
+    bmpPut32(10, 54);
+    bmpPut32(14, 40);
+    bmpPut32(18, w);
+    bmpPut32(22, h);
+    BMPHDR[26] = 1 as u8;
+    BMPHDR[28] = 24 as u8;
+    bmpPut32(34, w * h * 3);
+    let f: IO.File;
+    if (f.open(path, IO.MODE_WRITE)) {
+        f.writeBytes(BMPHDR as void*, 54 as u64);
+        for (let y: int = h - 1; y >= 0; y = y - 1) {
+            for (let x: int = 0; x < w; x = x + 1) {
+                let s: int = (y * w + x) * 4;
+                BMPROW[x * 3] = PSSHOW[s + 2];
+                BMPROW[x * 3 + 1] = PSSHOW[s + 1];
+                BMPROW[x * 3 + 2] = PSSHOW[s];
+            }
+            f.writeBytes(BMPROW as void*, (w * 3) as u64);
+        }
+        f.close();
+        ok = true;
+    }
+    return ok;
+}
+
+function fileSizeOf(path: char*) => i64 {
+    let sz: i64 = 0;
+    let f: IO.File;
+    if (f.open(path, IO.MODE_READ)) { sz = f.size(); f.close(); }
+    return sz;
+}
+
+// A ".bin" of exactly BIOS size (512 KB) is a BIOS to boot; a bigger one is a CD image (needs the real BIOS at PS1_BIOS);
+// anything else is a PS-X EXE.
+function psStart(path: char*) => bool {
+    let ok: bool = false;
+    if (hasExt(path, 98, 105, 110)) {
+        let sz: i64 = fileSizeOf(path);
+        if (sz > 1048576) {
+            ok = PS1.ps1Init(PS1_BIOS);
+            if (!ok) {
+                Console.println("ps1: a CD image needs a real BIOS at docs/examples/gb/ps1/bios.bin");
+            } else {
+                let dp: Str.String;                         // kept alive on purpose: the CD reader opens this path per sector
+                dp.append(path);
+                ok = PS1.cdromInsert(dp.cstr(), (sz % 2352) == 0);
+                if (ok) { Console.println("ps1: CD image inserted, booting BIOS"); }
+            }
+        } else {
+            ok = PS1.ps1Init(path);
+        }
+    } else {
+        let bios: bool = PS1.ps1Init(PS1_BIOS);      // false = stand-in kernel, still usable
+        ok = PS1.ps1LoadExe(path);
+    }
+    if (ok) { psGrab(); }
+    return ok;
+}
+
+function isPs1Path(path: char*) => bool {
+    return isPsexeName(path) || hasExt(path, 101, 120, 101) || hasExt(path, 112, 115, 120) || hasExt(path, 98, 105, 110);
+}
+
+// Loads a ROM into the matching core. Returns 0 = failed, 1 = GB, 2 = GBA, 3 = PS1. The caller sets savePath first (gameFile()).
 function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePath: Str.String*) => int {
     let kind: int = 0;
-    if (isGbaPath(path)) {
+    if (isPs1Path(path)) {
+        if (psStart(path)) { kind = 3; }
+    } else if (isGbaPath(path)) {
         let n: int = loadGbaFile(adv, path);
         if (n > 0) {
             if (adv.romReady(n)) {
@@ -389,29 +523,30 @@ function flushSave(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, kind: int, path: c
 // one line per game:  plays|seconds|lastPlayedUnix|favourite|id|path      (settings are in settings.txt)
 // Old format (gb_library.txt): first line "#pal|mute|pad|sort|filter+1", game lines without the id field; read only by the migration.
 let LIB_FILE: char* = "";
-let LPATH: u8[31200];          // 120 slots x 260 bytes
-let LNAME: u8[5760];           // 120 slots x 48 bytes (display name)
-let LID: u8[2400];             // 120 slots x 20 bytes: game id = 16 hex digits (hash of the ROM head + size)
+let LPATH: u8[104000];         // 400 slots x 260 bytes
+let LNAME: u8[19200];          // 400 slots x 48 bytes (display name)
+let LID: u8[8000];             // 400 slots x 20 bytes: game id = 16 hex digits (hash of the ROM head + size)
 let IDBUF: u8[16384];
-let LPLAYS: int[120];
-let LSECS: int[120];
-let LLAST: int[120];
-let LFAV: int[120];
-let LPLAT: int[120];           // 0 GB, 1 GBC, 2 GBA
-let VIEW: int[120];            // library slots after filter + sort
+let LPLAYS: int[400];
+let LSECS: int[400];
+let LLAST: int[400];
+let LFAV: int[400];
+let LPLAT: int[400];           // 0 GB, 1 GBC, 2 GBA, 3 PS1
+let VIEW: int[400];            // library slots after filter + sort
 let NUM: int[8];
-let LIBBUF: u8[65536];
+let LIBBUF: u8[262144];
 let TBUF: u8[153600];
 let TEXI: u32[48];             // thumbnail images of the visible rows
 let TEXS: int[48];             // which slot each of those images shows (-1 = none)
 let LCOUNT: int = 0;
+let SKIPPED: int = 0;          // games a folder scan could not add because the library was full
 let VCOUNT: int = 0;
 let G_PAL: int = 0;
 let G_MUTE: int = 0;
 let G_PAD: int = 1;
 let G_SORT: int = 0;           // 0 recent, 1 A-Z, 2 most played
 let G_MOUSE: bool = false;
-let G_FILT: int = -1;          // -1 all, 0 GB, 1 GBC, 2 GBA, 3 favourites
+let G_FILT: int = -1;          // -1 all, 0 GB, 1 GBC, 2 GBA, 3 favourites, 4 PS1
 let G_RESUME: int = 1;         // 1 = reopening a game continues from its Auto state
 let STSLOT: int = 1;           // state slot used by the quick save / load keys (0 = Auto, 1..7)
 let ST_WHEN: int = 0;          // unix time read by loadStateThumb()
@@ -420,8 +555,9 @@ let TSTAMP: u8[4];
 // ---- key bindings (GLFW key codes), one set per profile, saved in settings.txt ----
 // Actions 0-9 are the buttons: 0 Right 1 Left 2 Up 3 Down 4 A 5 B 6 Select 7 Start 8 L 9 R (L / R: GBA only).
 // 10 fast-forward (hold) 11 save state 12 load state 13 pause 14 reset 15 mute 16 colour palette.
-let NACT: int = 17;
-let BIND: int[20];
+// 17 Triangle 18 Square 19 L2 20 R2 (PlayStation only; appended so old settings.txt files keep working).
+let NACT: int = 21;
+let BIND: int[24];
 let SNUM: int[32];
 let KN: u8[4];
 
@@ -431,6 +567,7 @@ function defaultBinds() => void {
     BIND[8] = 65;  BIND[9] = 83;
     BIND[10] = 258; BIND[11] = 294; BIND[12] = 297;
     BIND[13] = 80; BIND[14] = 82; BIND[15] = 77; BIND[16] = 67;
+    BIND[17] = 87;  BIND[18] = 68;  BIND[19] = 81;  BIND[20] = 69;     // W triangle, D square, Q L2, E R2
 }
 
 function defaultSettings() => void {
@@ -448,12 +585,12 @@ function actionName(i: int) => char* {
     if (i == 1) { n = "Left"; }
     if (i == 2) { n = "Up"; }
     if (i == 3) { n = "Down"; }
-    if (i == 4) { n = "A"; }
-    if (i == 5) { n = "B"; }
+    if (i == 4) { n = "A / Cross"; }
+    if (i == 5) { n = "B / Circle"; }
     if (i == 6) { n = "Select"; }
     if (i == 7) { n = "Start"; }
-    if (i == 8) { n = "L (GBA)"; }
-    if (i == 9) { n = "R (GBA)"; }
+    if (i == 8) { n = "L / L1"; }
+    if (i == 9) { n = "R / R1"; }
     if (i == 10) { n = "Fast-forward (hold)"; }
     if (i == 11) { n = "Save state"; }
     if (i == 12) { n = "Load state"; }
@@ -461,6 +598,10 @@ function actionName(i: int) => char* {
     if (i == 14) { n = "Reset"; }
     if (i == 15) { n = "Mute"; }
     if (i == 16) { n = "Colour palette"; }
+    if (i == 17) { n = "Triangle (PS1)"; }
+    if (i == 18) { n = "Square (PS1)"; }
+    if (i == 19) { n = "L2 (PS1)"; }
+    if (i == 20) { n = "R2 (PS1)"; }
     return n;
 }
 
@@ -544,7 +685,7 @@ function settingsLoad() => bool {
     let f: IO.File;
     if (f.open(sp.cstr(), IO.MODE_READ)) {
         let sz: i64 = f.size();
-        if (sz > 0 && sz <= 65536) {
+        if (sz > 0 && sz <= 262144) {
             let got: u64 = f.readBytes(LIBBUF as void*, sz as u64);
             n = got as int;
             ok = true;
@@ -571,7 +712,7 @@ function settingsLoad() => bool {
         G_PAD = SNUM[2] % 2;
         G_SORT = SNUM[3] % 3;
         G_FILT = SNUM[4] - 1;
-        if (G_FILT > 3) { G_FILT = -1; }
+        if (G_FILT > 4) { G_FILT = -1; }
         for (let k: int = 0; k < NACT; k = k + 1) {
             let v: int = SNUM[5 + k];
             if (v >= 32 && v <= 348) { BIND[k] = v; }
@@ -651,20 +792,6 @@ function gameFile(slot: int, sub: char*, ext: char*, out: Str.String*) => void {
     out.append(ext);
 }
 
-function hasExt(path: char*, a: int, b: int, c: int) => bool {
-    let n: int = 0;
-    while (path[n] != 0 as char) { n = n + 1; }
-    let r: bool = false;
-    if (n >= 4) {
-        let c0: int = path[n - 4];
-        let c1: int = path[n - 3];
-        let c2: int = path[n - 2];
-        let c3: int = path[n - 1];
-        r = (c0 == 46 && (c1 | 32) == a && (c2 | 32) == b && (c3 | 32) == c);
-    }
-    return r;
-}
-
 // Same for a two-letter extension such as ".gb" (a = 'g', b = 'b').
 function hasExt2(path: char*, a: int, b: int) => bool {
     let n: int = 0;
@@ -679,9 +806,10 @@ function hasExt2(path: char*, a: int, b: int) => bool {
     return r;
 }
 
-// True for every ROM type the library knows: .gb, .gbc, .gba
+// True for what a folder scan adds: .gb, .gbc, .gba, .psexe, .psx, .exe (PlayStation programs; checked on load).
 function isRomName(path: char*) => bool {
-    return hasExt2(path, 103, 98) || hasExt(path, 103, 98, 99) || hasExt(path, 103, 98, 97);
+    return hasExt2(path, 103, 98) || hasExt(path, 103, 98, 99) || hasExt(path, 103, 98, 97)
+        || isPsexeName(path) || hasExt(path, 112, 115, 120) || hasExt(path, 101, 120, 101);
 }
 
 function lc(c: int) => int {
@@ -693,7 +821,8 @@ function lc(c: int) => int {
 function setPlat(slot: int) => void {
     let p: char* = pathAt(slot);
     let v: int = 0;
-    if (hasExt(p, 103, 98, 97)) { v = 2; }
+    if (isPs1Path(p)) { v = 3; }
+    else if (hasExt(p, 103, 98, 97)) { v = 2; }
     else if (hasExt(p, 103, 98, 99)) { v = 1; }
     LPLAT[slot] = v;
 }
@@ -743,7 +872,7 @@ function libAdd(path: char*) => int {
         let cur: char* = pathAt(i);
         if (found < 0 && cur == path) { found = i; }
     }
-    if (found < 0 && LCOUNT < 120) {
+    if (found < 0 && LCOUNT < 400) {
         let off: int = LCOUNT * 260;
         let n: int = 0;
         let go: bool = true;
@@ -817,7 +946,7 @@ function libLoadFrom(file: char*, legacy: bool) => bool {
     let f: IO.File;
     if (f.open(file, IO.MODE_READ)) {
         let sz: i64 = f.size();
-        if (sz > 0 && sz <= 65536) {
+        if (sz > 0 && sz <= 262144) {
             let got: u64 = f.readBytes(LIBBUF as void*, sz as u64);
             n = got as int;
             ok = true;
@@ -852,12 +981,12 @@ function libLoadFrom(file: char*, legacy: bool) => bool {
                 } else if (!legacy && fld == 4) {
                     if (b == 124) {
                         fld = 5;
-                    } else if (idlen < 16 && LCOUNT < 120) {
+                    } else if (idlen < 16 && LCOUNT < 400) {
                         LID[ioff + idlen] = b as u8;
                         idlen = idlen + 1;
                     }
                 } else {
-                    if (plen < 259 && LCOUNT < 120) {
+                    if (plen < 259 && LCOUNT < 400) {
                         LPATH[off + plen] = b as u8;
                         plen = plen + 1;
                     }
@@ -872,9 +1001,9 @@ function libLoadFrom(file: char*, legacy: bool) => bool {
                 G_PAD = 1 - (NUM[2] % 2);
                 G_SORT = NUM[3] % 3;
                 G_FILT = NUM[4] - 1;
-                if (G_FILT > 3) { G_FILT = -1; }
+                if (G_FILT > 4) { G_FILT = -1; }
             }
-        } else if (plen > 0 && LCOUNT < 120) {
+        } else if (plen > 0 && LCOUNT < 400) {
             LPATH[off + plen] = 0 as u8;
             if (idlen == 16) { LID[ioff + 16] = 0 as u8; } else { LID[ioff] = 0 as u8; }
             LPLAYS[LCOUNT] = NUM[0];
@@ -961,6 +1090,7 @@ function rebuildView(q: char*) => void {
         let ok: bool = true;
         if (G_FILT >= 0 && G_FILT <= 2 && LPLAT[i] != G_FILT) { ok = false; }
         if (G_FILT == 3 && LFAV[i] == 0) { ok = false; }
+        if (G_FILT == 4 && LPLAT[i] != 3) { ok = false; }
         if (ok && !nameHas(i, q)) { ok = false; }
         if (ok) {
             VIEW[VCOUNT] = i;
@@ -1017,7 +1147,7 @@ function fmtDur(s: int, out: Str.String*) => void {
 
 // Thumbnail = the last frame of the game, stored raw RGBA as <data>/profiles/<n>/thumbs/<id>.thumb.
 function saveThumb(slot: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => void {
-    if (slot >= 0 && kind != 0) {
+    if (slot >= 0 && kind != 0 && kind != 3) {
         let p: u8* = PIX;
         let n: int = 92160;
         if (kind == 2) {
@@ -1167,7 +1297,7 @@ function loadStateThumb(slot: int, n: int, pen: C.Pen2D*) => u32 {
 // Writes the state of the running game into slot n. Returns true on success.
 function saveStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => bool {
     let ok: bool = false;
-    if (slot >= 0 && kind != 0) {
+    if (slot >= 0 && kind != 0 && kind != 3) {
         let sn: int = 0;
         let stamp: i64 = Time.unixSeconds() as i64;
         if (kind == 2) { sn = adv.saveState(STBUF, stamp); } else { sn = gb.saveState(STBUF, stamp); }
@@ -1189,7 +1319,7 @@ function saveStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.G
 // Returns 1 = loaded, 0 = nothing in that slot, -1 = the file is not a usable state for this game.
 function loadStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => int {
     let res: int = 0;
-    if (slot >= 0 && kind != 0) {
+    if (slot >= 0 && kind != 0 && kind != 3) {
         let sp: Str.String;
         statePath(slot, n, false, &sp);
         let f: IO.File;
@@ -1218,10 +1348,25 @@ function clearTex(pen: C.Pen2D*) => void {
     }
 }
 
-// Universal button ids: 0 Right 1 Left 2 Up 3 Down 4 A 5 B 6 Select 7 Start 8 L 9 R. Returns the core's joypad index, -1 if none.
+// Universal button ids: 0 Right 1 Left 2 Up 3 Down 4 A 5 B 6 Select 7 Start 8 L 9 R, PS1 only: 17 Triangle 18 Square 19 L2 20 R2. Returns the core's joypad index, -1 if none.
 function nativeBit(kind: int, u: int) => int {
     let b: int = -1;
-    if (kind == 2) {
+    if (kind == 3) {
+        if (u == 0) { b = 5; }
+        if (u == 1) { b = 7; }
+        if (u == 2) { b = 4; }
+        if (u == 3) { b = 6; }
+        if (u == 4) { b = 14; }              // A = cross
+        if (u == 5) { b = 13; }              // B = circle
+        if (u == 6) { b = 0; }
+        if (u == 7) { b = 3; }
+        if (u == 8) { b = 10; }              // L1
+        if (u == 9) { b = 11; }              // R1
+        if (u == 17) { b = 12; }             // Triangle
+        if (u == 18) { b = 15; }             // Square
+        if (u == 19) { b = 8; }              // L2
+        if (u == 20) { b = 9; }              // R2
+    } else if (kind == 2) {
         if (u == 0) { b = 4; }
         if (u == 1) { b = 5; }
         if (u == 2) { b = 6; }
@@ -1247,7 +1392,32 @@ function padBit(kind: int, u: int, n: UI.Node*) => int {
     return m;
 }
 
-// Adds every .gba/.gbc/.gb under a folder (up to 8 levels deep). Returns how many were new.
+// True when the file starts with the PlayStation program header "PS-X EXE".
+function hasPsxHeader(path: char*) => bool {
+    let ok: bool = false;
+    let f: IO.File;
+    if (f.open(path, IO.MODE_READ)) {
+        let sz: i64 = f.size();
+        if (sz >= 2048 && sz <= 33554432) {
+            let got: u64 = f.readBytes(IDBUF as void*, 8 as u64);
+            if (got == (8 as u64)) {
+                ok = IDBUF[0] == 80 && IDBUF[1] == 83 && IDBUF[2] == 45 && IDBUF[3] == 88
+                    && IDBUF[4] == 32 && IDBUF[5] == 69 && IDBUF[6] == 88 && IDBUF[7] == 69;
+            }
+        }
+        f.close();
+    }
+    return ok;
+}
+
+// What a folder scan accepts: a ROM extension, and for PlayStation names also the right header.
+function scanAccepts(full: char*) => bool {
+    let ok: bool = isRomName(full);
+    if (ok && isPs1Path(full)) { ok = hasPsxHeader(full); }
+    return ok;
+}
+
+// Adds every .gba/.gbc/.gb and PlayStation program under a folder (up to 8 levels deep). Returns how many were new.
 function scanFolder(path: char*, depth: int) => int {
     let added: int = 0;
     let es: L.List<Fs.Entry>;
@@ -1263,11 +1433,12 @@ function scanFolder(path: char*, depth: int) => int {
                 full.append("/");
                 full.append(nm);
                 if (e.isDir) {
-                    if (depth < 8) { added = added + scanFolder(full.cstr(), depth + 1); }
-                } else if (isRomName(nm)) {
+                    if (depth < 16) { added = added + scanFolder(full.cstr(), depth + 1); }
+                } else if (scanAccepts(full.cstr())) {
                     let was: int = LCOUNT;
                     let sl: int = libAdd(full.cstr());
                     if (LCOUNT > was) { added = added + 1; }
+                    if (sl < 0) { SKIPPED = SKIPPED + 1; }
                 }
             }
         }
@@ -1650,9 +1821,10 @@ struct EmuCtx {
     sndOk: bool = false;
     em: Thr.Mutex;                 // guards the cores, SAVEBUF
     am: Thr.Mutex;                 // guards the PcmOut
+    fm: Thr.Mutex;                 // guards PSSHOW, so drawing never waits for a slow PS1 frame
     run: Thr.Atomic;               // 1 while the game screen is showing a running game
     quit: Thr.Atomic;
-    kind: Thr.Atomic;              // 0 none, 1 GB/GBC, 2 GBA
+    kind: Thr.Atomic;              // 0 none, 1 GB/GBC, 2 GBA, 3 PS1
     paused: Thr.Atomic;
     fast: Thr.Atomic;
     mute: Thr.Atomic;
@@ -1694,11 +1866,13 @@ function emuThread(arg: void*) => u32 {
     let saveAcc: double = 0.0;
     let autoAcc: double = 0.0;
     let frameS: double = 0.0167427;          // same frame time on both machines
+    let psNs: u64 = 0;
+    let psN: int = 0;
     while (c.quit.load() == 0) {
         let now: u64 = Time.monotonicNs();
         let dt: double = ((now - last) as double) / 1000000000.0;
         last = now;
-        if (dt > 0.12 && c.log.load() != 0 && c.run.load() != 0) {
+        if (LOG_EMU && dt > 0.12 && c.log.load() != 0 && c.run.load() != 0) {
             Console.print("emu: thread starved by the OS for ");
             Console.print((dt * 1000.0) as int);
             Console.println(" ms");
@@ -1733,6 +1907,7 @@ function emuThread(arg: void*) => u32 {
                     todo = todo + 1;
                 }
             }
+            if (kind == 3 && todo > 1) { todo = 1; }     // never pile up slow PS1 frames while holding the lock
             let t0: u64 = Time.monotonicNs();
             c.em.lock();
             let t1: u64 = Time.monotonicNs();
@@ -1740,13 +1915,16 @@ function emuThread(arg: void*) => u32 {
                 // buttons
                 let nkeys: int = 8;
                 if (kind == 2) { nkeys = 10; }
+                if (kind == 3) { nkeys = 16; }
                 let keys: int = (c.keys.load()) as int;
                 let ap: int = (c.applied.load()) as int;
                 if (keys != ap) {
                     for (let i: int = 0; i < nkeys; i = i + 1) {
                         let m: int = 1 << i;
                         if ((keys & m) != (ap & m)) {
-                            if (kind == 2) {
+                            if (kind == 3) {
+                                PS1.ps1SetButton(i, (keys & m) != 0);
+                            } else if (kind == 2) {
                                 c.adv.setKey(i, (keys & m) != 0);
                             } else {
                                 c.gb.setKey(i, (keys & m) != 0);
@@ -1758,12 +1936,30 @@ function emuThread(arg: void*) => u32 {
                 // frames
                 let ffN: int = 0;
                 for (let k: int = 0; k < todo; k = k + 1) {
-                    if (kind == 2) {
+                    if (kind == 3) {
+                        let p0: u64 = Time.monotonicNs();
+                        PS1.ps1Frame();
+                        psNs = psNs + (Time.monotonicNs() - p0);
+                        psN = psN + 1;
+                        c.fm.lock();
+                        psGrab();
+                        c.fm.unlock();
+                        if (psN >= 60) {
+                            if (LOG_EMU && c.log.load() != 0) {
+                                Console.print("ps1: average ms per frame ");
+                                Console.print((psNs / 60000000) as int);
+                                Console.print("   PC = ");
+                                PS1.ps1PrintPC();
+                            }
+                            psNs = 0;
+                            psN = 0;
+                        }
+                    } else if (kind == 2) {
                         c.adv.runFrame(280896);          // 228 lines of 1232 clocks
                     } else {
                         c.gb.runFrame(70224);
                     }
-                    if (fast) {
+                    if (fast && kind != 3) {
                         // fast-forward: keep every 6th sample so the sound plays sped up instead of being dropped
                         if (kind == 2) {
                             ffN = decimate(c.adv.audioPtr(), c.adv.audioCount(), 6, ffN);
@@ -1776,7 +1972,9 @@ function emuThread(arg: void*) => u32 {
                 }
                 if (fast && ffN > 0 && c.sndOk && !mute) { sndPush(c, FFB, ffN); }
                 let play: bool = c.sndOk && !mute && !paused && !fast;
-                if (kind == 2) {
+                if (kind == 3) {
+                    // no PS1 sound yet
+                } else if (kind == 2) {
                     let ga: int = c.adv.audioCount();
                     if (ga > 0) {
                         if (play) { sndPush(c, c.adv.audioPtr(), ga); }
@@ -1809,7 +2007,7 @@ function emuThread(arg: void*) => u32 {
             }
             c.em.unlock();
             let t2: u64 = Time.monotonicNs();
-            if (c.log.load() != 0) {
+            if (LOG_EMU && c.log.load() != 0) {
                 let waitMs: int = ((t1 - t0) / 1000000) as int;
                 let workMs: int = ((t2 - t1) / 1000000) as int;
                 if (waitMs > 20) { Console.print("emu: waited "); Console.print(waitMs); Console.println(" ms for the core lock (window thread held it)"); }
@@ -1819,6 +2017,17 @@ function emuThread(arg: void*) => u32 {
         }
     }
     return 0;
+}
+
+function argIs(a: char*, b: char*) => bool {
+    let i: int = 0;
+    while (a[i] != 0 as char && a[i] == b[i]) { i = i + 1; }
+    return a[i] == b[i];
+}
+
+function hexApp(s: Str.String*, v: i64) => void {
+    let hx: char* = "0123456789ABCDEF";
+    for (let i: int = 7; i >= 0; i = i - 1) { s.appendChar(hx[((v >> (i * 4)) & 15) as int]); }
 }
 
 function main(argc: int, argv: char**) => int {
@@ -1839,8 +2048,9 @@ function main(argc: int, argv: char**) => int {
     let dbg: bool = false;                    // debug mode: --debug on the command line, F9 toggles while running
     for (let ai: int = 1; ai < argc; ai = ai + 1) {
         let av: char* = argv[ai];
-        if (av == "--debug") { dbg = true; } else { startPath = av; }
+        if (argIs(av, "--debug") || argIs(av, "-debug") || argIs(av, "debug")) { dbg = true; } else { startPath = av; }
     }
+    let dbgFromCli: bool = dbg;               // --debug given: show the Debug button in the title bar
     adv.setDebug(dbg);
     if (dbg) { Console.println("emu.os debug mode: F9 toggle, D = OAM dump, K = state dump, I = missing SWI info"); }
     let launchSlot: int = -1;
@@ -1895,6 +2105,7 @@ function main(argc: int, argv: char**) => int {
     let cGb: UI.Node* = mkBtn(libChips, "GB");
     let cGbc: UI.Node* = mkBtn(libChips, "GBC");
     let cGba: UI.Node* = mkBtn(libChips, "GBA");
+    let cPs1: UI.Node* = mkBtn(libChips, "PS1");
     let cFav: UI.Node* = mkBtn(libChips, "Fav");
     let spC: UI.Node* = libChips.box();
     spC.grow = 1.0;
@@ -2036,8 +2247,8 @@ function main(argc: int, argv: char**) => int {
     let ctrlMsg: UI.Node* = ctrlScr.label("");
     ctrlMsg.setStyle("padding: 4px 16px 10px 16px;");
     ctrlMsg.setAttr("class", "dim");
-    let ctrlBN: UI.Node*[18];
-    for (let rr: int = 0; rr < 9; rr = rr + 1) {
+    let ctrlBN: UI.Node*[22];
+    for (let rr: int = 0; rr < 11; rr = rr + 1) {
         let crow: UI.Node* = ctrlScr.row();
         crow.gap = 12.0;
         crow.padding = 4.0;
@@ -2136,6 +2347,8 @@ function main(argc: int, argv: char**) => int {
     gTools.setAttr("hidden", "hidden");
     let gSpc: UI.Node* = tools.box();
     gSpc.grow = 1.0;
+    let dbgB: UI.Node* = tbBtn(tools, "Debug: off");
+    if (dbg) { dbgB.setText("Debug: ON"); }
     let sunB: UI.Node* = tools.box();
     sunB.width = 34.0;
     sunB.height = 26.0;
@@ -2180,7 +2393,15 @@ function main(argc: int, argv: char**) => int {
     mr1.gap = 10.0;
     let pLs: UI.Node* = padBtn(mr1, "L", 110.0, 40.0, "padb");
     let pRs: UI.Node* = padBtn(mr1, "R", 110.0, 40.0, "padb");
-    spacer(mid, 10.0, 44.0);
+    let spMid: UI.Node* = mid.box();
+    spMid.width = 10.0;
+    spMid.height = 44.0;
+    let mr1b: UI.Node* = mid.row();
+    mr1b.padding = 2.0;
+    mr1b.gap = 10.0;
+    let pL2: UI.Node* = padBtn(mr1b, "L2", 110.0, 40.0, "padb");
+    let pR2: UI.Node* = padBtn(mr1b, "R2", 110.0, 40.0, "padb");
+    mr1b.setAttr("hidden", "hidden");
     let mr2: UI.Node* = mid.row();
     mr2.padding = 2.0;
     mr2.gap = 10.0;
@@ -2194,12 +2415,18 @@ function main(argc: int, argv: char**) => int {
     let rr1: UI.Node* = rbox.row();
     rr1.padding = 2.0;
     rr1.gap = 10.0;
-    spacer(rr1, 86.0, 76.0);
+    let spR1: UI.Node* = rr1.box();
+    spR1.width = 86.0;
+    spR1.height = 76.0;
+    let pTri: UI.Node* = padBtn(rr1, "Tri", 76.0, 76.0, "abtn");
+    pTri.setAttr("hidden", "hidden");
     let pA: UI.Node* = padBtn(rr1, "A", 76.0, 76.0, "abtn");
     let rr2: UI.Node* = rbox.row();
     rr2.padding = 2.0;
     rr2.gap = 10.0;
     let pB: UI.Node* = padBtn(rr2, "B", 76.0, 76.0, "abtn");
+    let pSq: UI.Node* = padBtn(rr2, "Sq", 76.0, 76.0, "abtn");
+    pSq.setAttr("hidden", "hidden");
     gameScr.setAttr("hidden", "hidden");
     padRow.setAttr("hidden", "hidden");
     ctrlScr.setAttr("hidden", "hidden");
@@ -2215,6 +2442,7 @@ function main(argc: int, argv: char**) => int {
     ctx.sndOk = sndOk;
     ctx.em.init();
     ctx.am.init();
+    ctx.fm.init();
     let th: Thr.Thread;
     let thOk: bool = Thr.spawnThread(emuThread, (&ctx) as void*, &th);
     if (!thOk) { Console.println("Could not start the emulation thread"); }
@@ -2228,9 +2456,10 @@ function main(argc: int, argv: char**) => int {
     let pal: int = G_PAL;
     let prevKeys: int = 0;
     let prevKb: int = 0;                    // keyboard-only bits of the last frame (for the pad highlight)
-    let padN: UI.Node*[10];                // pad buttons by logical index: R L U D A B Select Start L R
+    let padN: UI.Node*[21];                // pad buttons by logical index: R L U D A B Select Start L R
     padN[0] = pR; padN[1] = pL; padN[2] = pU; padN[3] = pD; padN[4] = pA;
     padN[5] = pB; padN[6] = pSel; padN[7] = pSta; padN[8] = pLs; padN[9] = pRs;
+    padN[17] = pTri; padN[18] = pSq; padN[19] = pL2; padN[20] = pR2;
     let img: u32 = 0;
     let acc: double = 0.0;
     let rtcAcc: double = 0.0;
@@ -2275,9 +2504,13 @@ function main(argc: int, argv: char**) => int {
             let wH: int = winH - TB_H;          // height below the title bar (all layout maths)
             let goLib: bool = false;
 
-            if (win.keyPressed(298)) {
+            if (win.keyPressed(298) || dbgB.clicked) {
                 dbg = !dbg;
+                if (dbg) { dbgB.setText("Debug: ON"); } else { dbgB.setText("Debug: off"); }
                 adv.setDebug(dbg);
+                ctx.em.lock();
+                PS1.ps1SetDebug(dbg);
+                ctx.em.unlock();
                 if (dbg) { toastTxt = "Debug mode ON (logs go to the console)"; } else { toastTxt = "Debug mode off"; }
                 toastT = 2.0;
             }
@@ -2306,7 +2539,10 @@ function main(argc: int, argv: char**) => int {
             // ---- start a game ----
             if (launchSlot >= 0 && screen == 0) {
                 gameFile(launchSlot, "saves", ".sav", &savePath);
+                ctx.em.lock();
                 kind = loadGame(&gb, &adv, pathAt(launchSlot), &savePath);
+                if (kind == 3) { PS1.ps1SetDebug(dbg); }
+                ctx.em.unlock();
                 if (kind != 0) {
                     curSlot = launchSlot;
                     ctx.kind.store(kind as i64);
@@ -2335,12 +2571,22 @@ function main(argc: int, argv: char**) => int {
                     gTools.removeAttr("hidden");
                     gSpc.setAttr("hidden", "hidden");
                     if (padOn) { padRow.removeAttr("hidden"); } else { padRow.setAttr("hidden", "hidden"); }
-                    if (kind == 2) {
+                    if (kind == 3) { saveB.setAttr("hidden", "hidden"); } else { saveB.removeAttr("hidden"); }
+                    if (kind >= 2) {
                         pLs.removeAttr("hidden");
                         pRs.removeAttr("hidden");
                     } else {
                         pLs.setAttr("hidden", "hidden");
                         pRs.setAttr("hidden", "hidden");
+                    }
+                    if (kind == 3) {
+                        pLs.setText("L1"); pRs.setText("R1"); pA.setText("X"); pB.setText("O");
+                        spMid.setAttr("hidden", "hidden"); mr1b.removeAttr("hidden");
+                        spR1.setAttr("hidden", "hidden"); pTri.removeAttr("hidden"); pSq.removeAttr("hidden");
+                    } else {
+                        pLs.setText("L"); pRs.setText("R"); pA.setText("A"); pB.setText("B");
+                        spMid.removeAttr("hidden"); mr1b.setAttr("hidden", "hidden");
+                        spR1.removeAttr("hidden"); pTri.setAttr("hidden", "hidden"); pSq.setAttr("hidden", "hidden");
                     }
                     screen = 1;
                     STSLOT = 1;
@@ -2461,27 +2707,30 @@ function main(argc: int, argv: char**) => int {
                 if (cGb.clicked) { G_FILT = 0; viewDirty = true; }
                 if (cGbc.clicked) { G_FILT = 1; viewDirty = true; }
                 if (cGba.clicked) { G_FILT = 2; viewDirty = true; }
+                if (cPs1.clicked) { G_FILT = 4; viewDirty = true; }
                 if (cFav.clicked) { G_FILT = 3; viewDirty = true; }
                 if (sortB.clicked) { G_SORT = (G_SORT + 1) % 3; viewDirty = true; }
                 if (searchIn.changed) { viewDirty = true; }
 
                 if (addB.clicked) {
-                    let pick: char* = D.openFile("Open ROM", "Game Boy ROMs", "*.gb;*.gbc;*.gba");
+                    let pick: char* = D.openFile("Open ROM", "Games", "*.gb;*.gbc;*.gba;*.exe;*.psexe;*.psx;*.bin");
                     let pc: int = pick[0];
                     if (pc != 0) {
                         launchSlot = libAdd(pick);
                         libSave();
-                        if (launchSlot < 0) { toastTxt = "Library is full (120 games)"; toastT = 3.0; }
+                        if (launchSlot < 0) { toastTxt = "Library is full (400 games)"; toastT = 3.0; }
                     }
                 }
                 if (scanB.clicked) {
                     let fold: char* = D.pickFolder("Choose your ROM folder");
                     let fc: int = fold[0];
                     if (fc != 0) {
+                        SKIPPED = 0;
                         let cnt: int = scanFolder(fold, 0);
                         libSave();
                         viewDirty = true;
                         toastTxt = `Added ${cnt} games`;
+                        if (SKIPPED > 0) { toastTxt = `Added ${cnt} games, skipped ${SKIPPED} (library full)`; }
                         toastT = 3.0;
                     }
                 }
@@ -2491,6 +2740,7 @@ function main(argc: int, argv: char**) => int {
                     chipOn(cGb, G_FILT == 0);
                     chipOn(cGbc, G_FILT == 1);
                     chipOn(cGba, G_FILT == 2);
+                    chipOn(cPs1, G_FILT == 4);
                     chipOn(cFav, G_FILT == 3);
                     let t5: char* = "Sort: Recent";
                     if (G_SORT == 1) { t5 = "Sort: A-Z"; }
@@ -2608,6 +2858,7 @@ function main(argc: int, argv: char**) => int {
                                 let cs: char* = "background-color: #7A9A3A; color: #ffffff; padding: 4px 10px; border-radius: 8px;";
                                 if (plat == 1) { pn = "GBC"; cs = "background-color: #8E5BD8; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
                                 if (plat == 2) { pn = "GBA"; cs = "background-color: #2F7BD9; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
+                                if (plat == 3) { pn = "PS1"; cs = "background-color: #5A5F6E; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
                                 chip.setText(pn);
                                 chip.setStyle(cs);
                                 sub.clear();
@@ -2882,7 +3133,10 @@ function main(argc: int, argv: char**) => int {
                 }
                 if (resetB.clicked || win.keyPressed(BIND[14])) {
                     ctx.em.lock();
-                    if (kind == 2) {
+                    if (kind == 3) {
+                        if (!psStart(pathAt(curSlot))) { toastTxt = "Could not restart"; toastT = 2.0; }
+                        PS1.ps1SetDebug(dbg);
+                    } else if (kind == 2) {
                         adv.reset();
                     } else {
                         syncSave(&gb, savePath.cstr(), false);
@@ -2922,7 +3176,22 @@ function main(argc: int, argv: char**) => int {
                     }
                 }
 
-                if (saveB.clicked) {
+                if (kind == 3 && win.keyPressed(299)) {
+                    let shp: Str.String;
+                    dataRoot(&shp);
+                    shp.append("/ps1_shot.bmp");
+                    ctx.fm.lock();
+                    let shotOk: bool = psShot(shp.cstr());
+                    ctx.fm.unlock();
+                    if (shotOk) {
+                        toastTxt = "Screenshot: ps1_shot.bmp in the data folder";
+                        Console.println(shp.cstr());
+                    } else {
+                        toastTxt = "Could not save the screenshot";
+                    }
+                    toastT = 3.0;
+                }
+                if (saveB.clicked && kind != 3) {
                     screen = 4;
                     stDirty = true;
                     gameScr.setAttr("hidden", "hidden");
@@ -2930,7 +3199,7 @@ function main(argc: int, argv: char**) => int {
                     gSpc.removeAttr("hidden");
                     stScr.removeAttr("hidden");
                 }
-                if (win.keyPressed(BIND[11])) {
+                if (kind != 3 && win.keyPressed(BIND[11])) {
                     ctx.em.lock();
                     let qs: bool = saveStateFile(curSlot, STSLOT, kind, &gb, &adv);
                     ctx.em.unlock();
@@ -2947,7 +3216,7 @@ function main(argc: int, argv: char**) => int {
                     }
                     toastT = 2.0;
                 }
-                if (win.keyPressed(BIND[12])) {
+                if (kind != 3 && win.keyPressed(BIND[12])) {
                     ctx.em.lock();
                     let lr: int = loadStateFile(curSlot, STSLOT, kind, &gb, &adv);
                     if (lr == 1) {
@@ -2988,6 +3257,7 @@ function main(argc: int, argv: char**) => int {
                 let scrW: int = 160;
                 let scrH: int = 144;
                 if (kind == 2) { scrW = 240; scrH = 160; }
+                if (kind == 3) { scrW = 320; scrH = 240; }    // 4:3 whatever the PS1 resolution is
                 let areaW: float = wW as float;
                 let areaH: float = midH as float;
                 let sc: float = (areaW - 16.0) / (scrW as float);      // 8px margin each side: the 6px bezel is drawn outside the picture
@@ -3002,10 +3272,10 @@ function main(argc: int, argv: char**) => int {
                 if (kind == 2 && dbg && win.keyPressed(75)) { adv.dumpState(); }
                 if (kind == 2 && dbg && win.keyPressed(73)) { Console.print("last missing swi: "); Console.print(adv.lastSwi); Console.print("  missed calls: "); Console.println(adv.swiMiss); }
                 let nkeys: int = 8;
-                if (kind == 2) { nkeys = 10; }
+                if (kind >= 2) { nkeys = 10; }
                 let cur: int = 0;
-                for (let u: int = 0; u < 10; u = u + 1) {
-                    let nb0: int = nativeBit(kind, u);
+                for (let u: int = 0; u < NACT; u = u + 1) {
+                    let nb0: int = nativeBit(kind, u);          // -1 for the non-button actions 10..16
                     if (nb0 >= 0 && win.keyDown(BIND[u])) { cur = cur | (1 << nb0); }
                 }
                 G_MOUSE = win.mouseDown();
@@ -3013,7 +3283,7 @@ function main(argc: int, argv: char**) => int {
                 if (padOn && kb != prevKb) {
                     // light up the on-screen button while its keyboard key is held
                     let kchg: int = kb ^ prevKb;
-                    for (let u: int = 0; u < 10; u = u + 1) {
+                    for (let u: int = 0; u < NACT; u = u + 1) {
                         let nb: int = nativeBit(kind, u);
                         if (nb >= 0 && (kchg & (1 << nb)) != 0) {
                             let hn: UI.Node* = padN[u];
@@ -3029,6 +3299,7 @@ function main(argc: int, argv: char**) => int {
                     cur = cur | padBit(kind, 0, pR) | padBit(kind, 1, pL) | padBit(kind, 2, pU) | padBit(kind, 3, pD);
                     cur = cur | padBit(kind, 4, pA) | padBit(kind, 5, pB) | padBit(kind, 6, pSel) | padBit(kind, 7, pSta);
                     cur = cur | padBit(kind, 8, pLs) | padBit(kind, 9, pRs);
+                    cur = cur | padBit(kind, 17, pTri) | padBit(kind, 18, pSq) | padBit(kind, 19, pL2) | padBit(kind, 20, pR2);
                 }
                 ctx.keys.store(cur as i64);
                 prevKeys = cur;
@@ -3062,8 +3333,10 @@ function main(argc: int, argv: char**) => int {
 
                 // the previous frame's image was already presented: free it, then make this one
                 if (img != 0) { pen.freeImage(img); }
-                ctx.em.lock();
-                if (kind == 2) {
+                if (kind == 3) { ctx.fm.lock(); } else { ctx.em.lock(); }
+                if (kind == 3) {
+                    img = pen.createImage(PSSHOW, PSW, PSH);
+                } else if (kind == 2) {
                     img = pen.createImage(adv.framebuffer(), 240, 160);   // already RGBA
                 } else if (gb.cgb) {
                     img = pen.createImage(gb.framebufferRgba(), 160, 144);   // Game Boy Color: already RGBA
@@ -3081,11 +3354,24 @@ function main(argc: int, argv: char**) => int {
                     }
                     img = pen.createImage(PIX, 160, 144);
                 }
-                ctx.em.unlock();
+                if (kind == 3) { ctx.fm.unlock(); } else { ctx.em.unlock(); }
                 pen.fillRect(ox - 6.0, oy - 6.0, w + 12.0, h + 12.0, 0x000000FF);
                 if (light) { pen.rect(ox - 6.0, oy - 6.0, w + 12.0, h + 12.0, 1.0, 0xB9BFD8FF); } else { pen.rect(ox - 6.0, oy - 6.0, w + 12.0, h + 12.0, 1.0, 0x34344CFF); }
                 pen.image(img, ox, oy, w, h);
                 if (paused) { pen.textScaled(ox + 10.0, oy + 8.0, "PAUSED", 0xFFFFFFFF, 2.0); }
+                if (dbg && kind == 3) {
+                    let ds: Str.String;
+                    ds.append("PS1 frame ");
+                    ds.appendInt(PS1.ps1Frames());
+                    ds.append("  PC ");
+                    ds.append(PS1.ps1PcStr());
+                    ds.append("  ");
+                    ds.appendInt(PSW);
+                    ds.append("x");
+                    ds.appendInt(PSH);
+                    pen.fillRect(ox, oy + h - 22.0, w, 22.0, 0x000000C0);
+                    pen.text(ox + 6.0, oy + h - 18.0, ds.cstr(), 0x00FF00FF);
+                }
 
                 if (goLib) {
                     ctx.em.lock();

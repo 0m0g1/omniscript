@@ -76,6 +76,10 @@ public:
     std::string intrinsicName;
     std::string section = "";
 private:
+public:
+    // Renames the declared variable (gives module globals unique names).
+    void rename(const std::string& newName) { variable = newName; name = newName; }
+private:
     std::string variable;
     bool isReassign;
 };

@@ -1,3 +1,4 @@
+// src/Engine.cpp
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -15,6 +16,14 @@
 #include <omniscript/Lexer.h>
 #include <omniscript/Parser.h>
 #include <omniscript/DocGen.h>
+#include <omniscript/BuildCache.h>
+#include <omniscript/Modules/Sha256.h>
+#include <omniscript/Modules/ModuleResolver.h>
+#include <omniscript/Toolchain/Toolchain.h>
+#include <omniscript/Modules/PackageManifest.h>
+#include <omniscript/utils.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/TargetParser/Host.h>
 #include <omniscript/extern/ExternResolver.h>
 #include <omniscript/Statements/ExternHeaderBlock.h>
 #include <filesystem>
@@ -90,9 +99,18 @@ std::string closestOption(const std::string& arg, const std::vector<std::string>
     return bestDistance <= limit ? best : std::string();
 }
 
+// Set by --no-cache. Kept apart from config.incremental, whose validation needs other settings.
+bool g_noCache = false;
+
+// "" unless --cache-dir was given.
+std::string customCacheDir(const Config& config) {
+    const std::string dir = std::filesystem::path(config.cacheDirectory).string();
+    return dir == std::filesystem::path(Config{}.cacheDirectory).string() ? std::string() : dir;
+}
+
 // What an option expects as its value, for error messages.
 std::string optionHint(const std::string& o) {
-    if (o == "--target" || o == "--target-os") return "one of: linux, windows, macos, freebsd, android, ios, wasm";
+    if (o == "--target" || o == "--target-os") return "one of: linux, windows, macos, freebsd, android, ios, wasm, uefi";
     if (o == "--target-arch") return "one of: x86_64, arm64, x86_32, arm32, riscv64, wasm32, wasm64";
     if (o == "-O" || o == "--optimization-level") return "a number from 0 to 3, e.g. -O 2";
     if (o == "--heap-size" || o == "--stack-size") return "a size such as 64MB, 512K or 2GB";
@@ -104,6 +122,7 @@ std::string optionHint(const std::string& o) {
     if (o == "--enable-modules" || o == "--cache-dir") return "a folder path";
     if (o == "--error-log") return "a file path for the log";
     if (o == "--toolchain") return "a folder path (for android: the NDK root)";
+    if (o == "--setup") return "android or linux";
     if (o == "--target-triple") return "a target triple such as x86_64-pc-windows-msvc";
     if (o == "--profiler") return "a profiler type such as perf (optionally followed by an output path)";
     return "";
@@ -232,6 +251,16 @@ Engine::ArgumentParser::argHandlers = {
     {"--target", [](Config& config, std::span<char*>& args) {
         if (args.empty()) return ParseResult::MissingValue;
         const std::string_view name = args[0];
+        if (name == "uefi") {
+            // Freestanding UEFI application: COFF object, Win64 ABI, no C runtime.
+            config.uefi = true;
+            config.targetOS = TargetOS::Windows;
+            config.targetArch = TargetArch::X86_64;
+            config.mode = CompileMode::AOT;
+            config.aot.outputFormat = OutputFormat::Executable;
+            args = args.subspan(1);
+            return ParseResult::Success;
+        }
         const auto it = Engine::ArgumentParser::osMap.find(name);
         if (it == Engine::ArgumentParser::osMap.end()) return ParseResult::InvalidValue;
         config.targetOS = it->second;
@@ -460,6 +489,83 @@ constexpr uint64_t Engine::ArgumentParser::hash(std::string_view str) noexcept {
     return hash;
 }
 
+namespace {
+
+// `osengine --setup <android|linux> [--status] [--accept-licenses] [--android-sdk <dir>] [--toolchain <dir>]`
+// Looks for (and installs what is missing of) the external tools a non-host target needs, then the
+// caller exits with the returned code. `i` is the index of "--setup" on entry and of the last
+// consumed token on return. Returns -1 and sets `error` for a usage mistake.
+int runSetupCommand(int argc, char* argv[], int& i, const Config& config, std::string& error) {
+    namespace tc = Toolchain;
+    if (i + 1 >= argc) {
+        error = "--setup needs a target: osengine --setup android  (or: --setup linux)";
+        return -1;
+    }
+    const std::string what = argv[++i];
+
+    tc::SetupOptions options;
+    tc::Locations loc;
+    loc.explicitNdk = config.toolchainPath;   // --toolchain given before --setup
+    for (int j = i + 1; j < argc; ++j) {
+        const std::string_view a = argv[j];
+        if (a == "--status") options.statusOnly = true;
+        else if (a == "--accept-licenses") options.acceptLicenses = true;
+        else if (a == "--android-sdk" || a == "--toolchain") {
+            if (j + 1 >= argc) { error = std::string(a) + " needs a folder path."; return -1; }
+            (a == "--android-sdk" ? loc.explicitSdk : loc.explicitNdk) = argv[++j];
+        } else {
+            error = "Unknown option '" + std::string(a) + "' after --setup. Valid: --status, --accept-licenses, --android-sdk <dir>, --toolchain <dir>.";
+            return -1;
+        }
+        i = j;
+    }
+
+    static int anchor = 0;
+    const fs::path exeDir = fs::path(llvm::sys::fs::getMainExecutable(nullptr, &anchor)).parent_path();
+    loc.bundledDir = tc::defaultBundledDir(toolchainRoot(), exeDir);
+
+    if (what == "android") return tc::setupAndroid(loc, options, std::cout, std::cin);
+    if (what == "linux") {
+        std::cout << "--setup linux is not implemented yet (it will download the Zig cross-linker).\n";
+        return 1;
+    }
+    error = "--setup: unknown target '" + what + "'. Use: android or linux.";
+    return -1;
+}
+
+// std platform folders for a target (most specific first); see setStdPlatforms().
+std::vector<std::string> stdPlatformsFor(TargetOS os) {
+    switch (os) {
+        case TargetOS::Windows: return {"windows", "desktop"};
+        case TargetOS::Linux:   return {"linux", "desktop"};
+        case TargetOS::MacOS:   return {"macos", "desktop"};
+        case TargetOS::Android: return {"android"};
+        default:                return {};
+    }
+}
+
+// Points the module system at this build: std platform overlay for the target, and the package
+// manifest (omni.json) found by walking up from the entry file's folder. Returns "" or an error
+// for a manifest that exists but is broken.
+std::string configureModules(const Config& config) {
+    setStdPlatforms(stdPlatformsFor(config.resolveTargetOS()));
+
+    const std::string entry = config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile;
+    std::string startDir;
+    if (!entry.empty() && entry != "-") {
+        std::error_code ec;
+        const fs::path abs = fs::absolute(fs::path(entry), ec);
+        startDir = (ec ? fs::path(entry) : abs).parent_path().string();
+    }
+    std::string error;
+    auto manifest = findManifest(startDir, error);   // empty startDir = cwd
+    if (!manifest && !error.empty()) return error;
+    ModuleResolver::configureGlobal(toolchainRoot().string(), std::move(manifest), std::nullopt);
+    return "";
+}
+
+} // namespace
+
 std::expected<Config, std::string> 
 Engine::parseArguments(int argc, char* argv[]) noexcept {
     OMNISCRIPT_PROFILE_FUNCTION();
@@ -470,6 +576,8 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     Config config;
     config.rawArgs.assign(argv, argv + argc);
     bool fileSpecified = false;
+    bool clearCache = false;
+    g_noCache = false;
     config.targetArch = TargetArch::Auto;
     config.targetOS = TargetOS::Auto;
     perf::ScopedTimer parseTimer(currentStats_.parseTime);
@@ -501,7 +609,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
                 return std::unexpected(describeOptionError(std::string(arg), hasValue ? argv[i + 1] : "", hasValue,
                                                            result == ParseResult::MissingValue));
             }
-            i += args.size() - (argc - i - 1);
+            // The handler shrinks `args` by the tokens it consumed: skip exactly that many.
+            // (Computed in int: the old size_t expression came out as -consumed, which moved `i` BACK,
+            //  so `--target linux` re-parsed itself forever.)
+            i += (argc - i - 1) - static_cast<int>(args.size());
         } else if (arg == "--verbose") {
             config.diagnostics.verbose = true;
         } else if (arg == "--execute") {
@@ -510,6 +621,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             config.mode = CompileMode::AOT;
         } else if (arg == "--dry") {
             config.mode = CompileMode::DryCompile;
+        } else if (arg == "--no-cache") {
+            g_noCache = true;
+        } else if (arg == "--clear-cache") {
+            clearCache = true;
         } else if (arg == "--native") {
             config.cpuFeatures = "native";
         } else if (arg == "--version") {
@@ -521,6 +636,12 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
         } else if (arg == "--list-targets") {
             listTargets();
             std::exit(0);
+        } else if (arg == "--setup") {
+            std::string setupError;
+            const int code = runSetupCommand(argc, argv, i, config, setupError);
+            if (code < 0) return std::unexpected(setupError);
+            std::cout.flush();
+            std::exit(code);
         } else if (arg == "--show-host-info") {
             // Assuming TargetInfo::printHostInfo exists
             std::exit(0);
@@ -685,6 +806,14 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
         } else if (arg == "--output" || arg == "-o") {
             if (i + 1 >= argc) return std::unexpected("--output needs a file path, e.g. -o out.exe.");
             config.outputPath = argv[++i];
+        } else if (arg == "--run") {
+            config.runAfterBuild = true;
+        } else if (arg == "--qemu") {
+            if (i + 1 >= argc) return std::unexpected("--qemu needs the path of qemu-system-x86_64.");
+            config.qemuPath = argv[++i];
+        } else if (arg == "--ovmf") {
+            if (i + 1 >= argc) return std::unexpected("--ovmf needs the path of the OVMF/edk2 .fd firmware file.");
+            config.ovmfPath = argv[++i];
         } else if (arg == "--keep-obj") {
             config.keepIntermediateFiles = true;
         } else if (arg == "--log-asm") {
@@ -703,9 +832,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             fileSpecified = true;
         } else {
             static const char* const otherOptions[] = {
-                "--verbose", "--execute", "--make", "--dry", "--native", "--version", "--help", "--list-targets", "--show-host-info",
+                "--verbose", "--execute", "--make", "--dry", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
                 "--doc", "--doc-all", "--doc-search", "--doc-list", "--doc-show", "--all", "--entry", "--output", "--keep-obj", "--log-asm",
-                "--log-final-code", "--show-metadata", "--enable-parallel-gc", "--enable-concurrent-gc"};
+                "--run", "--qemu", "--ovmf",
+                "--log-final-code", "--show-metadata", "--no-cache", "--clear-cache", "--enable-parallel-gc", "--enable-concurrent-gc"};
             std::vector<std::string> known;
             for (const auto& entry : ArgumentParser::argHandlers) known.emplace_back(entry.first);
             for (const char* o : otherOptions) known.emplace_back(o);
@@ -715,6 +845,14 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             msg += " Run with --help to see all options.";
             return std::unexpected(msg);
         }
+    }
+
+    if (clearCache) {
+        const std::string entryFile = config.sourcePaths.empty() ? std::string() : config.sourcePaths[0];
+        const std::string dir = BuildCache::directoryFor(entryFile, customCacheDir(config));
+        const size_t removed = BuildCache::clear(dir);
+        console.log("Cleared " + std::to_string(removed) + " cache entries from " + dir);
+        if (config.sourcePaths.empty()) std::exit(0);
     }
 
     if (!fileSpecified && config.sourcePaths.empty()) OMNISCRIPT_UNLIKELY {
@@ -734,6 +872,22 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
 
     if (config.mainSourceFile.empty() && !config.sourcePaths.empty()) {
         config.mainSourceFile = config.sourcePaths[0];
+    }
+
+    if (config.runAfterBuild && !config.uefi) {
+        return std::unexpected("--run currently works with --target uefi only. Example: osengine --target uefi --run file.os");
+    }
+    if (config.uefi) {
+        if (config.entry.empty()) config.entry = "efi_main";
+        if (config.outputPath.empty() || config.outputPath == "a.out") {
+            // <folder of the .os file>/esp/EFI/BOOT/BOOTX64.EFI, not the folder the compiler was launched from.
+            const std::string src = config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile;
+            const fs::path base = (src.empty() || src == "-") ? fs::path(".") : fs::path(src).parent_path();
+            config.outputPath = (base / "esp" / "EFI" / "BOOT" / "BOOTX64.EFI").generic_string();
+        }
+        // The manual flow that works uses -O 0; the default (-O 3) is for hosted programs.
+        if (!hasFlag(argc, argv, "-O") && !hasFlag(argc, argv, "--optimization-level"))
+            config.optimization.level = 0;
     }
 
     resolveTargetConfiguration(config);
@@ -797,7 +951,7 @@ Engine::run(const Config& config) noexcept {
     } catch (const Console::FatalDiagnostic& e) {   // only thrown in watch mode (see Console::setThrowOnFatal)
         currentStats_.result = ParseResult::ConfigurationError;
         return std::unexpected(std::string("Fatal diagnostic: ") + e.what());
-    } catch (const std::exception& e) {              // the JIT backend throws std::runtime_error on failure
+    } catch (const std::exception& e) {              
         currentStats_.result = ParseResult::ConfigurationError;
         error::globalErrorCollector.addError(error::Severity::Error, e.what(), "Execution");
         return std::unexpected(std::string("Compilation/execution failed: ") + e.what());
@@ -1055,12 +1209,185 @@ Engine::runWithHotReload(const Config& config, const std::atomic<bool>& stop) no
     return last;
 }
 
+namespace {
+// Changes whenever the compiler binary is rebuilt.
+std::string compilerStamp() {
+    std::error_code ec;
+    static int anchor = 0;
+    const std::string exe = llvm::sys::fs::getMainExecutable(nullptr, &anchor);
+    return exe + "|" + std::to_string(std::filesystem::file_size(exe, ec)) + "|" +
+           std::to_string(std::filesystem::last_write_time(exe, ec).time_since_epoch().count());
+}
+
+// Everything else, besides file contents, that changes the generated code.
+std::vector<std::string> cacheSettings(const Config& config) {
+    namespace sfs = std::filesystem;
+    std::error_code ec;
+    std::vector<std::string> s{
+        sfs::current_path(ec).string(),
+        toolchainRoot().string(),
+        llvm::sys::getHostCPUName().str(),
+        config.getTargetSummary(),
+        config.filePath,
+        config.mainSourceFile,
+        config.entry,
+        std::to_string(config.uefi),
+        config.languageStandard,
+        std::to_string(config.optimization.level),
+        std::to_string(config.optimization.enableTailCallOptimization),
+        std::to_string(static_cast<int>(config.runtime.safetyLevel)),
+        std::to_string(config.runtime.enableParallelGC),
+        std::to_string(config.runtime.gcThreads),
+        std::to_string(config.security.enableControlFlowIntegrity),
+        std::to_string(config.security.enableAddressSanitizer),
+        std::to_string(config.security.enablePositionIndependentCode),
+        std::to_string(config.diagnostics.debugMode),
+        std::to_string(static_cast<int>(config.mode)),
+        latestEdition(toolchainRoot()),                        // a new std edition => rebuild
+        config.cpuFeatures,
+    };
+    if (config.mode == CompileMode::AOT) {
+        s.push_back(std::filesystem::path(config.outputPath).string());
+        s.push_back(std::filesystem::path(config.toolchainPath).string());
+        s.push_back(std::to_string(static_cast<int>(config.aot.outputFormat)));
+        s.push_back(std::to_string(config.aot.staticLinking));
+        s.push_back(std::to_string(config.aot.generateDebugInfo));
+        s.push_back(std::string(config.aot.linkerPath.begin(), config.aot.linkerPath.end()));
+        for (const auto& v : config.aot.linkerFlags) s.push_back("flag " + std::string(v));
+        for (const auto& v : config.aot.libraries) s.push_back("lib " + std::string(v));
+        for (const auto& v : config.aot.libraryPaths) s.push_back("libpath " + std::string(v));
+    }
+    for (const auto& path : config.sourcePaths) s.push_back(path);
+    return s;
+}
+// The file an AOT build writes (matches the naming in LLVMAOTBackend::emitToFile).
+std::filesystem::path aotOutputFile(const Config& config) {
+    std::filesystem::path p(config.outputPath);
+#ifdef _WIN32
+    if (config.aot.outputFormat == OutputFormat::Executable && p.extension().empty()) p += ".exe";
+#endif
+    return p;
+}
+
+std::string fileHash(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return sha256Hex(ss.str());
+}
+
+// --run for --target uefi: boots <esp>/EFI/BOOT/BOOTX64.EFI in QEMU with OVMF firmware.
+// Returns "" on success (QEMU ran and was closed), otherwise an error message.
+std::string runUefiInQemu(const Config& config) {
+    std::error_code ec;
+    auto lower = [](std::string s) { for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; };
+    auto firstFile = [&](const std::vector<fs::path>& candidates) -> fs::path {
+        for (const auto& c : candidates) if (fs::is_regular_file(c, ec)) return c;
+        return {};
+    };
+
+    const fs::path efi = fs::absolute(fs::path(config.outputPath), ec);
+    const fs::path bootDir = efi.parent_path();
+    const fs::path efiDir = bootDir.parent_path();
+    if (lower(bootDir.filename().string()) != "boot" || lower(efiDir.filename().string()) != "efi") {
+        return "--run needs the output inside <folder>/EFI/BOOT/ so the firmware can find it (the default esp/EFI/BOOT/BOOTX64.EFI does). Got: " + efi.string();
+    }
+    const fs::path esp = efiDir.parent_path();
+
+    // QEMU
+    fs::path qemu(config.qemuPath);
+    if (config.qemuPath.empty()) {
+#ifdef _WIN32
+        qemu = firstFile({"C:/Program Files/qemu/qemu-system-x86_64.exe", "C:/Program Files (x86)/qemu/qemu-system-x86_64.exe"});
+        if (qemu.empty()) qemu = "qemu-system-x86_64";   // hope it is on PATH
+#else
+        qemu = firstFile({"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"});
+        if (qemu.empty()) qemu = "qemu-system-x86_64";
+#endif
+    } else if (!fs::is_regular_file(qemu, ec)) {
+        return "--qemu: file not found: " + config.qemuPath;
+    }
+
+    // OVMF firmware
+    fs::path ovmf(config.ovmfPath);
+    if (config.ovmfPath.empty()) {
+        std::vector<fs::path> dirs;
+        if (qemu.has_parent_path()) dirs.push_back(qemu.parent_path() / "share");
+        for (const char* d : {"/usr/share/OVMF", "/usr/share/edk2/x64", "/usr/share/edk2-ovmf/x64", "/usr/share/qemu", "/usr/share/edk2/ovmf"})
+            dirs.emplace_back(d);
+        std::vector<fs::path> candidates;
+        for (const auto& d : dirs)
+            for (const char* n : {"edk2-x86_64-code.fd", "OVMF_CODE.fd", "OVMF.fd"}) candidates.push_back(d / n);
+        ovmf = firstFile(candidates);
+        if (ovmf.empty()) return "Could not find the UEFI firmware (edk2-x86_64-code.fd / OVMF_CODE.fd). Pass --ovmf <file.fd>.";
+    } else if (!fs::is_regular_file(ovmf, ec)) {
+        return "--ovmf: file not found: " + config.ovmfPath;
+    }
+
+    std::string cmd = "\"" + qemu.string() + "\""
+        " -drive \"if=pflash,format=raw,readonly=on,file=" + ovmf.string() + "\""
+        " -drive \"format=raw,file=fat:rw:" + esp.string() + "\""
+        " -net none -m 128";
+    console.log("Booting in QEMU (close its window to stop): " + esp.string());
+    DEBUG_LOG("QEMU command: " + cmd);
+#ifdef _WIN32
+    const std::string shellCmd = "\"" + cmd + "\"";
+#else
+    const std::string& shellCmd = cmd;
+#endif
+    const int rc = std::system(shellCmd.c_str());
+    if (rc != 0) return "QEMU exited with code " + std::to_string(rc) + ". Check --qemu / --ovmf, or run the command from --debug by hand.";
+    return "";
+}
+} // namespace
+
 std::expected<Engine::ExecutionStats, std::string>
 Engine::runImpl(const Config& config) noexcept {
     OMNISCRIPT_PROFILE_FUNCTION();
     currentStats_ = {};
     perf::ScopedTimer totalTimer(currentStats_.totalTime);
 
+    // On unless --no-cache. JIT: run the saved object. AOT: keep the existing output.
+    const bool aotCache = config.mode == CompileMode::AOT && config.multiTargets.empty() &&
+        !config.diagnostics.logAsm;
+    const bool useCache = !g_noCache && (aotCache || (config.isJITMode() && !config.isAOTMode())) &&
+        !config.isHybridMode() && !config.diagnostics.logFinalCode &&
+        !config.hotReload.enabled && !config.hotReload.child &&   // the watcher needs the imports re-read
+        config.filePath != "-";                                   // stdin cannot be re-hashed
+    BuildCache& cache = BuildCache::global();
+    cache.reset();
+    if (useCache) {
+        const std::string entryFile = config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile;
+        cache.begin(BuildCache::directoryFor(entryFile, customCacheDir(config)),
+                    cacheSettings(config), compilerStamp());
+        if (aotCache) {
+            // The entry stores the output's hash, so a deleted or replaced output is rebuilt.
+            auto build = cache.load(false);
+            if (build && fileHash(aotOutputFile(config)) == build->object) {
+                console.log("Up to date: " + aotOutputFile(config).string());
+                currentStats_.result = ParseResult::Success;
+                if (config.runAfterBuild) {
+                    if (const std::string runError = runUefiInQemu(config); !runError.empty()) return std::unexpected(runError);
+                }
+                return currentStats_;
+            }
+        } else if (auto build = cache.load()) {
+            auto backend = std::make_shared<LLVMJITBackend>();
+            backend->initialize();
+            if (backend->executeCached(*build, config)) {
+                currentStats_.result = ParseResult::Success;
+                return currentStats_;
+            }
+        }
+    }
+
+    if (const std::string moduleError = configureModules(config); !moduleError.empty()) {
+        currentStats_.result = ParseResult::ConfigurationError;
+        return std::unexpected("Package manifest (omni.json) is invalid: " + moduleError);
+    }
+
+    const auto parseStart = std::chrono::steady_clock::now();
     std::vector<std::shared_ptr<Statement>> statements;
     {   // scope so parseTimer is destroyed exactly once, at the closing brace
     perf::ScopedTimer parseTimer(currentStats_.parseTime);
@@ -1071,6 +1398,7 @@ Engine::runImpl(const Config& config) noexcept {
             error::globalErrorCollector.addError(error::Severity::Error, sourceResult.error(), "Source reading");
             return std::unexpected("Failed to read source: " + sourceResult.error());
         }
+        cache.record(source);
         Lexer lexer(*sourceResult, source);
         Parser parser(lexer);
         parser.setDebugMode(config.diagnostics.debugMode);
@@ -1094,6 +1422,10 @@ Engine::runImpl(const Config& config) noexcept {
         // }
     }
     }   // parseTimer destroyed here
+    if (std::getenv("OMNISCRIPT_TIMINGS")) {
+        std::cerr << "[timings] parse_ms=" << std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - parseStart).count() << std::endl;
+    }
 
     // Gate 1: stop if lexing/parsing/extern expansion reported errors.
     // (Parser errors are reported through the console; if your Parser keeps
@@ -1136,9 +1468,19 @@ Engine::runImpl(const Config& config) noexcept {
                 std::to_string(console.getErrorCount()) + " error(s); output is not valid.");
         }
         currentStats_.compileTime = compileResult->totalTime;
+        if (useCache && aotCache) {
+            const std::string hash = fileHash(aotOutputFile(config));
+            if (!hash.empty()) cache.store({hash, "aot"});
+        }
         DEBUG_LOG("Compilation progress: Done (100%)");
+        if (config.runAfterBuild) {
+            if (const std::string runError = runUefiInQemu(config); !runError.empty()) {
+                currentStats_.result = ParseResult::ConfigurationError;
+                return std::unexpected(runError);
+            }
+        }
         if (config.mode == CompileMode::AOT) {
-            console.log("Compilation done. Output emitted to: " + config.outputPath);
+            if (config.diagnostics.verbose) console.log("Compilation done. Output emitted to: " + config.outputPath);
         } else if (config.isDryRun()) {
             console.log("Dry compilation complete. Output written to: " + config.outputPath);
         }
@@ -1332,6 +1674,8 @@ void Engine::printUsage() noexcept {
     console.log("  --source <file>          Add additional source file");
     console.log("  --enable-modules <path>  Enable module support");
     console.log("  --incremental            Enable incremental compilation");
+    console.log("  --no-cache               Always recompile (JIT caching is on by default)");
+    console.log("  --clear-cache            Delete cached builds (with or without a source file)");
     console.log("  --cache-dir <dir>        Set cache directory");
     console.log("  --parallel-jobs <n>      Set number of parallel jobs");
     console.log("  --profiler <type>        Enable profiling (gprof, perf)");
@@ -1362,7 +1706,12 @@ void Engine::printUsage() noexcept {
     console.log("  --output, -o <file>      Set output file path");
     console.log("  --optimization-level, -O <n> Optimization level: 0-3");
     console.log("  --target <os>            Build for windows, linux, android, macos, ios or wasm");
+    console.log("  --target uefi            Build a UEFI application (esp/EFI/BOOT/BOOTX64.EFI, entry efi_main; needs lld-link)");
+    console.log("  --run                    With --target uefi: boot the result in QEMU (options go BEFORE the .os file)");
+    console.log("  --qemu <exe>             With --run: path of qemu-system-x86_64 (default: auto-detect)");
+    console.log("  --ovmf <file.fd>         With --run: UEFI firmware file (default: auto-detect)");
     console.log("  --toolchain <dir>        Toolchain folder (for --target android: the NDK root; or set ANDROID_NDK_HOME)");
+    console.log("  --setup <android|linux>  Find or install the tools a target needs [--status] [--accept-licenses] [--android-sdk <dir>]");
     console.log("  --target-arch <arch>     Target architecture: x86_64, arm64, etc.");
     console.log("  --target-os <os>         Target OS: linux, windows, macos, etc.");
     console.log("  --target-triple <triple> Set target triple");
@@ -1466,7 +1815,11 @@ void Engine::setDefaultOutputPath(Config& config) noexcept {
                 extension = ".wasm";
                 break;
         }
-        config.outputPath = baseName + extension;
+        // Next to the source file, not the folder the compiler was launched from
+        // (stdin has no folder, so that case stays in the current directory).
+        const std::string srcName = inputPath.string();
+        fs::path outDir = (srcName.empty() || srcName == "-") ? fs::path() : inputPath.parent_path();
+        config.outputPath = (outDir / (baseName + extension)).generic_string();
         DEBUG_LOG("Default output path set to: " + config.outputPath);
     }
 }

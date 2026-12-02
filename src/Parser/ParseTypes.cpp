@@ -287,6 +287,16 @@ std::vector<std::string> Parser::parseType() {
         ~DepthGuard() { if (--parseTypeDepth == 0) pendingCloseAngles = 0; }
     } depthGuard;
 
+    // `volatile u32*`: a leading qualifier. It is passed on as a first "volatile" token; resolveType turns it into
+    // a volatile-qualified pointer type, so every access through that pointer is emitted volatile.
+    if (currentToken.getType() == TokenTypes::Volatile) {
+        eat(TokenTypes::Volatile);
+        std::vector<std::string> rest = parseType();
+        if (rest.empty()) return rest;
+        rest.insert(rest.begin(), "volatile");
+        return rest;
+    }
+
     FileSpan span;
     span.start.line = currentToken.getLine();
     span.start.col = currentToken.getColumn();

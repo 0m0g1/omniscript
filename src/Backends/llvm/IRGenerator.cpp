@@ -1,4 +1,5 @@
 #include <omniscript/Backends/llvm/IRGenerator.h>
+#include <omniscript/CompilationErrors.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/CLLVMResolver.h>
 
 #include <llvm/ADT/StringMap.h>
@@ -11,6 +12,7 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Support/Alignment.h>
+#include <llvm/Support/CodeGen.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
@@ -62,12 +64,11 @@ void IRGenerator::setupModuleMetadata() {
     );
     Module->addModuleFlag(llvm::Module::Warning, "safety.level", safety);
     
-    // Add PIC flag if enabled
+    // Add PIC flag if enabled. "PIC Level" must be an i32 (1 = small, 2 = big) with the Max
+    // merge behavior; setPICLevel writes it correctly. An i1 with the Error behavior makes
+    // clang reject the module ("invalid value for 'min' module flag").
     if (configs.security.enablePositionIndependentCode) {
-        llvm::Metadata* pic = llvm::ConstantAsMetadata::get(
-            llvm::ConstantInt::get(llvm::Type::getInt1Ty(ctx), 1)
-        );
-        Module->addModuleFlag(llvm::Module::Error, "PIC Level", pic);
+        Module->setPICLevel(llvm::PICLevel::BigPIC);
     }
 }
 
@@ -243,7 +244,7 @@ bool IRGenerator::currentBlockHasTerminator() const {
 
 std::unique_ptr<llvm::Module> IRGenerator::cloneModule() {
     if (!Module) {
-        throw std::runtime_error(formatError("No module to clone"));
+        throw CompilationFailed(formatError("No module to clone"));
     }
 
     // Create a new module with a cloned name

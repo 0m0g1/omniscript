@@ -117,7 +117,7 @@ std::shared_ptr<Statement> Parser::parseExternFunction() {
 
     // Classify and assign paths
     auto classifyPath = [](const std::string& path) -> std::pair<std::string, std::string> {
-        // Language-linkage specifiers — not library paths.
+        // Language-linkage specifiers - not library paths.
         if (path == "C" || path == "C++" || path == "c" || path == "c++") {
             return {"linkage", "linkage"};
         }
@@ -125,30 +125,41 @@ std::shared_ptr<Statement> Parser::parseExternFunction() {
         std::string lowerPath = path;
         std::transform(lowerPath.begin(), lowerPath.end(), lowerPath.begin(), ::tolower);
 
-        std::string libType = "unknown";
-        if (lowerPath.ends_with(".dll")) libType = "dynamic";
-        else if (lowerPath.ends_with(".so")) libType = "shared";
-        else if (lowerPath.ends_with(".dylib")) libType = "dylib";
-        else if (lowerPath.ends_with(".a") || lowerPath.ends_with(".lib")) libType = "static";
-        else libType = "extensionless";
+        // Shared libraries are classified by their extension alone. Substring hints ("win", "mac", ...) used to
+        // win over the extension, so "libfoo-darwin.dylib" (contains "win") or "libwinpthread.so" were filed under
+        // the wrong platform and silently dropped. A versioned ELF name (libfoo.so.1, libfoo.so.1.2.3) is shared too.
+        auto isVersionedSo = [&]() {
+            const std::size_t p = lowerPath.rfind(".so.");
+            if (p == std::string::npos) return false;
+            const std::string tail = lowerPath.substr(p + 4);
+            return !tail.empty() && tail.find_first_not_of("0123456789.") == std::string::npos;
+        };
 
+        if (lowerPath.ends_with(".dll"))                    return {"windows", "dynamic"};
+        if (lowerPath.ends_with(".dylib"))                  return {"macos",   "dylib"};
+        if (lowerPath.ends_with(".so") || isVersionedSo())  return {"linux",   "shared"};
+
+        std::string libType = (lowerPath.ends_with(".a") || lowerPath.ends_with(".lib")) ? "static" : "extensionless";
+
+        // Static libraries (and bare names) carry no platform in the extension: use hints in the path.
+        // "darwin" is tested before "win" because it contains it. ".lib" and ".dll.a" (MinGW import library)
+        // only exist for Windows.
         std::string platform = "generic";
-        if (lowerPath.find("win") != std::string::npos || 
-            lowerPath.find("mingw") != std::string::npos ||
-            lowerPath.find("windows") != std::string::npos ||
-            lowerPath.ends_with(".dll") || lowerPath == "kernel32" || lowerPath == "user32") {
+        if (lowerPath.find("mac") != std::string::npos ||
+            lowerPath.find("darwin") != std::string::npos ||
+            lowerPath.find("osx") != std::string::npos) {
+            platform = "macos";
+        }
+        else if (lowerPath.find("win") != std::string::npos ||
+                 lowerPath.find("mingw") != std::string::npos ||
+                 lowerPath.ends_with(".lib") || lowerPath.ends_with(".dll.a") ||
+                 lowerPath == "kernel32" || lowerPath == "user32") {
             platform = "windows";
         }
         else if (lowerPath.find("linux") != std::string::npos ||
                  lowerPath.find("unix") != std::string::npos ||
-                 lowerPath.ends_with(".so") || lowerPath == "glfw" || lowerPath == "x11") {
+                 lowerPath == "glfw" || lowerPath == "x11") {
             platform = "linux";
-        }
-        else if (lowerPath.find("mac") != std::string::npos ||
-                 lowerPath.find("darwin") != std::string::npos ||
-                 lowerPath.find("osx") != std::string::npos ||
-                 lowerPath.ends_with(".dylib")) {
-            platform = "macos";
         }
 
         return {platform, libType};

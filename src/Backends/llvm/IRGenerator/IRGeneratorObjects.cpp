@@ -1,5 +1,6 @@
 // IRGeneratorObjects.cpp
 #include <omniscript/Backends/llvm/IRGenerator.h>
+#include <omniscript/FunctionAttributes.h>
 
 #include <string>
 #include <vector>
@@ -80,7 +81,9 @@ void IRGenerator::createStructType(const std::string& name, const std::vector<ll
         return;
     }
 
-    llvm::StructType* structType = llvm::StructType::create(*Context, fieldTypes, name);
+    // `packed struct`: no padding between fields (see FunctionAttributes.h).
+    const bool packed = isPackedStruct(name);
+    llvm::StructType* structType = llvm::StructType::create(*Context, fieldTypes, name, packed);
     if (!structType) {
         console.reportError(Console::TYPE_ERROR, "Failed to create struct type: " + name, FileSpan{});
         return;

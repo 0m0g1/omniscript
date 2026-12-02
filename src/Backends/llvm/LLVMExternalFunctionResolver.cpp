@@ -11,6 +11,18 @@
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/StaticLibraryLLVMResolver.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/DynamicLibraryLLVMResolver.h>
 
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+#include <system_error>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>   // used by PlatformInfo::getCurrentPlatform (an #include inside a function body does not compile)
+#endif
+
 namespace Omniscript {
 bool ExternalFunctionResolver::isSystemLibrary(const std::string& libPath) {
     static const std::unordered_set<std::string> systemLibs = {
@@ -338,140 +350,187 @@ void LinkDependencies::addLibrarySearchPath(const std::string& path) {
 }
 
 std::vector<std::string> LinkDependencies::getLinkerFlags() const {
-    std::vector<std::string> flags;
-    std::set<std::string> libDirs; // Deduplicate -L paths
-    static std::map<std::string, std::string> importLibCache; // Cache for found import libs
-
-    // Platform-specific extensions
-    #if defined(_WIN32)
-    const std::string sharedExt = ".dll";
-    const std::vector<std::string> importExts = {".dll.a", ".lib", ".a"};
-    const std::string libPrefix = "lib";
-    #elif defined(__linux__)
-    const std::string sharedExt = ".so";
-    const std::vector<std::string> importExts = {".so", ".a"};
-    const std::string libPrefix = "lib";
-    #elif defined(__APPLE__)
-    const std::string sharedExt = ".dylib";
-    const std::vector<std::string> importExts = {".dylib", ".a"};
-    const std::string libPrefix = "lib";
-    #endif
-
     namespace fs = std::filesystem;
 
-    auto getBaseName = [&](const std::string& libPath) -> std::string {
-        std::string filename = fs::path(libPath).filename().string();
-        std::string baseName = fs::path(libPath).stem().string();
-        
-        // Remove lib prefix if present
-        if (baseName.rfind(libPrefix, 0) == 0) {
-            baseName = baseName.substr(libPrefix.length());
-        }
-        
-        // Remove version numbers (e.g., libname.so.1.2.3 -> libname)
-        size_t pos = baseName.find('.');
-        if (pos != std::string::npos) {
-            baseName = baseName.substr(0, pos);
-        }
-        
-        return baseName;
+    std::vector<std::string> flags;
+    std::set<std::string> libDirs;                               // deduplicated -L paths
+    static std::map<std::string, std::string> importLibCache;    // dll path -> import library ("" = none)
+
+    // Everything below judges a library by its own file name, never by the host OS. The old code
+    // chose extensions with #if _WIN32 / __linux__ / __APPLE__, which is the host, so a Windows
+    // host linking for Linux or Android looked for ".dll.a" files next to a ".so".
+    enum class Kind { None, WindowsDll, ElfShared, MachOShared, Archive };
+
+    auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    auto onlyDigitsAndDots = [](const std::string& s) {
+        return !s.empty() && s.find_first_not_of("0123456789.") == std::string::npos;
+    };
+    // Position of ".so" in "libfoo.so", "libfoo.so.1", "libfoo.so.1.2.3"; npos for anything else.
+    auto soPos = [&](const std::string& l) -> std::size_t {
+        if (l.size() >= 3 && l.compare(l.size() - 3, 3, ".so") == 0) return l.size() - 3;
+        const std::size_t p = l.rfind(".so.");
+        if (p != std::string::npos && onlyDigitsAndDots(l.substr(p + 4))) return p;
+        return std::string::npos;
+    };
+    auto kindOf = [&](const std::string& path) -> Kind {
+        const std::string l = lower(fs::path(path).filename().string());
+        if (l.ends_with(".dll"))            return Kind::WindowsDll;
+        if (l.ends_with(".dylib"))          return Kind::MachOShared;
+        if (soPos(l) != std::string::npos)  return Kind::ElfShared;
+        if (l.ends_with(".a") || l.ends_with(".lib")) return Kind::Archive;   // includes ".dll.a"
+        return Kind::None;
+    };
+    auto isVersionedElf = [&](const std::string& name) {
+        const std::string l = lower(fs::path(name).filename().string());
+        const std::size_t p = soPos(l);
+        return p != std::string::npos && p + 3 < l.size();   // something follows ".so"
     };
 
-    auto isSharedLibrary = [&](const std::string& libPath) -> bool {
-        return libPath.ends_with(sharedExt) || 
-               libPath.find(sharedExt + ".") != std::string::npos; // versioned .so files
-    };
+    // Name for "-l": directory, extension, "lib" prefix and version suffix removed.
+    //   glfw3.dll -> glfw3     libcurl.so.4 -> curl     libcurl.4.dylib -> curl
+    //   libpython3.11.so.1.0 -> python3.11   (the old code cut at the first dot and gave python3)
+    auto linkName = [&](const std::string& libPath) -> std::string {
+        const std::string n = fs::path(libPath).filename().string();
+        const std::string l = lower(n);
+        std::string stem = n;
+        bool dylib = false;
+        if      (l.ends_with(".dll.a"))               stem = n.substr(0, n.size() - 6);
+        else if (l.ends_with(".dll"))                 stem = n.substr(0, n.size() - 4);
+        else if (l.ends_with(".lib"))                 stem = n.substr(0, n.size() - 4);
+        else if (l.ends_with(".dylib"))             { stem = n.substr(0, n.size() - 6); dylib = true; }
+        else if (soPos(l) != std::string::npos)       stem = n.substr(0, soPos(l));
+        else if (l.ends_with(".a"))                   stem = n.substr(0, n.size() - 2);
 
-    auto findImportLibrary = [&](const std::string& sharedLibPath) -> std::string {
-        // Check cache first
-        if (importLibCache.find(sharedLibPath) != importLibCache.end()) {
-            return importLibCache[sharedLibPath];
-        }
-        
-        std::string libDir = fs::path(sharedLibPath).parent_path().string();
-        std::string baseName = getBaseName(sharedLibPath);
-        
-        // Generate all possible import library names
-        std::vector<std::string> candidates;
-        for (const auto& ext : importExts) {
-            candidates.push_back(libDir + "/" + libPrefix + baseName + ext);
-            candidates.push_back(libDir + "/" + baseName + ext);
-            candidates.push_back(libDir + "/" + libPrefix + baseName + "dll" + ext);
-            candidates.push_back(libDir + "/" + baseName + "dll" + ext);
-            
-            // Special Windows patterns
-            #if defined(_WIN32)
-            candidates.push_back(libDir + "/" + libPrefix + baseName + "dll.a");
-            candidates.push_back(libDir + "/" + baseName + "dll.a");
-            candidates.push_back(libDir + "/" + baseName + ".lib");
-            #endif
-        }
-        
-        // Find first existing candidate
-        for (const auto& candidate : candidates) {
-            if (fs::exists(candidate)) {
-                importLibCache[sharedLibPath] = candidate;
-                return candidate;
+        if (dylib) {   // libfoo.4.5.dylib: the version sits before the extension
+            for (;;) {
+                const std::size_t dot = stem.rfind('.');
+                if (dot == std::string::npos || dot + 1 >= stem.size()) break;
+                if (stem.find_first_not_of("0123456789", dot + 1) != std::string::npos) break;
+                stem.erase(dot);
             }
         }
-        
-        importLibCache[sharedLibPath] = "";
-        return "";
+        if (stem.size() > 3 && lower(stem.substr(0, 3)) == "lib") stem.erase(0, 3);
+        return stem;
+    };
+
+    // A Windows DLL needs an import library next to it for -l-style linking. Import libraries are
+    // named in several ways, and a plain libfoo.a is a STATIC library, never a stand-in for the DLL:
+    //   glfw3.dll        -> libglfw3dll.a  (libglfw3.a beside it is the static build)
+    //   avformat-62.dll  -> libavformat.dll.a, in ../lib   (the version is not in the import library's name)
+    //   libcurl.dll      -> libcurl.lib
+    auto findImportLibrary = [&](const std::string& dllPath) -> std::string {
+        if (auto c = importLibCache.find(dllPath); c != importLibCache.end()) return c->second;
+
+        const std::string base = linkName(dllPath);
+
+        // "avformat-62" -> "avformat", "crypto-3-x64" -> "crypto": drop trailing -<digits> / -<arch> parts.
+        std::string unversioned = base;
+        for (;;) {
+            const std::size_t dash = unversioned.rfind('-');
+            if (dash == std::string::npos || dash == 0) break;
+            const std::string tail = lower(unversioned.substr(dash + 1));
+            if (tail == "x64" || tail == "x86" || tail == "x32" || tail == "arm64" ||
+                (!tail.empty() && tail.find_first_not_of("0123456789") == std::string::npos)) {
+                unversioned.erase(dash);
+            } else {
+                break;
+            }
+        }
+
+        std::vector<std::string> names = { base };
+        if (unversioned != base) names.push_back(unversioned);
+
+        // Most specific first: MinGW import libraries, then MSVC ones. Static ".a" archives are skipped.
+        std::vector<std::string> files;
+        for (const auto& n : names) {
+            files.insert(files.end(), { "lib" + n + ".dll.a", n + ".dll.a",
+                                        "lib" + n + "dll.a",  n + "dll.a" });
+        }
+        for (const auto& n : names) {
+            files.insert(files.end(), { n + ".lib", "lib" + n + ".lib", n + "dll.lib" });
+        }
+
+        const fs::path dllDir = fs::path(dllPath).parent_path();
+        const std::vector<fs::path> dirs = { dllDir, dllDir.parent_path() / "lib", dllDir.parent_path() / "libs" };
+
+        std::string found;
+        std::error_code ec;
+        for (const auto& f : files) {
+            for (const auto& d : dirs) {
+                const fs::path cand = d / f;
+                if (fs::is_regular_file(cand, ec)) { found = cand.string(); break; }
+            }
+            if (!found.empty()) break;
+        }
+        importLibCache[dllPath] = found;
+        return found;
+    };
+
+    // "-l" form for a library we only know by name.
+    auto nameFlag = [&](const std::string& name) -> std::string {
+        // A versioned runtime library (libcurl.so.4, libz.so.1): ask the linker for that exact file.
+        // "-lcurl" only works when the -dev package has installed the unversioned libcurl.so link.
+        // ld and lld accept -l:<file>; Mach-O's ld64 does not, and does not use .so names anyway.
+        if (isVersionedElf(name)) return "-l:" + fs::path(name).filename().string();
+        return "-l" + linkName(name);
     };
 
     for (const auto& libName : requiredLibraries_) {
         auto it = libraryInfo_.find(libName);
-        
-        // 1. Use custom linker flags if provided (user override)
+
+        // 1. Custom linker flags win (user override).
         if (it != libraryInfo_.end() && !it->second.linkerFlags.empty()) {
             flags.insert(flags.end(), it->second.linkerFlags.begin(), it->second.linkerFlags.end());
             continue;
         }
 
-        std::string libPath;
-        if (it != libraryInfo_.end() && !it->second.path.empty()) {
-            libPath = it->second.path;
+        const std::string libPath = (it != libraryInfo_.end()) ? it->second.path : std::string();
 
-            // 2. If path is a dynamic library, find its import/static version
-            if (isSharedLibrary(libPath)) {
-                std::string importLib = findImportLibrary(libPath);
-                if (!importLib.empty()) {
-                    flags.push_back(importLib);  // Use the import lib (e.g., libglfw3.dll.a)
-                    libDirs.insert(fs::path(importLib).parent_path().string());
-                    continue;
-                } else {
-                    // If no import lib found, fall back to -l (e.g., -lKernel32)
-                     // 3. No explicit path? Fall back to -l
-                    std::string shortName = libName;
-                    if (libName.find('/') != std::string::npos || libName.find('\\') != std::string::npos) {
-                        std::string filename = fs::path(libName).filename().string();
-                        shortName = fs::path(filename).stem().string(); // Remove extension
-                        if (shortName.rfind("lib", 0) == 0)
-                            shortName = shortName.substr(3); // Strip leading "lib" if present
-                    }
-                    flags.push_back("-l" + shortName);
-                    continue;
-                }
-            }
-        } else {
-            // 3. No explicit path? Fall back to -l
-            std::string shortName = libName;
-            if (libName.find('/') != std::string::npos || libName.find('\\') != std::string::npos) {
-                std::string filename = fs::path(libName).filename().string();
-                shortName = fs::path(filename).stem().string(); // Remove extension
-                if (shortName.rfind("lib", 0) == 0)
-                    shortName = shortName.substr(3); // Strip leading "lib" if present
-            }
-            flags.push_back("-l" + shortName);
-
+        // 2. No path: a bare or system library name (glfw3.dll, libcurl.so.4, log, android, vulkan).
+        if (libPath.empty()) {
+            flags.push_back(nameFlag(libName));
             continue;
         }
 
-        // 4. If we get here, it's a static/import lib → link directly
-        flags.push_back(libPath);
+        // 3. Explicit path.
+        std::error_code ec;
+        const bool exists = fs::is_regular_file(libPath, ec);
+
+        switch (kindOf(libPath)) {
+            case Kind::WindowsDll: {
+                const std::string imp = findImportLibrary(libPath);
+                if (!imp.empty()) {
+                    flags.push_back(imp);                                   // e.g. libglfw3.dll.a
+                    libDirs.insert(fs::path(imp).parent_path().string());
+                } else if (exists) {
+                    flags.push_back(libPath);                               // MinGW ld / lld link a DLL directly
+                } else {
+                    flags.push_back(nameFlag(libPath));
+                }
+                break;
+            }
+            case Kind::ElfShared:
+            case Kind::MachOShared:
+                // Shared objects need no import library: link the file we were given. This also works
+                // when only libfoo.so.1 exists (no libfoo.so symlink) and when cross-linking.
+                flags.push_back(exists ? libPath : nameFlag(libPath));
+                break;
+            case Kind::Archive:
+            case Kind::None:
+                flags.push_back(libPath);                                   // static library: link directly
+                break;
+        }
     }
 
-    // Add unique -L flags
+    // Search paths registered through addLibrarySearchPath() were collected but never emitted.
+    for (const auto& dir : librarySearchPaths_) {
+        if (!dir.empty()) libDirs.insert(dir);
+    }
+
     for (const auto& dir : libDirs) {
         flags.push_back("-L" + dir);
     }
@@ -505,7 +564,6 @@ PlatformInfo::Platform PlatformInfo::getCurrentPlatform() {
 #elif defined(__ANDROID__)
     return Android;
 #elif defined(__APPLE__)
-    #include <TargetConditionals.h>
     #if TARGET_OS_IPHONE
         return iOS;
     #else

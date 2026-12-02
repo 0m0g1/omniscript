@@ -9,6 +9,7 @@ void AOTConfig::populateDefaultPaths(TargetArch arch, TargetOS os) {
     }
     auto sysLibs = TargetInfo::getRequiredSystemLibraries(os);
     for (const auto& lib : sysLibs) {
+        if (lib.empty()) continue; // never record an unnamed library
         if (std::find(libraries.begin(), libraries.end(), lib) == libraries.end()) {
             libraries.push_back(lib);
         }

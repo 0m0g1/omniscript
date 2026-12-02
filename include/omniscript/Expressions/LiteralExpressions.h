@@ -173,6 +173,108 @@ struct SizeOfExpression : public Expression {
     }
 };
 
+// offsetof(T, field): byte offset of a field inside a struct, taken from the DataLayout at codegen.
+struct OffsetOfExpression : public Expression {
+    std::shared_ptr<Type> measuredType;
+    std::string fieldName;
+
+    OffsetOfExpression(std::shared_ptr<Type> t, std::string field) : measuredType(t), fieldName(std::move(field)) {
+        type = Type::createPrimitiveType(Kind::Int32);   // like sizeof(T)
+        rootType = std::make_shared<Type>(Kind::Int8);
+    }
+
+    std::string toString() const override {
+        return "OffsetOf(" + (measuredType ? measuredType->toString() : std::string("?")) + ", " + fieldName + ")";
+    }
+
+    std::shared_ptr<Expression> clone() const override {
+        return std::make_shared<OffsetOfExpression>(measuredType ? measuredType->clone() : nullptr, fieldName);
+    }
+};
+
+// static_assert(condition, "message"): checked at codegen. The condition must fold to a constant.
+struct StaticAssertExpression : public Expression {
+    std::shared_ptr<Expression> condition;
+    std::string message;
+
+    StaticAssertExpression(std::shared_ptr<Expression> cond, std::string msg) : condition(cond), message(std::move(msg)) {
+        type = Type::createPrimitiveType(Kind::Void);
+        rootType = type;
+    }
+
+    std::string toString() const override {
+        return "StaticAssert(" + (condition ? condition->toString() : std::string("?")) + ")";
+    }
+
+    std::shared_ptr<Expression> clone() const override {
+        return std::make_shared<StaticAssertExpression>(condition ? condition->clone() : nullptr, message);
+    }
+};
+
+// Inline assembly: asm("text"), asm("text" : outputs : inputs : clobbers) and the asm { ... } block.
+// Both surface forms are parsed into this one node. `llvmConstraints()` builds the LLVM constraint string
+// (outputs, then inputs, then clobbers) so codegen only has to evaluate the inputs and call InlineAsm.
+struct AsmOutputOperand {
+    std::string constraint;          // "={al}", "=r", "=&r"
+    std::shared_ptr<Type> type;      // type of the value the asm produces
+};
+
+struct AsmInputOperand {
+    std::string constraint;          // "{dx}", "r", "i"
+    std::shared_ptr<Expression> value;
+};
+
+struct AsmExpression : public Expression {
+    std::string text;
+    bool attDialect = false;                 // default is Intel syntax
+    std::vector<AsmOutputOperand> outputs;   // at most one in this version
+    std::vector<AsmInputOperand> inputs;
+    std::vector<std::string> clobbers;       // "memory", "cc", "rax", "~{rax}"
+
+    explicit AsmExpression(std::string t) : text(std::move(t)) {
+        type = Type::createPrimitiveType(Kind::Void);
+        rootType = type;
+    }
+
+    void setOutputType() {
+        if (!outputs.empty() && outputs[0].type) {
+            type = outputs[0].type;
+            rootType = type;
+        }
+    }
+
+    // "{rax}" -> "{rax}", "memory" -> "~{memory}", "~{rax}" stays as written.
+    static std::string clobberConstraint(const std::string& c) {
+        if (!c.empty() && c[0] == '~') return c;
+        if (!c.empty() && c[0] == '{') return "~" + c;
+        return "~{" + c + "}";
+    }
+
+    std::string llvmConstraints() const {
+        std::string out;
+        auto add = [&](const std::string& piece) { if (!out.empty()) out += ","; out += piece; };
+        for (const auto& o : outputs) add(o.constraint);
+        for (const auto& i : inputs) add(i.constraint);
+        for (const auto& c : clobbers) add(clobberConstraint(c));
+        return out;
+    }
+
+    std::string toString() const override {
+        return "Asm(\"" + text + "\", " + std::to_string(outputs.size()) + " out, " + std::to_string(inputs.size()) + " in)";
+    }
+
+    std::shared_ptr<Expression> clone() const override {
+        auto c = std::make_shared<AsmExpression>(text);
+        c->attDialect = attDialect;
+        c->outputs = outputs;
+        for (const auto& i : inputs) c->inputs.push_back({i.constraint, i.value ? i.value->clone() : nullptr});
+        c->clobbers = clobbers;
+        c->setOutputType();
+        c->setSpan(getSpan());
+        return c;
+    }
+};
+
 struct InvalidExpression : public Expression {
     InvalidExpression() {
         type = Type::createInvalid();

@@ -243,6 +243,67 @@ std::string OsEmitter::toOsType(const CType& t) {
 }
 
 // =============================================================================
+// Struct layout verification
+// =============================================================================
+
+bool OsEmitter::typeLayout(const CType& t, const CHeaderResult& result, long long& size, long long& align) {
+    long long elem = 0, ealign = 0;
+    if (t.pointers > 0 || t.isRef || t.isRvalRef) {
+        elem = 8; ealign = 8;                         // pointers (arrays of them are u64[N])
+    } else {
+        CType b = t;
+        b.isArray = false; b.arraySize.clear();
+        const std::string os = toOsType(b);
+        if (os == "i8" || os == "u8" || os == "char" || os == "bool")                       elem = 1;
+        else if (os == "i16" || os == "u16" || os == "char16")                              elem = 2;
+        else if (os == "wchar")                                                             {
+#ifdef _WIN32
+            elem = 2;
+#else
+            elem = 4;
+#endif
+        }
+        else if (os == "int" || os == "uint" || os == "i32" || os == "u32" || os == "float" || os == "char32") elem = 4;
+        else if (os == "i64" || os == "u64" || os == "double")                              elem = 8;
+        else {
+            const CStructDecl* found = nullptr;
+            for (const auto& st : result.structs)
+                if (st.name == os && st.size >= 0 && st.align > 0) { found = &st; break; }
+            if (!found) return false;                 // void, unnamed or undefined struct type
+            size = 0; elem = found->size; ealign = found->align;
+        }
+        if (!ealign) ealign = elem;
+    }
+    long long count = 1;
+    if (t.isArray) {
+        if (t.arraySize.empty()) count = 0;           // flexible array member
+        else {
+            char* end = nullptr;
+            count = std::strtoll(t.arraySize.c_str(), &end, 0);
+            if (!end || *end != '\0' || count < 0) return false;
+        }
+    }
+    size = elem * count; align = ealign;
+    return true;
+}
+
+bool OsEmitter::layoutMatches(const CStructDecl& s, const CHeaderResult& result) {
+    if (s.size < 0 || s.align <= 0) return true;      // no reference to compare against
+    long long off = 0, maxAlign = 1;
+    for (const auto& f : s.fields) {
+        if (f.isStatic) continue;
+        if (f.isBitField || f.name.empty()) return false;
+        long long fs = 0, fa = 1;
+        if (!typeLayout(f.type, result, fs, fa)) return false;
+        off = (off + fa - 1) / fa * fa;
+        off += fs;
+        if (fa > maxAlign) maxAlign = fa;
+    }
+    const long long total = (off + maxAlign - 1) / maxAlign * maxAlign;
+    return total == s.size && maxAlign == s.align;
+}
+
+// =============================================================================
 // shouldSkip
 // =============================================================================
 
@@ -311,6 +372,11 @@ void OsEmitter::emitVariable(std::ostream& os, const CVarDecl& var) const {
         return;
     }
     if (m_opts.skipStaticMembers && var.isStatic && !var.classOwner.empty()) return;
+    if (var.type.isArray && var.type.arraySize.empty()) {
+        // extern T name[];  - the array's address is the data and its size is unknown: no faithful OmniScript type
+        os << m_opts.indent << "// skipped '" << var.name << "': extern array of unknown size\n";
+        return;
+    }
 
     const bool isConst = var.isConst || var.isConstexpr ||
         std::find(var.type.qualifiers.begin(), var.type.qualifiers.end(), "const")
@@ -324,8 +390,26 @@ void OsEmitter::emitVariable(std::ostream& os, const CVarDecl& var) const {
 // emitStruct  — emits a real OS struct declaration (OUTSIDE the extern block)
 // =============================================================================
 
-void OsEmitter::emitStruct(std::ostream& os, const CStructDecl& s) const {
+void OsEmitter::emitStruct(std::ostream& os, const CStructDecl& s, const CHeaderResult& result) const {
     if (shouldSkip(s.name)) return;
+
+    // Layout safety net: when the field-by-field struct would not have the size the compiler reported
+    // (unions, bitfields, anonymous members, packing, C++ vtables, ...) a wrong layout would silently
+    // corrupt memory, so emit a same-sized byte blob instead. Usable behind pointers; not field-accessible.
+    if (s.isDefinition && s.size > 0 && !m_opts.structsAsOpaque) {
+        const char* why = nullptr;
+        bool anyBitfield = false;
+        for (const auto& f : s.fields) if (f.isBitField) anyBitfield = true;
+        if (s.kind == "union")                    why = "union";
+        else if (anyBitfield)                     why = "bitfields";
+        else if (!layoutMatches(s, result))       why = "layout not reproducible (anonymous members, packing, alignment or vtable)";
+        if (why) {
+            os << "// [" << s.kind << ' ' << s.name << "] emitted as a " << s.size << "-byte blob (align "
+               << s.align << "): " << why << '\n';
+            os << "struct " << s.name << " {\n" << m_opts.indent << "bytes: u8[" << s.size << "];\n}\n";
+            return;
+        }
+    }
 
     if (!s.isDefinition || s.fields.empty()) {
         // Opaque / forward-declared: just a comment, no code emitted
@@ -351,7 +435,7 @@ void OsEmitter::emitStruct(std::ostream& os, const CStructDecl& s) const {
 
     for (const auto& f : s.fields) {
         if (f.name.empty()) continue;
-        if (m_opts.skipPrivateNames && f.name[0] == '_') continue;
+        // '_'-prefixed fields (padding, reserved) are kept: dropping them would change the layout.
         if (f.isStatic) continue; // static fields aren't layout members
         if (f.isBitField) {
             // OmniScript has no bitfields. Emitting the field would also put the ';' inside the
@@ -359,6 +443,12 @@ void OsEmitter::emitStruct(std::ostream& os, const CStructDecl& s) const {
             // size/layout then differs from the C original.
             os << m_opts.indent << "// bitfield '" << f.name << " : " << f.bitWidth
                << "' skipped (no bitfield support; struct layout differs from C)\n";
+            continue;
+        }
+
+        if (f.type.isArray && f.type.arraySize.empty()) {
+            // C flexible array member (T data[];): contributes no size, and "T[]" is not valid OmniScript
+            os << m_opts.indent << "// flexible array member '" << f.name << "' omitted\n";
             continue;
         }
 
@@ -510,7 +600,7 @@ void OsEmitter::emit(std::ostream& os,
         bool any = false;
         for (const auto& s : result.structs) {
             if (!any && !result.structs.empty()) { os << "// -- structs from: " << result.filePath << " --\n"; any = true; }
-            emitStruct(os, s);
+            emitStruct(os, s, result);
         }
         if (any) os << '\n';
     }
@@ -546,6 +636,11 @@ void OsEmitter::emit(std::ostream& os,
         if (fn.isConstructor || fn.isDestructor || fn.isOperator) continue;
         if (fn.isTemplate) continue;
         if (!fn.classOwner.empty()) continue;   // methods need a C++ ABI / 'this': not plain FFI
+        if (result.strictLinkage && fn.linkage == Linkage::Cpp && !shouldSkip(fn.name)) {
+            // C++ symbols are mangled: binding them by their plain name would never resolve.
+            os << "// skipped '" << fn.qualifiedName() << "': C++ linkage (mangled symbol; wrap it in extern \"C\")\n";
+            continue;
+        }
         if (m_opts.skipInlineFunctions && fn.classOwner.empty() && (fn.isStatic || fn.isInline)) continue;
         emitFunction(body, fn);
         anyBody = true;

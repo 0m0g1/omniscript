@@ -146,6 +146,7 @@ project "Osengine"
 
     local std_src = path.translate(_SCRIPT_DIR .. "/standard", "\\")
     local dep_src = path.translate(_SCRIPT_DIR .. "/dependencies", "\\")
+    local tc_src  = path.translate(_SCRIPT_DIR .. "/dependencies/toolchain/llvm-mingw", "\\")
 
     files { "src/**.cpp" }
 
@@ -186,7 +187,10 @@ project "Osengine"
             -- under bin/<cfg>/dependencies so extern paths like "dependencies/glfw/.../glfw3.dll"
             -- still resolve (relative to the toolchain root). Only *.dll are copied; headers,
             -- import libs and the (already flattened) llvm folder are skipped.
-            "powershell -NoProfile -Command \"robocopy '" .. dep_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/dependencies' *.dll /S /XD llvm include /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 }\""
+            "powershell -NoProfile -Command \"robocopy '" .. dep_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/dependencies' *.dll /S /XD llvm include /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 }\"",
+            -- Bundled linker toolchain (llvm-mingw) -> bin/<cfg>/toolchain, used by --make before PATH.
+            -- Skipped when dependencies/toolchain/llvm-mingw is absent (PATH linkers still work).
+            "powershell -NoProfile -Command \"if (Test-Path '" .. tc_src .. "') { robocopy '" .. tc_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/toolchain' /MIR /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } }\""
         }
 
     filter {}

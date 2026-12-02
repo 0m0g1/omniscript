@@ -89,6 +89,7 @@ function cpuIrqCheck() => void {
         }
         CAUSE = CAUSE - (CAUSE & 0x7C);
         SR = (SR & SRPUSH) | ((SR << 2) & 0x3F);
+        if ((ISTAT & IMASK & 4) != 0) { dbgLine("CPU takes irq epc/sr", EPC, SR); }
         cpuVector();
     }
 }
@@ -447,7 +448,13 @@ function cpuStep() => void {
     BRANCHED = false;
     if (QDBG != 0) { ttyHook(); }
     if ((PCUR & 3) != 0) { cpuException(4, PCUR); }
-    else { cpuExec(fetch(PCUR)); }
+    else {
+        // only RAM (mirrored) and BIOS ROM are executable; scratchpad, I/O and unmapped addresses raise an
+        // instruction bus error (cause code 6) instead of decoding whatever the bus returns
+        let fp: i64 = PCUR & KSEGM;
+        if (fp < 0x800000 || (fp >= 0x1FC00000 && fp < 0x1FC80000)) { cpuExec(fetch(PCUR)); }
+        else { cpuException(6, PCUR); }
+    }
     if (PLR != 0) { R[PLR] = PLV; }                  // load issued by the previous instruction lands now
     PLR = LDR;
     PLV = LDV;

@@ -1082,6 +1082,19 @@ std::shared_ptr<Expression> StringLiteral::express(SymbolTableType scope) {
             DEBUG_LOG("Creating a '" + type->toString() + "' string literal.");
         }
 
+        // `u8*` / `i8*` targets: the UTF-8 literal is a `* String`, so express it untyped and cast the
+        // result to the requested byte pointer.
+        if (pointeeType->getKind() == Kind::UInt8 || pointeeType->getKind() == Kind::Int8) {
+            auto clone = this->clone();
+            auto typed = std::dynamic_pointer_cast<TypedStatement>(clone);
+            typed->setType(nullptr);
+            // Not ASTCast: it routes literals through StringLiteral::castTo(), which has no pointer case.
+            auto inner = clone->express(scope);
+            if (!inner) return nullptr;
+            result = std::make_shared<CastExpression>(inner, type);
+            result->setSpan(this->getSpan());
+            return result;
+        }
         if (pointeeType->isString(8) || pointeeType->isChar(8)) {
             DEBUG_LOG("Creating UTF-8 string");
             type = rootType;
@@ -1102,6 +1115,15 @@ std::shared_ptr<Expression> StringLiteral::express(SymbolTableType scope) {
             auto string32Type = Type::createPointerType(char32Type);
             type = string32Type;
             result = std::make_shared<StringExpression<std::u32string>>(value);
+        }
+        if (!result) {
+            console.reportError(
+                Console::TYPE_ERROR,
+                "Cannot use a string literal as '" + type->toString() + "'",
+                "To resolve this:\n1. Use a char*, u8* or i8* target\n2. Cast the literal explicitly",
+                getSpan()
+            );
+            return nullptr;
         }
     }
 
