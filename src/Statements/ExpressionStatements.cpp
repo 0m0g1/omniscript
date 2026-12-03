@@ -18,6 +18,19 @@
 
 namespace Omniscript {
 
+// Bit width of a fixed-size integer type, or 0 for anything else (floats, pointers, 128+ bit, unknown).
+static int fixedIntWidth(const std::shared_ptr<Type>& t) {
+    if (!t || t->isPointer() || t->isNullable()) return 0;
+    switch (t->getKind()) {
+        case Kind::Int8:  case Kind::UInt8:  return 8;
+        case Kind::Int16: case Kind::UInt16: return 16;
+        case Kind::Int32: case Kind::UInt32: return 32;
+        case Kind::Int64: case Kind::UInt64: return 64;
+        default: return 0;
+    }
+}
+
+
 std::string canonicalTypeName(const std::string& name);
 
 namespace {
@@ -413,9 +426,41 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
         }
     }
 
+    // The mirror case, `n + p`: here the LEFT side is the offset. A literal on the left has already been given the
+    // result type (a pointer) above, so test the node kind, not just leftType.
+    bool skipLeftCheck = false;
+    if (type && type->isPointer() && op.getType() == TokenTypes::Plus &&
+        rightType && rightType->isPointer() && !std::dynamic_pointer_cast<Literal>(right)) {
+        auto indexType = Type::createPrimitiveType(Kind::Int64);
+        if (std::dynamic_pointer_cast<IntegerLiteral>(left)) {
+            leftType = indexType;
+            if (leftTyped) leftTyped->setType(indexType);
+            skipLeftCheck = true;
+        } else if (!std::dynamic_pointer_cast<Literal>(left) && !leftType->isPointer() && !leftType->isFloat() &&
+                   !leftType->isNull() && !leftType->isNullable()) {
+            if (!Type::isSame(leftType, indexType)) {
+                left = std::make_shared<ASTCast>(left, indexType);
+                leftType = indexType;
+            }
+            skipLeftCheck = true;
+        }
+    }
+
+    // `q - p`: the result is an element count (i64), whatever type the context expects. Neither pointer operand
+    // may be checked against or retyped to that type. A narrower or wider target converts the i64 result.
+    if (op.getType() == TokenTypes::Minus && (!type || !type->isPointer()) &&
+        leftType && leftType->isPointer() && rightType && rightType->isPointer() &&
+        !std::dynamic_pointer_cast<Literal>(left) && !std::dynamic_pointer_cast<Literal>(right)) {
+        type = Type::createPrimitiveType(Kind::Int64);
+        skipLeftCheck = true;
+        skipRightCheck = true;
+    }
+
     if (type) {
         if (!op.isComparisonOperator()) {
-            if (Type::isSameOrCastableTo(leftType, type)) {
+            if (skipLeftCheck) {
+                // pointer arithmetic: nothing to check or retype on the left
+            } else if (Type::isSameOrCastableTo(leftType, type)) {
                 if (auto leftLiteral = std::dynamic_pointer_cast<Literal>(left)) {
                     leftType = type;
                     if (leftTyped) leftTyped->setType(type);
@@ -446,8 +491,21 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 );
             }
     
+            // A shift runs in its left operand's width, so `(b as u8) << 24` assigned to a u32 lost every bit
+            // that left the byte. When the context type is a wider integer, widen the left operand to it first
+            // (value-preserving for both << and >>), so no manual cast to i64 is needed.
+            if ((op.getType() == TokenTypes::ShiftLeft || op.getType() == TokenTypes::ShiftRight) &&
+                !std::dynamic_pointer_cast<Literal>(left)) {
+                const int lw = fixedIntWidth(leftType);
+                const int tw = fixedIntWidth(type);
+                if (lw && tw && tw > lw) {
+                    left = std::make_shared<ASTCast>(left, type);
+                    leftType = type;
+                }
+            }
+
             if (skipRightCheck) {
-                // pointer offset: already an i64 index
+                // pointer arithmetic: nothing to check or retype on the right
             } else if (Type::isSameOrCastableTo(rightType, type)) {
                 if (auto rightLiteral = std::dynamic_pointer_cast<Literal>(right)) {
                     rightType = type;
@@ -648,6 +706,16 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 if (isShift && leftIsLit && !type && std::dynamic_pointer_cast<IntegerLiteral>(left)) {
                     leftType = Type::createPrimitiveType(Kind::Int32);
                     if (leftTyped) leftTyped->setType(leftType);
+                }
+                // No context type: a narrow (8/16-bit) non-literal left operand is promoted to int first, as C
+                // does, so `byte << 24` does not shift everything out of the byte.
+                if (isShift && !leftIsLit) {
+                    const int lw = fixedIntWidth(leftType);
+                    if (lw && lw < 32) {
+                        auto promoted = Type::createPrimitiveType(Kind::Int32);
+                        left = std::make_shared<ASTCast>(left, promoted);
+                        leftType = promoted;
+                    }
                 }
                 type = leftType;
                 if (rightIsLit) {

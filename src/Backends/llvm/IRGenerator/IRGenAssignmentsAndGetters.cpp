@@ -572,6 +572,10 @@ llvm::Value* IRGenerator::assignVariable(
                         return nullptr;
                     }
 
+                    // A runtime-initialised global is written once by the init function, so it cannot be
+                    // marked LLVM-constant: a store to a constant global is UB and the optimiser folds
+                    // loads to the zero initialiser (`const TWICE = BASE * 2` read as 0).
+                    gVar->setConstant(false);
                     Builder->CreateStore(val, gVar);
                     if (!inInit) Builder->restoreIP(savedIP);
                 }

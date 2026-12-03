@@ -322,6 +322,49 @@ std::vector<std::string> Parser::parseType() {
         eat(TokenTypes::RightBracket);
     }
 
+    // Parenthesised type with optional suffixes: `(fn(int) => int)[2]`, `(fn(int) => int)*`.
+    // Emitted as ["(", <inner tokens>, ")", <suffix tokens>], which resolveType already understands.
+    // Without the parentheses `fn(int) => int[2]` means "function returning int[2]".
+    if (currentToken.getType() == TokenTypes::LeftParen && prefixArraySizes.empty()) {
+        eat(TokenTypes::LeftParen);
+        std::vector<std::string> inner = parseType();
+        if (inner.empty()) return inner;
+        eat(TokenTypes::RightParen, "Expected ')' to close parenthesised type.");
+        std::vector<std::string> grouped;
+        grouped.push_back("(");
+        grouped.insert(grouped.end(), inner.begin(), inner.end());
+        grouped.push_back(")");
+        while (true) {
+            auto t = currentToken.getType();
+            if (t == TokenTypes::LeftBracket) {
+                eat(TokenTypes::LeftBracket);
+                if (currentToken.getType() != TokenTypes::IntegerLiteral) {
+                    console.reportError(Console::SYNTAX_ERROR, "Expected integer inside array brackets", "", span);
+                    return grouped;
+                }
+                grouped.push_back("[");
+                grouped.push_back(std::to_string(arraySizeFromToken(currentToken)));
+                grouped.push_back("]");
+                eat(TokenTypes::IntegerLiteral);
+                eat(TokenTypes::RightBracket);
+            } else if (t == TokenTypes::Multiply || t == TokenTypes::Power ||
+                       t == TokenTypes::BitwiseAnd || t == TokenTypes::QuestionMark) {
+                if (t != TokenTypes::QuestionMark && t != TokenTypes::Power) {
+                    // '*' / '&' directly followed by an operand is a binary operator: leave it.
+                    auto next = lexer.peekToken(1).getType();
+                    if (next == TokenTypes::Identifier || next == TokenTypes::IntegerLiteral ||
+                        next == TokenTypes::HexLiteral || next == TokenTypes::LeftParen) break;
+                }
+                if (t == TokenTypes::Power) { grouped.push_back("*"); grouped.push_back("*"); }
+                else grouped.push_back(currentToken.getValue());
+                eat(t);
+            } else {
+                break;
+            }
+        }
+        return grouped;
+    }
+
     if (currentToken.getType() == TokenTypes::Function) {
 
         dataTypes.push_back("fn");

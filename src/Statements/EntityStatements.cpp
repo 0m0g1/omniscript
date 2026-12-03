@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include <omniscript/Statements/EntityStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
 
@@ -11,6 +12,16 @@
 
 namespace Omniscript {
 
+// Constants exposed by a plain `enum` as bare names. GetVariable::express inlines these instead of
+// emitting an access to an IR variable of that name (there is none: an enumerator is a plain integer).
+static std::unordered_set<const Expression*>& enumMemberConstants() {
+    static std::unordered_set<const Expression*> set;
+    return set;
+}
+bool isEnumMemberConstant(const Expression* expr) {
+    return expr && enumMemberConstants().count(expr) > 0;
+}
+
 std::shared_ptr<Expression> EnumValue::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
     auto integer = std::make_shared<IntegerLiteral>(valueIndex)->express(scope);
@@ -23,7 +34,21 @@ std::shared_ptr<Expression> EnumConstructor::express(SymbolTableType scope) {
     auto expr = std::make_shared<EnumExpression>(name, hasLookup, isEnumClass);
     
     for (const auto& val : values) {
-        expr->addEntry(val->getIndex(), val->getName(), val->express(scope));
+        auto valueExpr = val->express(scope);
+        expr->addEntry(val->getIndex(), val->getName(), valueExpr);
+
+        // Plain `enum` (not `enum class`) is C-style unscoped: `Run` works as well as `Mode.Run`.
+        // A name that already resolves (another enum's member, a variable, a function) is left alone,
+        // so an earlier declaration is never silently replaced; qualify the member instead.
+        if (!isEnumClass && valueExpr) {
+            if (scope->get(val->getName())) {
+                DEBUG_LOG("[Enum] Member '" + val->getName() + "' of '" + name +
+                          "' not exposed unqualified: the name is already in scope.");
+            } else {
+                scope->setConstant(val->getName(), valueExpr);
+                enumMemberConstants().insert(valueExpr.get());
+            }
+        }
     }
 
     // Same integer type the enumerators were expressed with (int32).

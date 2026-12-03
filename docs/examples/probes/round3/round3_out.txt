@@ -16,78 +16,10 @@ local i64 = int var ok
 local f64 = int var ok
 local i64 = negative int var ok
 ===== t02a_switch_enum.os =====
-(exit 1)
-type error: User type 'type' is not registered in the active scope
-help: Declare the type before using it in a function signature or variable
-type error: Cannot create function 'pick(Op)': unresolved type for parameter 'o'
-type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:18:35
-  17 | function main() => int {
-  18 |     check("switch enum Add", pick(Op.Add), 1);
-     |                                   ^
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-help: To resolve this:
-1. Check type requirements
-2. Available conversions:
- - Explicit cast: `(type)value`
- - Conversion method: `value.to_type()`
-3. Verify source type implements required traits
-type error: No matching overload found for 'pick'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:18:30-41
-  17 | function main() => int {
-  18 |     check("switch enum Add", pick(Op.Add), 1);
-     |                              ^^^^^^^^^^^
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-help: To resolve this:
-1. Check function signature for 'pick'
-2. Verify parameter types match
-3. Ensure correct argument count
-type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:19:35
-  18 |     check("switch enum Add", pick(Op.Add), 1);
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-     |                                   ^
-  20 |     check("switch enum Mul", pick(Op.Mul), 3);
-help: To resolve this:
-1. Check type requirements
-2. Available conversions:
- - Explicit cast: `(type)value`
- - Conversion method: `value.to_type()`
-3. Verify source type implements required traits
-type error: No matching overload found for 'pick'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:19:30-41
-  18 |     check("switch enum Add", pick(Op.Add), 1);
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-     |                              ^^^^^^^^^^^
-  20 |     check("switch enum Mul", pick(Op.Mul), 3);
-help: To resolve this:
-1. Check function signature for 'pick'
-2. Verify parameter types match
-3. Ensure correct argument count
-type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:20:35
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-  20 |     check("switch enum Mul", pick(Op.Mul), 3);
-     |                                   ^
-  21 |     return 0;
-help: To resolve this:
-1. Check type requirements
-2. Available conversions:
- - Explicit cast: `(type)value`
- - Conversion method: `value.to_type()`
-3. Verify source type implements required traits
-type error: No matching overload found for 'pick'
-  --> docs\examples\probes\round3\t02a_switch_enum.os:20:30-41
-  19 |     check("switch enum Sub", pick(Op.Sub), 2);
-  20 |     check("switch enum Mul", pick(Op.Mul), 3);
-     |                              ^^^^^^^^^^^
-  21 |     return 0;
-help: To resolve this:
-1. Check function signature for 'pick'
-2. Verify parameter types match
-3. Ensure correct argument count
-semantic error: Function not found in module during body generation: pick(Op)
-Not executing: 9 error(s) reported during IR generation
+(exit 0)
+switch enum Add ok
+switch enum Sub ok
+switch enum Mul ok
 ===== t02b_switch_enum_asint.os =====
 (exit 0)
 switch (o as int) with enum labels ok
@@ -154,79 +86,8 @@ local T[1](5) ok
 (exit 0)
 o.f(5) ok
 ===== t06d_fnptr_array_paren_global.os =====
-(exit 1)
-syntax error: Expected identifier for type, found 'LeftParen'
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:8-9
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |        ^
-   9 | function main() => int {
-help: To resolve this:
-1. Provide a valid type identifier
-2. Check type syntax
-3. Ensure valid type declaration
-type error: Empty type specification (in resolveType at src/Types/Types.cpp:105)
-syntax error: 'let T: T(args);' needs a plain type name
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:8-9
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |        ^
-   9 | function main() => int {
-help: To resolve this:
-Use 'let T = T<...>(args);' for generic types
-syntax error: Failed to parse statement (in parseProgram at src/Parser/Parser.cpp:108)
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:1-6
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     | ^^^^^
-   9 | function main() => int {
-help: To resolve this:
-1. Verify statement syntax
-2. Check for valid statement types
-3. Ensure proper declaration
-syntax error: Expected identifier for function name, found 'LeftParen'
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:11-12
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |           ^
-   9 | function main() => int {
-help: To resolve this:
-1. Provide a valid function name after 'fn'
-2. Check function declaration syntax
-3. Expected token: identifier, found 'LeftParen'
-syntax error: Expected '(' for parameter list, found 'Identifier'
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:12
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |            ^
-   9 | function main() => int {
-help: To resolve this:
-1. Start parameter list with '('
-2. Check function declaration syntax
-3. Expected token: '(', found 'Identifier'
-syntax error: Unexpected token 'RightParen' with value ')' in statement (in parseStatement at src/Parser/ParseStatements.cpp:252)
-syntax error: Failed to parse statement (in parseProgram at src/Parser/Parser.cpp:108)
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:23
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |                       ^
-   9 | function main() => int {
-help: To resolve this:
-1. Verify statement syntax
-2. Check for valid statement types
-3. Ensure proper declaration
-syntax error: Unexpected token 'RightBracket' with value ']' in statement (in parseStatement at src/Parser/ParseStatements.cpp:252)
-syntax error: Failed to parse statement (in parseProgram at src/Parser/Parser.cpp:108)
-  --> docs\examples\probes\round3\t06d_fnptr_array_paren_global.os:8:26
-   7 | function inc(x: int) => int { return x + 1; }
-   8 | let T: (fn(int) => int)[2];
-     |                          ^
-   9 | function main() => int {
-help: To resolve this:
-1. Verify statement syntax
-2. Check for valid statement types
-3. Ensure proper declaration
-Engine execution failed: Parsing failed with 10 error(s); nothing was compiled or executed.
+(exit 0)
+paren form ok
 ===== t07_oob.os =====
 (exit 0)
 A[4] read back = 99   (99 = stored somewhere)

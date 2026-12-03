@@ -16,6 +16,7 @@
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Symboltable.h>
 #include <omniscript/Expressions/ClassExpression.h>
+#include <omniscript/Expressions/EntityExpressions.h>   // EnumExpression
 #include <omniscript/Expressions/BlockExpression.h>
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
@@ -50,6 +51,17 @@ std::shared_ptr<Expression> ParameterStatement::express(SymbolTableType scope) {
                     getSpan()
                 );
                 return nullptr;
+            }
+        }
+    }
+
+    // `f(o: Op)` where Op is an enum: an enum is an alias of its integer type (same rule as `let o: Op`).
+    if (type && !type->isPointer() && !type->isReference()) {
+        DEBUG_LOG("[Parameter] Enum check for '" + name + "': getName='" + type->getName() + "' toString='" + type->toString() + "'");
+        if (auto enumExpr = std::dynamic_pointer_cast<EnumExpression>(scope->get(type->getName()))) {
+            if (enumExpr->underlyingType) {
+                type = enumExpr->underlyingType;
+                rootType = type;
             }
         }
     }

@@ -150,7 +150,7 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
                                    "2. Verify referent is not null\n"
                                    "3. Add debug output for referent";
             console.reportError(
-                Console::RUNTIME_ERROR,
+                Console::TYPE_ERROR,
                 "Error getting referent '" + referent->toString() + "'",
                 suggestion,
                 referent->getSpan()
@@ -224,7 +224,7 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
                                "2. Verify scope rules\n"
                                "3. For functions, check overloads";
         console.reportError(
-            Console::RUNTIME_ERROR,
+            Console::TYPE_ERROR,
             "Invalid reference target '" + name + "'",
             suggestion,
             getSpan()
@@ -239,6 +239,8 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
     ref->setSpan(this->getSpan());
     return ref;
 }
+
+bool isEnumMemberConstant(const Expression* expr);   // EntityStatements.cpp
 
 std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
@@ -293,6 +295,12 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     }
 
     DEBUG_LOG("The variable stored in scope is '" + expr->toString() + "'.");
+
+    // A bare enumerator of a plain `enum` (`Run` for `enum Mode { Idle, Run }`) is a compile-time integer,
+    // not a variable: use the value itself.
+    if (isEnumMemberConstant(expr.get())) {
+        return expr;
+    }
 
     std::shared_ptr<Type> symbolType = expr->getType();
 
@@ -586,7 +594,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
                                        "2. Verify expression validity\n"
                                        "3. Add debug output";
                 console.reportError(
-                    Console::RUNTIME_ERROR,
+                    Console::TYPE_ERROR,
                     "Invalid assignment value for '" + variable + "'",
                     suggestion,
                     value->getSpan()
@@ -665,7 +673,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         result = value->express(scope);
         if (!result) {
             console.reportError(
-                Console::RUNTIME_ERROR,
+                Console::TYPE_ERROR,
                 "Invalid inferred type for '" + variable + "'",
                 "The type could not be inferred from the right-hand expression",
                 value->getSpan()

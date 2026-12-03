@@ -1,0 +1,145 @@
+﻿===== p1_ints.os =====
+i32 wrap ok
+u32 wrap ok
+as u8 ok
+as i8 ok
+as i16 ok
+-7 / 2 (C: -3) ok
+-7 % 2 (C: -1) ok
+i64 >> neg is arithmetic ok
+u32 >> is logical ok
+0x80000000 into i64 ok
+& 0xFFFFFFFF ok
+u32 1 > int -1 (C: 0) ok
+prec: 1 + 2 << 3 (C: 24) ok
+prec: 1 | 6 ^ 3 & 2 (C: 5) ok
+char + int ok
+int var = (u8 as int) << 24 (C: negative) ok
+i64 arg = (u8 as int) << 24 ok
+i64 var = (u8 as int) << 24 ok
+i64 | ((u8 as int) << 24) FAIL got:
+-2130706176
+want:
+2164261120
+===== p10_args.os =====
+argc:
+1
+docs/examples/probes/p10_args.os
+===== p12_import_globals.os =====
+read imported global ok
+write imported global ok
+imported fn sees write ok
+===== p12b_include_globals.os =====
+included global ok
+included fn mutates ok
+===== p13_oob.os =====
+after A[4] = 99, Z[0] =
+5
+5 = no overlap or write guarded; 99 = adjacent overwrite; crash/error = bounds checked
+===== p14_fnptr_table.os =====
+fnptr table [0] ok
+fnptr table [1] ok
+fnptr dynamic index ok
+===== p16_switch_fall.os =====
+fall-through (C: 11, no fall-through: 1) FAIL got:
+1
+want:
+11
+case 2 ok
+stacked labels 3 ok
+stacked labels 4 ok
+default ok
+===== p16b_switch_i64.os =====
+switch i64 small ok
+switch i64 0x80010000 ok
+switch i64 default ok
+switch u8 ok
+===== p17_precedence.os =====
+1 + 2 << 3 (C 24) ok
+2 * 3 << 1 (12) ok
+1 << 2 * 3 (64) ok
+4 | 1 << 2 (C 4) ok
+1 | 6 ^ 3 & 2 (C 5) ok
+1 ^ 2 & 3 (C 3) ok
+6 & 3 | 8 (10) ok
+8 | 6 & 3 (10) ok
+1 + 2 & 3 (3) ok
+5 - 2 - 1 (2) ok
+100 / 10 / 5 (2) ok
+8 >> 1 >> 1 (2) ok
+-2 << 1 (-4) ok
+~0 & 0xFF (255) ok
+(4 & 1 == 1) is (4&1)==1 -> 0 here ok
+1 || 0 && 0 (1) ok
+===== p18_shift_widen.os =====
+PASS u8 << 24 into u32
+PASS rgba pack
+PASS u16 << 16 untyped
+PASS u8 << 32 into u64
+PASS u32 wraps
+PASS u32 >> 31
+PASS 1 << 7
+===== p19_pointer_arith.os =====
+PASS p + 2
+PASS q - 1
+PASS 3 + p
+PASS q - p (elements)
+PASS p + n (i64)
+PASS p + k (u8)
+===== p2_compound.os =====
+global array zero-init ok
+|= ok
+&= ok
+^= ok
+<<= ok
+>>= ok
+array elem |= ok
+array elem += ok
+array elem <<= ok
+field |= ok
+++ ok
+-- ok
+===== p20_enum_switch.os =====
+PASS qualified
+PASS second
+PASS default
+===== p3_truthy.os =====
+if (int expr) ok
+!int ok
+if (int var) ok
+ternary int cond ok
+int && int ok
+===== p4_init.os =====
+const from const ok
+global init expr using const ok
+global scalar zero-init ok
+global array zero-init ok
+local array zero-init (info) ok
+local scalar zero-init (info) ok
+===== p5_enum.os =====
+explicit value ok
+auto-increment after explicit ok
+switch on enum ok
+enum == ok
+===== p5b_enum_bare.os =====
+plain enum bare name (C-style unscoped) ok
+===== p6_ptr.os =====
+p[i] ok
+*p ok
+p + 2 ok
+&B[3] ok
+ptr diff ok
+u8* as u32* (LE) ok
+===== p7_interp.os =====
+n = 42
+h = 255 ok
+expr = 43
+str = x
+expect: n = 42 / h = 255 ok / expr = 43 / str = x
+===== p7b_interp_escape.os =====
+literal: ${n}
+expect: literal: ${n}
+===== p8_nested_capture.os =====
+runtime error: Variable 'base' not found in scope
+===== p9_ref_arg.os =====
+T& param, f(b) ok
