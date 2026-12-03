@@ -11,6 +11,28 @@
 const JMASK: i64 = 4026531840;           // 0xF0000000
 const SRPUSH: i64 = 4294967232;          // 0xFFFFFFC0
 let CPUSTEPS: i64 = 0;
+let IRQ_TAKEN: i64 = 0;        // debug: interrupts actually taken by the CPU
+let IRQ_TAKEN_BY: i64[11];     // debug: per line, lowest pending (I_STAT & I_MASK) bit at that moment
+
+// call from ps1Frame, e.g. at frames 1000 / 1500 / 1800
+function irqDbgPrint() => void {
+    Console.print("IRQDBG taken="); Console.print(IRQ_TAKEN);
+    Console.print(" raised0="); Console.print(IRQ_RAISED[0]);
+    Console.print(" raised2="); Console.print(IRQ_RAISED[2]);
+    Console.print(" raised3="); Console.print(IRQ_RAISED[3]);
+    Console.print(" takenBy0="); Console.print(IRQ_TAKEN_BY[0]);
+    Console.print(" takenBy2="); Console.print(IRQ_TAKEN_BY[2]);
+    Console.print("\n  raised:");
+    for (let b: int = 0; b < 11; b = b + 1) { Console.print(" "); Console.print(b); Console.print("="); Console.print(IRQ_RAISED[b]); }
+    Console.print("\n  taken: ");
+    for (let b: int = 0; b < 11; b = b + 1) { Console.print(" "); Console.print(b); Console.print("="); Console.print(IRQ_TAKEN_BY[b]); }
+    Console.print("\n  SR="); printHex(SR);
+    Console.print(" ISTAT="); printHex(ISTAT);
+    Console.print(" IMASK="); printHex(IMASK);
+    Console.print(" EPC="); printHex(EPC);
+    Console.print(" CAUSE="); printHex(CAUSE);
+    Console.print("\n");
+}
 
 function setR(r: int, v: i64) => void {
     if (r != 0) {
@@ -88,6 +110,11 @@ function cpuIrqCheck() => void {
             CAUSE = CAUSE & 0x7FFFFFFF;
         }
         CAUSE = CAUSE - (CAUSE & 0x7C);
+        IRQ_TAKEN = IRQ_TAKEN + 1;
+        let pend: i64 = ISTAT & IMASK;
+        for (let b: int = 0; b < 11; b = b + 1) {
+            if (((pend >> b) & 1) != 0) { IRQ_TAKEN_BY[b] = IRQ_TAKEN_BY[b] + 1; }
+        }
         SR = (SR & SRPUSH) | ((SR << 2) & 0x3F);
         if ((ISTAT & IMASK & 4) != 0) { dbgLine("CPU takes irq epc/sr", EPC, SR); }
         cpuVector();

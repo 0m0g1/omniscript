@@ -737,6 +737,10 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
     if (auto null = std::dynamic_pointer_cast<NullExpression>(value)) {
         DEBUG_LOG("Creating a null value");
         auto innerType = resolveLLVMType(null->getType());
+        // A function-typed value is a function pointer: LLVM has no null constant of a FunctionType.
+        if (innerType && innerType->isFunctionTy()) {
+            return llvm::ConstantPointerNull::get(llvm::PointerType::get(*Context, 0));
+        }
         return createNullValue(innerType);
     }
 

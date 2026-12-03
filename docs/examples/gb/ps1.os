@@ -18,3 +18,4 @@ include "ps1/ps1_bus.os";
 include "ps1/ps1_cpu.os";
 include "ps1/ps1_loader.os";
 include "ps1/ps1_main.os";
+include "ps1/ps1_state.os";

@@ -342,9 +342,24 @@ function ps1FreezeCheck() => void {
 function ps1Frame() => void {
     let dbg: bool = (QDBG != 0);
     if (dbg && FRAMES > 0 && vramSum() != VSUM_LAST) { vramReport("OUTSIDE ps1Frame (after gpuFrame / emu.os)", FRAMES); }
+    if (FRAMES == 1790) { DIAG_IRQ = true; }    // debug: trace every I_STAT / I_MASK access for 3 frames
+    if (FRAMES == 1793) { DIAG_IRQ = false; }
     ps1Step(VBL_STEPS);
     irqRaise(0);                       // VBLANK starts: the CPU can take it during the blanking period
+    let vbPc: i64 = PCUR;
+    let vbIs: i64 = ISTAT;
+    let vbTk: i64 = IRQ_TAKEN;
     ps1Step(FRAME_STEPS - VBL_STEPS);
+    if (FRAMES == 1000 || FRAMES == 1500 || FRAMES == 1800) {
+        Console.print("VBLDBG f="); printHex(FRAMES as i64);
+        Console.print(" pcAtRaise="); printHex(vbPc);
+        Console.print(" istatAtRaise="); printHex(vbIs);
+        Console.print(" takenDuringWindow="); printHex(IRQ_TAKEN - vbTk);
+        Console.print(" istatAfter="); printHex(ISTAT);
+        Console.print(" pcAfter="); printHex(PCUR);
+        Console.print("\n");
+        irqDbgPrint();
+    }
     timerVBlank();
     dmaMdecFrame();
     if (QDBG != 0 && (FRAMES == 99 || FRAMES == 100 || FRAMES == 101 || FRAMES == 102)) { ps1RowDump(); }
@@ -363,6 +378,17 @@ function ps1Frame() => void {
         VSUM_LAST = sC;
     }
     FRAMES = FRAMES + 1;
+    if (QDBG != 0 && (FRAMES % 60) == 0) {
+        spuDbg();
+        Console.print("CDDBG mode="); printHex(CD_MODE as i64);
+        Console.print(" reading="); if (CD_READING) { Console.print("1"); } else { Console.print("0"); }
+        Console.print(" lba="); printHex(CD_LBA as i64);
+        Console.print(" xaSkip="); printHex(CD_XASKIP as i64);
+        Console.print(" raw="); if (CD_RAW) { Console.print("1"); } else { Console.print("0"); }
+        Console.print(" filtFile="); printHex(CD_XAF_FILE as i64);
+        Console.print(" filtChan="); printHex(CD_XAF_CHAN as i64);
+        Console.print("\n");
+    }
     if (LOG_HB && QDBG != 0 && MDEC_SEEN && HBLOG < 80 && (FRAMES % 60) == 0) {
         HBLOG = HBLOG + 1;
         Console.print("HB f="); printHex(FRAMES as i64);
@@ -398,6 +424,22 @@ function ps1Frame() => void {
     if (QDBG != 0 && !WAITDONE) {
         if (PCUR >= 0x800A3800 && PCUR < 0x800A3A00) { WAITN = WAITN + 1; }
         if (WAITN >= 120) { WAITDONE = true; mdecWaitDump(); }
+    }
+    if (FRAMES == 1800) {
+        let ra: i64 = ram32r(0xC3B0C);
+        Console.print("saved ra="); printHex(ra); Console.print("\n");
+        Console.print("stack:\n"); busDumpWords(0x800C3AF8, 32);
+        Console.print("flag 800A64E0="); printHex(ram32r(0xA64E0)); Console.print("\n");
+        Console.print("caller code:\n"); busDumpWords(ra - 64, 40);
+        Console.print("\n=== MGS LOOP DUMP ===\n");
+        ps1Status();
+        busDumpHang();
+        dbgRegs();
+        Console.print("code 8008E4F0:\n");
+        busDumpWords(0x8008E4F0, 48);
+        Console.print("code 8008F040:\n");
+        busDumpWords(0x8008F040, 32);
+        Console.print("=== END MGS LOOP DUMP ===\n");
     }
     ps1StuckCheck();
     ps1FreezeCheck();

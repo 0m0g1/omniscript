@@ -28,8 +28,10 @@ let CD_RTIMER: i64 = 0;
 let CD_LBA: int = 0;
 let CD_DISC: bool = false;
 let CD_BUSY: int = 0;
-let CD_STR_LOG: bool = true;    // DEBUG: set true to print one line per movie sector (the STR header trace)
+let CD_STR_LOG: bool = false;   // DEBUG: set true to print one line per movie sector (the STR header trace)
 let CD_STRN: int = 0;            // DEBUG: STR header trace lines printed
+let CD_XAF_FILE: int = 0;         // Setfilter file / channel (XA-ADPCM filter, used when mode bit 3 is set)
+let CD_XAF_CHAN: int = 0;
 let CD_XASKIP: int = 0;          // XA audio sectors dropped (debug)
 let CD_LOST: int = 0;            // sectors that arrived while the previous one was never requested by the game (debug)
 let CD_FIFO: u8[2352];           // host-side data FIFO: a copy of the sector taken when the game requests it (BFRD)
@@ -47,16 +49,15 @@ let CDQ_N: int = 0;
 let CDQ_LAST: int = -1;
 
 // Debug trace: true = print every CD command, response and the first sectors to the console.
-let CD_TRACE: bool = false;
-let CD_TRN: int = 0;             // sector / INT1 lines printed so far (capped so the log stays readable)
-let CD_OPENERR: bool = false;
-let CD_PATHBUF: u8[300];         // own copy of the image path (the caller's String may be freed)
-
-function cdHex(s: Str.String*, v: int) => void {
-    let hx: char* = "0123456789ABCDEF";
-    s.appendChar(hx[(v >> 4) & 15]);
-    s.appendChar(hx[v & 15]);
-}
+let CD_TRACE: bool = true;
+let CD_HOLD_UNREAD: bool = true;   // FIX/EXPERIMENT: do not deliver the next sector while the game has not read the previous one (no overwrite)
+let CD_HOLDCYC: i64 = 0;          // cycles the next sector has been held back because the game has not read the previous one
+let CD_DMAHOLD: i64 = 0;         // update 45: cycles a sector has been delayed because DMA1 (MDEC-out) was armed
+let CD_DMAHOLD_N: int = 0;
+const CD_DMAHOLD_MAX: i64 = 600000; // about 1.06 frames: DMA1 unstuck (1 frame) frees it before this
+const CD_HOLD_MAX: i64 = 1500000;  // after this long (about 2.6 PS1 frames) the next sector is delivered anyway, like real hardware (the unread one is overwritten)
+let CD_HOLDOVR: int = 0;
+let CD_RSKN: int = 0;             // DEBUG (FF7): CDREAD / CDSKIP lines printed (cap 400)
 
 // DEBUG sector dump (frames <= 0x12). STRS = sector as read from the image + checksum, STRD = its 2016 payload bytes (after the 32 byte STR header),
 // STRF = checksum of the FIFO copy the game gets when it writes REQUEST 0x80 (must equal the STRS sum of the same frame/sector).
@@ -148,6 +149,148 @@ let CDL_EV: int[16];
 let CD_PLBA: int = 0 - 1;           // previously delivered sector: lba / STR frame / STR sector number
 let CD_PFR: int = 0 - 1;
 let CD_PSNO: int = 0 - 1;
+let CD_CODEDUMP: bool = false;
+let CD_RINGDUMP: bool = false;
+// DEBUG (FF7 movie ring, game addresses from the code dump): write idx [8009C548], read idx [8009C550], ring base [8009C6D4],
+// slot = base + idx * 0x20, status halfword at slot + 0 (0 free, 1, 2 frame complete, 4 being decoded).
+function ramH(a: i64) => i64 {
+    let w: i64 = ram32r(a & 0xFFFFFFFC);
+    if ((a & 2) != 0) { return (w >> 16) & 65535; }
+    return w & 65535;
+}
+function cdRingState(full: bool) => void {
+    let base: i64 = ram32r(0x8009C6D4);
+    let wi: i64 = ram32r(0x8009C548);
+    let ri: i64 = ram32r(0x8009C550);
+    Console.print(" widx="); Console.print(wi as int);
+    Console.print(" ridx="); Console.print(ri as int);
+    Console.print(" wstat="); Console.print(ramH(base + wi * 32) as int);
+    Console.print(" rstat="); Console.print(ramH(base + ri * 32) as int);
+    if (full) {
+        Console.print(" base="); printHex(base);
+        Console.print(" C6C8="); Console.print(ram32r(0x8009C6C8) as int);
+        Console.print(" C6C0="); Console.print(ram32r(0x8009C6C0) as int);
+        Console.print(" ring:");
+        for (let k: int = 0; k < 36; k = k + 1) { Console.print(" "); Console.print(ramH(base + (k as i64) * 32) as int); }
+    }
+}
+
+let CD_CODE2: bool = false;
+// DEBUG (update 37): once, dump the game's CD interrupt dispatcher 8003E460..8003EF00 ("CODE2 addr word")
+function cdCodeDump2() => void {
+    if (CD_CODE2) { return; }
+    CD_CODE2 = true;
+    for (let i: int = 0; i < 680; i = i + 1) {
+        let a: i64 = 0x8003E460 + (i as i64) * 4;
+        Console.print("CODE2 "); printHex(a); Console.print(" "); printHex(ram32r(a)); Console.print("\n");
+    }
+}
+let CD_CODE3: bool = false;
+function cdDump3(a0: i64, n: int) => void {
+    for (let i: int = 0; i < n; i = i + 1) {
+        let a: i64 = a0 + (i as i64) * 4;
+        Console.print("CODE3 "); printHex(a); Console.print(" "); printHex(ram32r(a)); Console.print("\n");
+    }
+}
+// DEBUG (update 38): once, dump the CD IRQ caller 8003F9C0.., helper 8003D200.., poll caller 80035DB0.., ready callback 80040CA8..
+function cdCodeDump3() => void {
+    if (CD_CODE3) { return; }
+    CD_CODE3 = true;
+    cdDump3(0x8003F9C0, 144);
+    cdDump3(0x8003D200, 64);
+    cdDump3(0x80035DB0, 24);
+    cdDump3(0x80040CA8, 104);
+}
+let CD_DLVN: int = 0;
+let CD_TRW: bool = false;      // DEBUG (update 35): trace CD register accesses between the delivery of lba 295622 and the next sector
+let CD_IOTRN: int = 0;
+function cdIoTrace(tag: char*, a: i64, v: i64) => void {
+    if (!CD_TRW || CD_IOTRN >= 260) { return; }
+    CD_IOTRN = CD_IOTRN + 1;
+    Console.print("CDIO "); Console.print(tag); Console.print(" a="); printHex(a); Console.print(" idx="); Console.print(CD_IDX);
+    Console.print(" v="); printHex(v); Console.print(" pc="); printHex(PCUR); Console.print(" sr="); printHex(SR);
+    Console.print(" fr="); printHex(FRAMES as i64); Console.print(" flag="); Console.print(CD_IRQFLAG); Console.print(" istat="); printHex(ISTAT);
+    Console.print(" busy95D80="); Console.print(ram32r(0x80095D80) as int); Console.print(" st51A04="); Console.print(ram32r(0x80051A04) as int); Console.print("\n");
+}
+// update 46: ring of the last 24 delivered STR sectors, printed at the first CDSKIP (CDHIST lines)
+let CDH_N: int = 0;
+let CDH_DONE: bool = false;
+let CDH_LBA: int[24]; let CDH_FR: int[24]; let CDH_SNO: int[24]; let CDH_GFR: int[24];
+let CDH_D1P: int[24]; let CDH_D1R: int[24]; let CDH_DMAC1: int[24]; let CDH_ST: int[24];
+let CDH_WI: int[24]; let CDH_RI: int[24]; let CDH_WS: int[24]; let CDH_RS: int[24];
+let CDH_HOLD: int[24]; let CDH_PC: int[24]; let CDH_NMB: int[24];
+function cdHistAdd() => void {
+    let k: int = CDH_N % 24;
+    CDH_N = CDH_N + 1;
+    let base: i64 = ram32r(0x8009C6D4);
+    let wi: i64 = ram32r(0x8009C548);
+    let ri: i64 = ram32r(0x8009C550);
+    CDH_LBA[k] = CD_PLBA; CDH_FR[k] = CD_PFR; CDH_SNO[k] = CD_PSNO; CDH_GFR[k] = FRAMES as int;
+    CDH_D1P[k] = 0; if (DMA1PEND) { CDH_D1P[k] = 1; }
+    CDH_D1R[k] = DMA1REM as int; CDH_DMAC1[k] = DMAC[1] as int; CDH_ST[k] = ram32r(0x80051A04) as int;
+    CDH_WI[k] = wi as int; CDH_RI[k] = ri as int;
+    CDH_WS[k] = ramH(base + wi * 32) as int; CDH_RS[k] = ramH(base + ri * 32) as int;
+    CDH_HOLD[k] = CD_DMAHOLD_N; CDH_PC[k] = PCUR as int; CDH_NMB[k] = MDEC_NMB as int;
+}
+function cdHistDump() => void {
+    let n: int = CDH_N; if (n > 24) { n = 24; }
+    for (let j: int = 0; j < n; j = j + 1) {
+        let k: int = (CDH_N - n + j) % 24;
+        Console.print("CDHIST lba="); Console.print(CDH_LBA[k]); Console.print(" strfr="); Console.print(CDH_FR[k]);
+        Console.print(" sno="); Console.print(CDH_SNO[k]); Console.print(" gfr="); printHex(CDH_GFR[k] as i64);
+        Console.print(" pc="); printHex(CDH_PC[k] as i64); Console.print(" d1pend="); Console.print(CDH_D1P[k]);
+        Console.print(" d1rem="); Console.print(CDH_D1R[k]); Console.print(" dmac1="); printHex(CDH_DMAC1[k] as i64);
+        Console.print(" st51A04="); Console.print(CDH_ST[k]); Console.print(" widx="); Console.print(CDH_WI[k]);
+        Console.print(" ridx="); Console.print(CDH_RI[k]); Console.print(" wstat="); Console.print(CDH_WS[k]);
+        Console.print(" rstat="); Console.print(CDH_RS[k]); Console.print(" dmaholds="); Console.print(CDH_HOLD[k]);
+        Console.print(" nmb="); Console.print(CDH_NMB[k]); Console.print("\n");
+    }
+    deDump();
+}
+// DEBUG (update 34): state at the moment a movie sector is DELIVERED (INT1 queued), not at overwrite time.
+function cdDeliverDbg() => void {
+    if (CD_PFR >= 0) { cdHistAdd(); }
+}
+// DEBUG (FF7): once, at the first skipped movie sector, print the game code of its CD ready callback / poll routine (80040B80..80040F00)
+function cdCodeDump() => void {
+    if (CD_CODEDUMP) { return; }
+    CD_CODEDUMP = true;
+    Console.print("CODEDUMP 80040B80\n");
+    for (let i: int = 0; i < 224; i = i + 1) {
+        let a: i64 = 0x80040B80 + (i as i64) * 4;
+        Console.print("CODE "); printHex(a); Console.print(" "); printHex(ram32r(a)); Console.print("\n");
+    }
+}
+function cdRsk(tag: char*, isSkip: bool) => void {
+    if (CD_PFR < 0) { return; }          // only STR (movie) sectors; boot reads would use up the cap
+    if (!isSkip) { return; }             // update 46: CDREAD lines used up the cap before the freeze; history ring is printed at the first skip instead
+    if (CD_RSKN >= 600) { return; }
+    CD_RSKN = CD_RSKN + 1;
+    Console.print(tag); Console.print(" lba="); Console.print(CD_PLBA);
+    Console.print(" frame="); Console.print(CD_PFR);
+    Console.print(" sno="); Console.print(CD_PSNO);
+    Console.print(" pc="); printHex(PCUR);
+    Console.print(" fr="); printHex(FRAMES as i64);
+    Console.print(" istat="); printHex(ISTAT);
+    Console.print(" imask="); printHex(IMASK);
+    Console.print(" sr="); printHex(SR);
+    Console.print(" cdirqen="); Console.print(CD_IRQEN);
+    Console.print(" cdflag="); Console.print(CD_IRQFLAG);
+    Console.print(" req="); Console.print(CD_REQ);
+    Console.print(" int2raised="); Console.print(IRQ_RAISED[2]);
+    let full: bool = false;
+    if (!CD_RINGDUMP && isSkip) { full = true; CD_RINGDUMP = true; }
+    cdRingState(full);
+    Console.print("\n");
+}          // times the hold timed out (debug)
+let CD_STRD_LOG: bool = false;   // DEBUG: also print the STRD payload hex dumps (very long lines); needs CD_STR_LOG
+let CD_TRN: int = 0;             // sector / INT1 lines printed so far (capped so the log stays readable)
+let CD_OPENERR: bool = false;
+let CD_PATHBUF: u8[300];         // own copy of the image path (the caller's String may be freed)
+
+function cdHex(s: Str.String*, v: int) => void {
+    s.appendInt(v);      // workaround: the old appendChar(hx[...]) printed 0 for every value (decimal output)
+}
 
 function cdLostDump() => void {
     Console.print("CD lost sectors total "); printHex(CD_LOST as i64); Console.print(" (first 16: lba frame sector ring-event#)\n");
@@ -160,6 +303,31 @@ function cdLostDump() => void {
         Console.print(" ev="); printHex(CDL_EV[i] as i64);
         Console.print("\n");
     }
+}
+
+
+// One-shot snapshot at the FIRST overwritten sector (CD_SECRDY still set when the next sector arrives).
+let CD_SNAP_DONE: bool = false;
+function cdLostSnapshot() => void {
+    if (CD_SNAP_DONE) { return; }
+    CD_SNAP_DONE = true;
+    Console.print("LOSTSNAP prev lba="); printHex(CD_PLBA as i64);
+    Console.print(" frame="); printHex(CD_PFR as i64);
+    Console.print(" sno="); printHex(CD_PSNO as i64);
+    Console.print(" | new lba="); printHex(CD_LBA as i64);
+    Console.print("\n");
+    Console.print("LOSTSNAP pc="); printHex(PCUR);
+    Console.print(" istat="); printHex(ISTAT);
+    Console.print(" imask="); printHex(IMASK);
+    Console.print(" cdflag="); printHex(CD_IRQFLAG as i64);
+    Console.print(" cden="); printHex(CD_IRQEN as i64);
+    Console.print(" req="); printHex(CD_REQ as i64);
+    Console.print(" q="); printHex(CDQ_N as i64);
+    Console.print(" cdRaises="); printHex(irqCdRaises);
+    Console.print(" cdCoalesced="); printHex(irqCdCoalesced);
+    Console.print(" ring8009C550="); printHex(busRead32(0x8009C550));
+    Console.print("\n");
+    cdEvDump();
 }
 
 // CD hang trace ("DBG" lines). Armed and refilled by every CD Init, with its own line budget.
@@ -301,6 +469,9 @@ function cdCommand(cmd: int) => void {
             if ((CD_MODE & 0x80) != 0) { CD_RTIMER = CD_D1 + CD_SEC2X; } else { CD_RTIMER = CD_D1 + CD_SEC1X; }
         }
     } else if (cmd == 0x03 || cmd == 0x04 || cmd == 0x05 || cmd == 0x0B || cmd == 0x0C || cmd == 0x0D) {
+        if (cmd == 0x0D) { CD_XAF_FILE = CD_PARAM[0] as int; CD_XAF_CHAN = CD_PARAM[1] as int; }   // Setfilter file, channel
+        if (cmd == 0x0B) { XA_MUTE = true; }                                                       // Mute
+        if (cmd == 0x0C) { XA_MUTE = false; }                                                      // Demute
         cdqNew(CD_D1, 3);                                // Play / Forward / Backward / Mute / Demute / Setfilter
         cdqByte(st);
     } else if (cmd == 0x07 || cmd == 0x08 || cmd == 0x15 || cmd == 0x16 || cmd == 0x12 || cmd == 0x1E) {
@@ -311,6 +482,7 @@ function cdCommand(cmd: int) => void {
         cdqByte(2);
     } else if (cmd == 0x09) {                            // Pause
         CD_READING = false;
+        CD_SECRDY = false;
         cdqNew(CD_D1, 3);
         cdqByte(st);
         cdqNew(CD_D2, 2);
@@ -470,6 +642,21 @@ function cdPeekSubmode() => int {
     return b[0] as int;
 }
 
+// Reads the whole raw sector CD_LBA and sends it to the SPU XA decoder (honours the Setfilter file / channel when mode bit 3 is set).
+function cdXaFeed() => void {
+    if (!CD_DISC) { return; }
+    let f: IO.File;
+    if (!f.open(CD_PATH, IO.MODE_READ)) { return; }
+    let lba: i64 = CD_LBA as i64;
+    f.seek(lba * 2352, IO.SEEK_SET);
+    f.readBytes(&XA_SEC[0] as void*, 2352 as u64);
+    f.close();
+    if ((CD_MODE & 0x08) != 0) {
+        if ((XA_SEC[16] as int) != CD_XAF_FILE || (XA_SEC[17] as int) != CD_XAF_CHAN) { return; }
+    }
+    spuXaDecode();
+}
+
 function cdSectorDone() => void {
     // XA-ADPCM enabled (mode bit 6): audio sectors (subheader submode bit 2) go to the sound chip on real hardware and are
     // never delivered to the host (no INT1), whatever the sector-size bit (5) says. A movie that reads 2048 byte sectors with
@@ -495,6 +682,7 @@ function cdSectorDone() => void {
         Console.println(tm.cstr());
     }
     if (dropIt) {
+        cdXaFeed();
         cdEv(4, CD_LBA, sub, CD_MODE);
         CD_XASKIP = CD_XASKIP + 1;
         CD_LBA = CD_LBA + 1;
@@ -550,17 +738,21 @@ function cdSectorDone() => void {
         if (CD_SECRDY) { t2.append("1"); } else { t2.append("0"); }
         Console.println(t2.cstr());
     }
-    if (CD_RAW && magic == 0x0160 && hb == 12) {
+    if (CD_STR_LOG && CD_RAW && magic == 0x0160 && hb == 12) {
         let df: int = (CD_DATA[hb + 8] as int) | ((CD_DATA[hb + 9] as int) << 8);
         if (df <= 0x12 && CD_SDUMP < 200) {
             CD_SDUMP = CD_SDUMP + 1;
             let dsn: int = (CD_DATA[hb + 4] as int) | ((CD_DATA[hb + 5] as int) << 8);
             let dnc: int = (CD_DATA[hb + 6] as int) | ((CD_DATA[hb + 7] as int) << 8);
             cdStrsLine("STRS", CD_LBA, df, dsn, dnc, cdSumData());
-            for (let off: int = 0; off < 2016; off = off + 504) { cdStrdLine(df, dsn, off); }
+            if (CD_STRD_LOG) { for (let off: int = 0; off < 2016; off = off + 504) { cdStrdLine(df, dsn, off); } }
         }
     }
     if (CD_SECRDY) {
+        cdRsk("CDSKIP", true);
+        if (CD_PFR >= 0) { cdCodeDump(); }
+        if (!CDH_DONE && CD_PFR >= 0) { CDH_DONE = true; cdHistDump(); }
+        cdLostSnapshot();
         CD_LOST = CD_LOST + 1;
         if (CDL_N < 16) {
             CDL_LBA[CDL_N] = CD_PLBA;
@@ -580,6 +772,7 @@ function cdSectorDone() => void {
         CD_PSNO = 0 - 1;
     }
     CD_SECRDY = true;
+    cdDeliverDbg();
     dbgLine("SECTOR lba/first word", CD_LBA as i64, (CD_DATA[0] as i64) | ((CD_DATA[1] as i64) << 8) | ((CD_DATA[2] as i64) << 16) | ((CD_DATA[3] as i64) << 24));
     CD_LBA = CD_LBA + 1;
     cdqNew(0, 1);
@@ -591,10 +784,25 @@ function cdromStep(cyc: i64) => void {
     if (CD_READING) {
         CD_RTIMER = CD_RTIMER - cyc;
         if (CD_RTIMER <= 0) {
-            if (CDQ_N < 2 && (CD_IRQFLAG & 7) == 0) {
+            let holdBlock: bool = CD_HOLD_UNREAD && CD_SECRDY && (CD_MODE & 0x20) != 0;
+            if (!CD_SECRDY) { CD_HOLDCYC = 0; }
+            if (holdBlock && CD_HOLDCYC > CD_HOLD_MAX) {
+                holdBlock = false;
+                CD_HOLDOVR = CD_HOLDOVR + 1;
+                if (CD_HOLDOVR <= 20) { dbgLine("CD hold timed out, lba", CD_LBA as i64, CD_HOLDOVR as i64); Console.print("cd: hold timed out at lba "); Console.print(CD_LBA); Console.print("\n"); }
+            }
+            let dmaBlock: bool = DMA1PEND && (CD_MODE & 0x20) != 0 && CD_DMAHOLD < CD_DMAHOLD_MAX;
+            if (dmaBlock && CDQ_N < 2 && (CD_IRQFLAG & 7) == 0 && !holdBlock) {
+                if (CD_DMAHOLD == 0) { CD_DMAHOLD_N = CD_DMAHOLD_N + 1; }
+                CD_DMAHOLD = CD_DMAHOLD + cyc;
+            }
+            if (CDQ_N < 2 && (CD_IRQFLAG & 7) == 0 && !holdBlock && !dmaBlock) {
+                CD_DMAHOLD = 0;
+                CD_HOLDCYC = 0;
                 if ((CD_MODE & 0x80) != 0) { CD_RTIMER = CD_RTIMER + CD_SEC2X; } else { CD_RTIMER = CD_RTIMER + CD_SEC1X; }
                 cdSectorDone();
             } else {
+                if (holdBlock && CDQ_N < 2 && (CD_IRQFLAG & 7) == 0) { CD_HOLDCYC = CD_HOLDCYC + cyc; }
                 CD_RTIMER = 0;       // previous interrupt not acknowledged yet: wait instead of piling up (a full queue drops command responses)
             }
         }
@@ -654,6 +862,11 @@ function cdromStatus() => int {
 }
 
 function cdromRead(a: i64) => i64 {
+    let rv: i64 = cdromRead0(a);
+    cdIoTrace("R", a, rv);
+    return rv;
+}
+function cdromRead0(a: i64) => i64 {
     let r: int = (a & 3) as int;
     if (r == 0) { return cdromStatus() as i64; }
     if (r == 1) {
@@ -677,6 +890,7 @@ function cdromRead(a: i64) => i64 {
 }
 
 function cdromWrite(a: i64, v: i64) => void {
+    cdIoTrace("W", a, v);
     let r: int = (a & 3) as int;
     let b: int = (v & 255) as int;
     if (r == 0) {
@@ -698,12 +912,18 @@ function cdromWrite(a: i64, v: i64) => void {
             dbgLine("REQUEST value/secready", b as i64, rdy);
             if ((b & 0x80) != 0) {
                 if (CD_SECRDY) {                         // a new sector arrived: latch it once
+                    cdRsk("CDREAD", false);
                     CD_SECRDY = false;
+                    // The sector timer is parked at 0 while the hold waits for this read. Delivering the next sector (and its INT1)
+                    // the instant the game reads would raise it inside the game's own ready callback, before the game has finished
+                    // with the previous interrupt (FF7 loses the last sector of a movie frame that way). Real drives never deliver
+                    // two sectors closer than 1/150 s apart: leave the game time to finish.
+                    if (CD_READING && CD_RTIMER <= 0) { CD_RTIMER = CD_SEC2X; }
                     if ((CD_MODE & 0x20) != 0) { CD_FIFOLEN = 2340; } else { CD_FIFOLEN = 2048; }
                     for (let i: int = 0; i < CD_FIFOLEN; i = i + 1) { CD_FIFO[i] = CD_DATA[i]; }   // the next sector must not change what the game is still reading
                     CD_DPOS = 0;                         // NEW: a fresh latch always restarts the FIFO from byte 0
                     CD_DLEN = CD_FIFOLEN;                // NEW: ...and arms the full length of the new sector
-                    if (CD_PFR >= 0 && CD_PFR <= 0x12 && CD_FIFOLEN == 2340 && CD_FSUMN < 300) {
+                    if (CD_STR_LOG && CD_PFR >= 0 && CD_PFR <= 0x12 && CD_FIFOLEN == 2340 && CD_FSUMN < 300) {
                         CD_FSUMN = CD_FSUMN + 1;
                         cdStrsLine("STRF", CD_PLBA, CD_PFR, CD_PSNO, 0, cdSumFifo());
                     }

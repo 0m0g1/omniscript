@@ -9,6 +9,7 @@ let SIO_STAT: i64 = 5;           // bit0 TX ready, bit2 TX idle, bit1 RX not emp
 let SIO_MODE: i64 = 0;
 let SIO_CTRL: i64 = 0;
 let SIO_BAUD: i64 = 0;
+let PAD_ONLY42: bool = true;    // EXPERIMENT: true = the digital pad ignores every command except 0x42 (answers FF, no ACK), like a pad without config mode
 let PAD_IDX: int = 0;
 let PAD_RXV: i64 = 255;
 let PAD_ACKT: i64 = 0;
@@ -221,9 +222,14 @@ function padWriteByte(v: i64) => void {
         ack = MC_ACK;
         if (MC_I == 0) { SIO_DEV = 0; }
     } else if (PAD_IDX == 1) {
-        rx = 0x41;                                    // digital pad id (all commands answered like a poll)
-        PAD_IDX = 2;
-        ack = true;
+        if (PAD_ONLY42 && v != 0x42) {
+            PAD_IDX = 0;                              // 43 / 44 / 45 ... : not supported by a digital pad
+            SIO_DEV = 0;
+        } else {
+            rx = 0x41;                                // digital pad id (all commands answered like a poll)
+            PAD_IDX = 2;
+            ack = true;
+        }
     } else if (PAD_IDX == 2) {
         rx = 0x5A;
         PAD_IDX = 3;

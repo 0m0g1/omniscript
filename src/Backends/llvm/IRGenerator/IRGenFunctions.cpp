@@ -1233,7 +1233,9 @@ void IRGenerator::generateFunctionBody(
     Builder->SetInsertPoint(entry);
     DEBUG_LOG("Created entry block for function: " + function->getName().str());
 
-    if (name == "main") {
+    // In JIT mode the user's main is renamed "__main" (IRGeneratorCodegen.cpp), so accept that name too, otherwise
+    // the call to __top_level__ (file-level statements, non-constant global initialisers) is never inserted.
+    if (name == "main" || name == "__main") {
         DEBUG_LOG("Inserting call to __top_level__ inside main");
 
         // Binary stdio on Windows (see addMainFunction): a user-defined main reaches here instead.

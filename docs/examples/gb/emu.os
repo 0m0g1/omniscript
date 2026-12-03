@@ -2,7 +2,7 @@
 // Omni Emu: emulator front end (library, profiles, on-screen pad, save states, themes). Cores today: Game Boy, Game Boy Color,
 // Game Boy Advance and PlayStation (experimental). Picked by extension: ".gba" = gba.os; ".exe" / ".psexe" / ".psx" / ".bin"
 // (a 512 KB BIOS) = ps1.os; anything else = gb.os.
-// PS1: no disc games, sound or save states yet. A BIOS at PS1_BIOS is used if present. Keys: Z = cross, X = circle,
+// PS1: no disc games or save states yet; basic SPU sound (no reverb). A BIOS at PS1_BIOS is used if present. Keys: Z = cross, X = circle,
 // W = triangle, D = square, A / S = L1 / R1, Q / E = L2 / R2. F10 saves a screenshot; debug mode logs speed and PC.
 // Adding a core: import it, give it a platform id (setPlat / LPLAT), a ROM loader in loadGame(), a runFrame + video/audio
 // branch in the game screen and a saveState/loadState pair (see saveStateFile / loadStateFile). Sound goes through audio_al.os.
@@ -35,7 +35,7 @@
 //         While a game runs the bar also carries the game controls; the sun / moon button at its right end switches light and dark theme.
 // Carts:  GB / GBC: no mapper, MBC1, MBC2, MBC3 (+clock), MBC5, up to 2 MB (GBC mode when header 0x143 bit 7 is set). GBA: up to 32 MB.
 module Console = import "standard/1/Console.os";
-let LOG_EMU: bool = false;     // DEBUG log switch: timing lines ("average ms per frame", "frames + saves took", "starved", "waited"); needs the F9 debug toggle too
+let LOG_EMU: bool = true;     // DEBUG log switch: timing lines ("average ms per frame", "frames + saves took", "starved", "waited"); needs the F9 debug toggle too
 module IO = import "standard/1/IO.os";
 module Str = import "standard/1/String.os";
 module Time = import "standard/1/Time.os";
@@ -484,11 +484,46 @@ function isPs1Path(path: char*) => bool {
     return isPsexeName(path) || hasExt(path, 101, 120, 101) || hasExt(path, 112, 115, 120) || hasExt(path, 98, 105, 110);
 }
 
+// PS1 memory card 1: a raw 128 KB image (the standard .mcr layout) kept in the game's saves/<id>.sav file.
+// A missing or wrong-sized file gives a freshly formatted card.
+function loadPs1Card(path: char*) => void {
+    let ok: bool = false;
+    let f: IO.File;
+    if (f.open(path, IO.MODE_READ)) {
+        let sz: i64 = f.size();
+        if (sz == 131072) {
+            let got: u64 = f.readBytes(PS1.mcPtr() as void*, 131072 as u64);
+            if (got == (131072 as u64)) { ok = true; }
+        }
+        f.close();
+    }
+    if (!ok) { PS1.mcFormat(); }
+    PS1.mcClean();
+}
+
+// Writes the card to disk when the game wrote a sector since the last write. Returns true when a file was written.
+function syncPs1Card(path: char*) => bool {
+    let wrote: bool = false;
+    if (PS1.mcDirty()) {
+        let f: IO.File;
+        if (f.open(path, IO.MODE_WRITE)) {
+            f.writeBytes(PS1.mcPtr() as void*, 131072 as u64);
+            f.close();
+            PS1.mcClean();
+            wrote = true;
+        }
+    }
+    return wrote;
+}
+
 // Loads a ROM into the matching core. Returns 0 = failed, 1 = GB, 2 = GBA, 3 = PS1. The caller sets savePath first (gameFile()).
 function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePath: Str.String*) => int {
     let kind: int = 0;
     if (isPs1Path(path)) {
-        if (psStart(path)) { kind = 3; }
+        if (psStart(path)) {
+            kind = 3;
+            loadPs1Card(savePath.cstr());
+        }
     } else if (isGbaPath(path)) {
         let n: int = loadGbaFile(adv, path);
         if (n > 0) {
@@ -514,6 +549,7 @@ function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePa
 
 function flushSave(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, kind: int, path: char*, force: bool) => bool {
     let w: bool = false;
+    if (kind == 3) { w = syncPs1Card(path); }
     if (kind == 1) { w = syncSave(gb, path, force); }
     if (kind == 2) { w = syncGbaSave(adv, path); }
     return w;
@@ -1145,12 +1181,54 @@ function fmtDur(s: int, out: Str.String*) => void {
     out.append("m");
 }
 
+// PS1 state thumbnails are always 160 x 120 RGBA (the PS1 picture size changes with the video mode).
+let PTHB: u8[76800];
+
+// ---- PS1 Auto state: the snapshot is taken on the emulation thread, the slow part (disk) runs on a writer thread ----
+// While AS_BUSY is 1 the writer owns PSBUF (in the PS1 core), PTHB and the AS_ fields. Everybody else that touches them calls asWait() first.
+let AS_OK: bool = false;         // true when the writer thread is running (otherwise the Auto state is written synchronously as before)
+let AS_BUSY: int = 0;            // 1 = a snapshot is queued / being written
+let AS_SLOT: int = 0;
+let AS_SN: int = 0;              // bytes of the snapshot in PSBUF
+let AS_SNAPMS: int = 0;          // debug: how long the snapshot took on the emulation thread
+let AS_WRMS: int = 0;            // debug: how long the writer needed for the two files
+let TSTAMP2: u8[4];
+
+function asWait() => void {
+    while (AS_BUSY != 0) { Thr.sleepMs(2); }
+}
+
+function psThumb() => void {
+    asWait();
+    let src: u8* = PS1.ps1Pixels();
+    let w: int = PS1.ps1Width();
+    let h: int = PS1.ps1Height();
+    if (w < 1) { w = 1; }
+    if (h < 1) { h = 1; }
+    for (let y: int = 0; y < 120; y = y + 1) {
+        let sy: int = (y * h) / 120;
+        for (let x: int = 0; x < 160; x = x + 1) {
+            let sx: int = (x * w) / 160;
+            let si: int = (sy * w + sx) * 4;
+            let di: int = (y * 160 + x) * 4;
+            PTHB[di] = src[si];
+            PTHB[di + 1] = src[si + 1];
+            PTHB[di + 2] = src[si + 2];
+            PTHB[di + 3] = 255 as u8;
+        }
+    }
+}
+
 // Thumbnail = the last frame of the game, stored raw RGBA as <data>/profiles/<n>/thumbs/<id>.thumb.
 function saveThumb(slot: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => void {
-    if (slot >= 0 && kind != 0 && kind != 3) {
+    if (slot >= 0 && kind != 0) {
         let p: u8* = PIX;
         let n: int = 92160;
-        if (kind == 2) {
+        if (kind == 3) {
+            psThumb();
+            p = &PTHB[0];
+            n = 76800;
+        } else if (kind == 2) {
             p = adv.framebuffer();
             n = 153600;
         } else if (gb.cgb) {
@@ -1177,6 +1255,10 @@ function loadThumb(slot: int, pen: C.Pen2D*) => u32 {
         w = 240;
         h = 160;
         need = 153600;
+    } else if (LPLAT[slot] == 3) {
+        w = 160;
+        h = 120;
+        need = 76800;
     }
     let f: IO.File;
     if (f.open(tp.cstr(), IO.MODE_READ)) {
@@ -1239,7 +1321,11 @@ function slotLabel(n: int, out: Str.String*) => void {
 function saveStateThumb(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => void {
     let p: u8* = PIX;
     let sz: int = 92160;
-    if (kind == 2) {
+    if (kind == 3) {
+        psThumb();
+        p = &PTHB[0];
+        sz = 76800;
+    } else if (kind == 2) {
         p = adv.framebuffer();
         sz = 153600;
     } else if (gb.cgb) {
@@ -1273,6 +1359,10 @@ function loadStateThumb(slot: int, n: int, pen: C.Pen2D*) => u32 {
         w = 240;
         h = 160;
         need = 153600;
+    } else if (LPLAT[slot] == 3) {
+        w = 160;
+        h = 120;
+        need = 76800;
     }
     let f: IO.File;
     if (f.open(tp.cstr(), IO.MODE_READ)) {
@@ -1294,9 +1384,71 @@ function loadStateThumb(slot: int, n: int, pen: C.Pen2D*) => u32 {
     return id;
 }
 
+// PS1: the whole machine (about 3.9 MB) goes through the core's own buffer.
+function savePs1State(slot: int, n: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => bool {
+    asWait();
+    let ok: bool = false;
+    let sn: int = PS1.ps1SaveState();
+    if (sn > 0) {
+        let sp: Str.String;
+        statePath(slot, n, false, &sp);
+        let f: IO.File;
+        if (f.open(sp.cstr(), IO.MODE_WRITE)) {
+            f.writeBytes(PS1.ps1StatePtr() as void*, sn as u64);
+            f.close();
+            ok = true;
+        }
+        if (ok) { saveStateThumb(slot, n, 3, gb, adv); }
+    }
+    return ok;
+}
+
+function loadPs1State(slot: int, n: int) => int {
+    asWait();
+    let res: int = 0;
+    let sp: Str.String;
+    statePath(slot, n, false, &sp);
+    let f: IO.File;
+    if (f.open(sp.cstr(), IO.MODE_READ)) {
+        res = -1;
+        let sz: i64 = f.size();
+        if (sz > 0 && sz <= (PS1.ps1StateCap() as i64)) {
+            let got: u64 = f.readBytes(PS1.ps1StatePtr() as void*, sz as u64);
+            if (got == (sz as u64)) {
+                if (PS1.ps1LoadState(sz as int)) { res = 1; }
+            }
+        }
+        f.close();
+    }
+    return res;
+}
+
+// PS1 Auto state, called by the emulation thread (holding ctx.em). Only the snapshot (PS1.ps1SaveState + thumbnail) happens here;
+// the 4 MB file write and the thumbnail file go to the writer thread so the picture and the sound do not stall for the disk.
+// If the previous write is still running this save is skipped (the next one comes 20 s later).
+function ps1AutoState(slot: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => bool {
+    if (!AS_OK) { return savePs1State(slot, 0, gb, adv); }
+    if (AS_BUSY != 0) { return false; }
+    let t0: u64 = Time.monotonicNs();
+    let sn: int = PS1.ps1SaveState();
+    if (sn <= 0) { return false; }
+    psThumb();
+    let tm: int = Time.unixSeconds() as int;
+    TSTAMP2[0] = (tm & 255) as u8;
+    TSTAMP2[1] = ((tm >> 8) & 255) as u8;
+    TSTAMP2[2] = ((tm >> 16) & 255) as u8;
+    TSTAMP2[3] = ((tm >> 24) & 255) as u8;
+    AS_SLOT = slot;
+    AS_SN = sn;
+    AS_SNAPMS = ((Time.monotonicNs() - t0) / 1000000) as int;
+    AS_BUSY = 1;                     // hands PSBUF / PTHB to the writer thread
+    return true;
+}
+
 // Writes the state of the running game into slot n. Returns true on success.
 function saveStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => bool {
     let ok: bool = false;
+    if (slot >= 0 && kind == 3) { return savePs1State(slot, n, gb, adv); }
     if (slot >= 0 && kind != 0 && kind != 3) {
         let sn: int = 0;
         let stamp: i64 = Time.unixSeconds() as i64;
@@ -1319,6 +1471,7 @@ function saveStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.G
 // Returns 1 = loaded, 0 = nothing in that slot, -1 = the file is not a usable state for this game.
 function loadStateFile(slot: int, n: int, kind: int, gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*) => int {
     let res: int = 0;
+    if (slot >= 0 && kind == 3) { return loadPs1State(slot, n); }
     if (slot >= 0 && kind != 0 && kind != 3) {
         let sp: Str.String;
         statePath(slot, n, false, &sp);
@@ -1840,22 +1993,177 @@ function b2i(b: bool) => i64 {
     return 0;
 }
 
+let SND_PUSHES: int = 0;      // debug: sndPush calls / frames offered / frames accepted / pushes that found an empty queue / flushes
+let SND_OFFERED: int = 0;
+let SND_ACCEPTED: int = 0;
+let SND_EMPTY: int = 0;
+let SND_FLUSHES: int = 0;
+let SND_STATE: int = 0;
+let SND_ERRN: int = 0;        // debug: OpenAL error count / last code / open-time errors (direct channels, spatialize)
+let SND_ERR: int = 0;
+let SND_ESITE: int = 0;       // debug: call site of the last OpenAL error and the error counts of unqueue / bufferData / queue / play
+let SND_EUQ: int = 0;
+let SND_EBUF: int = 0;
+let SND_EQ: int = 0;
+let SND_EPL: int = 0;
+let SND_ERRD: int = 0;
+let SND_ERRS: int = 0;
+let SND_PLAYS: int = 0;       // debug: alSourcePlay calls
+let SND_LEVEL: int = 0;       // frames queued in the PcmOut after the last push (audio-driven pacing for the PS1)
+
 function sndFlush(c: EmuCtx*) => void {
     if (!c.sndOk) { return; }
+    SND_FLUSHES = SND_FLUSHES + 1;
     c.am.lock();
     c.snd.flush();
     c.am.unlock();
+    SND_LEVEL = 0;
 }
 
 function sndPush(c: EmuCtx*, p: i16*, n: int) => void {
     c.am.lock();
     let q: int = c.snd.queued();
     let got: int = c.snd.push(p, n);
+    SND_STATE = c.snd.srcState();
+    SND_LEVEL = c.snd.queued();
+    SND_PLAYS = c.snd.playCount();
+    SND_ERRN = c.snd.errCount();
+    SND_ERR = c.snd.lastError();
+    SND_ERRD = c.snd.directErr();
+    SND_ESITE = c.snd.lastSite();
+    SND_EUQ = c.snd.siteErr(2);
+    SND_EBUF = c.snd.siteErr(3);
+    SND_EQ = c.snd.siteErr(4);
+    SND_EPL = c.snd.siteErr(5);
+    SND_ERRS = c.snd.spatErr();
     c.am.unlock();
+    SND_PUSHES = SND_PUSHES + 1;
+    SND_OFFERED = SND_OFFERED + n;
+    SND_ACCEPTED = SND_ACCEPTED + got;
+    if (q == 0) { SND_EMPTY = SND_EMPTY + 1; }
     if (c.log.load() != 0) {
         if (q == 0) { Console.println("emu: audio underrun (nothing was queued)"); }
         if (got < n) { Console.print("emu: audio overflow, dropped "); Console.print(n - got); Console.println(" frames"); }
     }
+}
+
+// ---- debug: records the raw PS1 SPU output (before OpenAL) to ps1_spu_capture.wav so it can be judged by ear ----
+// If the WAV sounds clean, the fault is in playback (audio_al.os / pacing); if it is muffled or robotic too, it is in the SPU emulation.
+let WAV_CAP: bool = false;        // set to false once the test is done
+let WAV_SKIP: int = 0;           // PS1 frames to skip before recording (60 = 1 s), e.g. to start at a game's music
+let WAV_MAX: int = 882000;       // i16 values = 10 s of 44.1 kHz stereo
+let WAVBUF: i16[882000];
+let WAVHDR: u8[44];
+let WAV_N: int = 0;
+let WAV_DONE: bool = false;
+
+function wavPut32(off: int, v: int) => void {
+    WAVHDR[off] = (v & 255) as u8;
+    WAVHDR[off + 1] = ((v >> 8) & 255) as u8;
+    WAVHDR[off + 2] = ((v >> 16) & 255) as u8;
+    WAVHDR[off + 3] = ((v >> 24) & 255) as u8;
+}
+
+function wavCapture(p: i16*, frames: int) => void {
+    if (WAV_DONE) { return; }
+    if (WAV_SKIP > 0) { WAV_SKIP = WAV_SKIP - 1; return; }
+    let n: int = frames * 2;
+    if (WAV_N + n > WAV_MAX) { n = WAV_MAX - WAV_N; }
+    for (let i: int = 0; i < n; i = i + 1) { WAVBUF[WAV_N + i] = p[i]; }
+    WAV_N = WAV_N + n;
+    if (WAV_N >= WAV_MAX) {
+        WAV_DONE = true;
+        for (let i: int = 0; i < 44; i = i + 1) { WAVHDR[i] = 0 as u8; }
+        WAVHDR[0] = 82 as u8; WAVHDR[1] = 73 as u8; WAVHDR[2] = 70 as u8; WAVHDR[3] = 70 as u8;     // RIFF
+        wavPut32(4, 36 + WAV_N * 2);
+        WAVHDR[8] = 87 as u8; WAVHDR[9] = 65 as u8; WAVHDR[10] = 86 as u8; WAVHDR[11] = 69 as u8;   // WAVE
+        WAVHDR[12] = 102 as u8; WAVHDR[13] = 109 as u8; WAVHDR[14] = 116 as u8; WAVHDR[15] = 32 as u8; // "fmt "
+        wavPut32(16, 16);
+        WAVHDR[20] = 1 as u8;                // PCM
+        WAVHDR[22] = 2 as u8;                // stereo
+        wavPut32(24, 44100);
+        wavPut32(28, 176400);
+        WAVHDR[32] = 4 as u8;                // block align
+        WAVHDR[34] = 16 as u8;               // bits
+        WAVHDR[36] = 100 as u8; WAVHDR[37] = 97 as u8; WAVHDR[38] = 116 as u8; WAVHDR[39] = 97 as u8; // "data"
+        wavPut32(40, WAV_N * 2);
+        let f: IO.File;
+        if (f.open("ps1_spu_capture.wav", IO.MODE_WRITE)) {
+            f.writeBytes(WAVHDR as void*, 44 as u64);
+            f.writeBytes(WAVBUF as void*, (WAV_N * 2) as u64);
+            f.close();
+            Console.println("emu: wrote ps1_spu_capture.wav (10 s of raw SPU output)");
+        } else {
+            Console.println("emu: could not write ps1_spu_capture.wav");
+        }
+    }
+}
+
+// ---- debug: replaces the PS1 sound with a plain 441 Hz triangle wave on its way to OpenAL ----
+// The SPU capture is clean, so this separates the data path (staging, queueing) and the OpenAL device from the SPU:
+// a clean tone = data path fine; clicks / warble / dull tone = the fault is in audio_al.os or the OpenAL device / driver.
+let TONE_TEST: bool = false;      // set to false once the test is done
+let TONEBUF: i16[4096];
+let TONE_PH: int = 0;
+
+function toneFill(frames: int) => int {
+    let n: int = frames;
+    if (n > 2048) { n = 2048; }
+    for (let i: int = 0; i < n; i = i + 1) {
+        let pos: int = TONE_PH % 100;
+        let v: int = 0;
+        if (pos < 50) { v = pos * 320 - 8000; } else { v = (100 - pos) * 320 - 8000; }
+        TONEBUF[i * 2] = v as i16;
+        TONEBUF[i * 2 + 1] = v as i16;
+        TONE_PH = TONE_PH + 1;
+    }
+    return n;
+}
+
+// Writer thread for the PS1 Auto state (see ps1AutoState). Keeps running until the program quits and the last job is written.
+function asWriteJob() => void {
+    let t0: u64 = Time.monotonicNs();
+    let sp: Str.String;
+    statePath(AS_SLOT, 0, false, &sp);
+    let f: IO.File;
+    let ok: bool = false;
+    if (f.open(sp.cstr(), IO.MODE_WRITE)) {
+        f.writeBytes(PS1.ps1StatePtr() as void*, AS_SN as u64);
+        f.close();
+        ok = true;
+    }
+    if (ok) {
+        let tp: Str.String;
+        statePath(AS_SLOT, 0, true, &tp);
+        let g: IO.File;
+        if (g.open(tp.cstr(), IO.MODE_WRITE)) {
+            let pp: u8* = &PTHB[0];
+            g.writeBytes(pp as void*, 76800 as u64);
+            g.writeBytes(TSTAMP2 as void*, 4 as u64);
+            g.close();
+        }
+    }
+    AS_WRMS = ((Time.monotonicNs() - t0) / 1000000) as int;
+}
+
+function asWriter(arg: void*) => u32 {
+    let c: EmuCtx* = arg as EmuCtx*;
+    while (c.quit.load() == 0 || AS_BUSY != 0) {
+        if (AS_BUSY == 1) {
+            asWriteJob();
+            if (LOG_EMU && c.log.load() != 0) {
+                Console.print("emu: Auto state snapshot ");
+                Console.print(AS_SNAPMS);
+                Console.print(" ms on the emulation thread, files written in ");
+                Console.print(AS_WRMS);
+                Console.println(" ms on the writer thread");
+            }
+            AS_BUSY = 0;
+        } else {
+            Thr.sleepMs(10);
+        }
+    }
+    return 0;
 }
 
 function emuThread(arg: void*) => u32 {
@@ -1868,10 +2176,14 @@ function emuThread(arg: void*) => u32 {
     let frameS: double = 0.0167427;          // same frame time on both machines
     let psNs: u64 = 0;
     let psN: int = 0;
+    let psMaxNs: u64 = 0;                    // debug: slowest PS1 frame / longest loop gap in the last second
+    let dtMaxMs: int = 0;
     while (c.quit.load() == 0) {
         let now: u64 = Time.monotonicNs();
         let dt: double = ((now - last) as double) / 1000000000.0;
         last = now;
+        let dms: int = (dt * 1000.0) as int;
+        if (dms > dtMaxMs) { dtMaxMs = dms; }
         if (LOG_EMU && dt > 0.12 && c.log.load() != 0 && c.run.load() != 0) {
             Console.print("emu: thread starved by the OS for ");
             Console.print((dt * 1000.0) as int);
@@ -1898,16 +2210,31 @@ function emuThread(arg: void*) => u32 {
                 acc = 0.0;
             } else if (fast) {
                 todo = 6;
+                if (kind == 3) { todo = 4; }       // PS1 frames are about 7 ms: 4 per tick is roughly 3x speed
                 acc = 0.0;
             } else {
                 acc = acc + dt;
                 if (acc > 0.1) { acc = 0.1; }
-                while (acc >= frameS && todo < 4) {
-                    acc = acc - frameS;
+                // PS1: the SPU makes 735 frames per emulated frame, so one frame must last 735 / 44100 s (the shared 0.0167427 s
+                // delivered only 43897 of the 44100 frames/s). GB/GBA/GBC keep their own nominal frame time.
+                // All cores: the clock follows the sound queue level (target 2560 frames), so the audio device clock, the OS timer
+                // and thread jitter can never drain or overfill the queue. Speed changes by 3% at most; pitch is unchanged.
+                let frameEff: double = frameS;
+                if (kind == 3) { frameEff = 0.0166667; }
+                if (c.sndOk && !mute && SND_STATE == 0x1012) {
+                    let err: double = ((SND_LEVEL - 4096) as double) / 4096.0;
+                    if (err > 1.0) { err = 1.0; }
+                    if (err < -1.0) { err = -1.0; }
+                    frameEff = frameEff * (1.0 + 0.03 * err);
+                }
+                while (acc >= frameEff && todo < 4) {
+                    acc = acc - frameEff;
                     todo = todo + 1;
                 }
             }
-            if (kind == 3 && todo > 1) { todo = 1; }     // never pile up slow PS1 frames while holding the lock
+            // sound queue nearly dry: run a frame now instead of waiting for the clock (the core is faster than real time)
+            if (kind == 3 && todo == 0 && !paused && !fast && c.sndOk && !mute && SND_LEVEL < 2048) { todo = 1; }
+            if (kind == 3 && todo > 1 && !fast) { todo = 1; }     // never pile up slow PS1 frames while holding the lock
             let t0: u64 = Time.monotonicNs();
             c.em.lock();
             let t1: u64 = Time.monotonicNs();
@@ -1939,13 +2266,41 @@ function emuThread(arg: void*) => u32 {
                     if (kind == 3) {
                         let p0: u64 = Time.monotonicNs();
                         PS1.ps1Frame();
-                        psNs = psNs + (Time.monotonicNs() - p0);
+                        let fns: u64 = Time.monotonicNs() - p0;
+                        psNs = psNs + fns;
+                        if (fns > psMaxNs) { psMaxNs = fns; }
                         psN = psN + 1;
                         c.fm.lock();
                         psGrab();
                         c.fm.unlock();
                         if (psN >= 60) {
                             if (LOG_EMU && c.log.load() != 0) {
+                                Console.print("SNDDBG pushes="); Console.print(SND_PUSHES);
+                                Console.print(" offered="); Console.print(SND_OFFERED);
+                                Console.print(" accepted="); Console.print(SND_ACCEPTED);
+                                Console.print(" emptyQueue="); Console.print(SND_EMPTY);
+                                Console.print(" flushes="); Console.print(SND_FLUSHES);
+                                Console.print(" alState="); Console.print(SND_STATE);
+                                Console.print(" level="); Console.print(SND_LEVEL);
+                                Console.print(" plays="); Console.print(SND_PLAYS);
+                                Console.print(" alErrN="); Console.print(SND_ERRN);
+                                Console.print(" alErr="); Console.print(SND_ERR);
+                                Console.print(" errSite="); Console.print(SND_ESITE);
+                                Console.print(" uqErr="); Console.print(SND_EUQ);
+                                Console.print(" bufErr="); Console.print(SND_EBUF);
+                                Console.print(" qErr="); Console.print(SND_EQ);
+                                Console.print(" playErr="); Console.print(SND_EPL);
+                                Console.print(" direct="); Console.print(SND_ERRD);
+                                Console.print(" spat="); Console.print(SND_ERRS);
+                                Console.print(" sndOk="); if (c.sndOk) { Console.print("1"); } else { Console.print("0"); }
+                                Console.print(" mute="); if (mute) { Console.print("1"); } else { Console.print("0"); }
+                                Console.print(" fast="); if (fast) { Console.print("1"); } else { Console.print("0"); }
+                                Console.print(" paused="); if (paused) { Console.print("1"); } else { Console.print("0"); }
+                                Console.print(" spuN="); Console.print(PS1.spuAudioCount());
+                                Console.print("\n");
+                                Console.print("TIMEDBG maxFrameMs="); Console.print((psMaxNs / 1000000) as int);
+                                Console.print(" maxLoopMs="); Console.print(dtMaxMs);
+                                Console.print("\n");
                                 Console.print("ps1: average ms per frame ");
                                 Console.print((psNs / 60000000) as int);
                                 Console.print("   PC = ");
@@ -1953,6 +2308,8 @@ function emuThread(arg: void*) => u32 {
                             }
                             psNs = 0;
                             psN = 0;
+                            psMaxNs = 0;
+                            dtMaxMs = 0;
                         }
                     } else if (kind == 2) {
                         c.adv.runFrame(280896);          // 228 lines of 1232 clocks
@@ -1973,7 +2330,23 @@ function emuThread(arg: void*) => u32 {
                 if (fast && ffN > 0 && c.sndOk && !mute) { sndPush(c, FFB, ffN); }
                 let play: bool = c.sndOk && !mute && !paused && !fast;
                 if (kind == 3) {
-                    // no PS1 sound yet
+                    let np: int = PS1.spuAudioCount();
+                    if (np > 0) {
+                        if (WAV_CAP) { wavCapture(PS1.spuAudioPtr(), np); }
+                        if (TONE_TEST) {
+                            let tn: int = toneFill(np);
+                            if (play) { sndPush(c, TONEBUF, tn); }
+                        } else if (fast) {
+                            // fast-forward: every 4th stereo frame of the (up to 4) frames run this tick, played sped up
+                            if (c.sndOk && !mute && !paused) {
+                                let fn: int = decimate(PS1.spuAudioPtr(), np, 4, 0);
+                                if (fn > 0) { sndPush(c, FFB, fn); }
+                            }
+                        } else {
+                            if (play) { sndPush(c, PS1.spuAudioPtr(), np); }
+                        }
+                        PS1.spuAudioClear();
+                    }
                 } else if (kind == 2) {
                     let ga: int = c.adv.audioCount();
                     if (ga > 0) {
@@ -2002,7 +2375,10 @@ function emuThread(arg: void*) => u32 {
                 autoAcc = autoAcc + dt;
                 if (autoAcc >= 20.0) {
                     autoAcc = 0.0;
-                    if (G_RESUME != 0 && !paused) { saveStateFile(((c.slot.load()) as int), 0, kind, c.gb, c.adv); }
+                    if (G_RESUME != 0 && !paused) {
+                        if (kind == 3) { ps1AutoState(((c.slot.load()) as int), c.gb, c.adv); }
+                        else { saveStateFile(((c.slot.load()) as int), 0, kind, c.gb, c.adv); }
+                    }
                 }
             }
             c.em.unlock();
@@ -2446,6 +2822,9 @@ function main(argc: int, argv: char**) => int {
     let th: Thr.Thread;
     let thOk: bool = Thr.spawnThread(emuThread, (&ctx) as void*, &th);
     if (!thOk) { Console.println("Could not start the emulation thread"); }
+    let wth: Thr.Thread;
+    let wOk: bool = Thr.spawnThread(asWriter, (&ctx) as void*, &wth);
+    AS_OK = wOk;
     let screen: int = startScreen;           // 0 library, 1 game, 2 profiles
     let kind: int = 0;             // 0 none, 1 GB/GBC, 2 GBA
     let curSlot: int = -1;
@@ -2571,7 +2950,7 @@ function main(argc: int, argv: char**) => int {
                     gTools.removeAttr("hidden");
                     gSpc.setAttr("hidden", "hidden");
                     if (padOn) { padRow.removeAttr("hidden"); } else { padRow.setAttr("hidden", "hidden"); }
-                    if (kind == 3) { saveB.setAttr("hidden", "hidden"); } else { saveB.removeAttr("hidden"); }
+                    saveB.removeAttr("hidden");
                     if (kind >= 2) {
                         pLs.removeAttr("hidden");
                         pRs.removeAttr("hidden");
@@ -2596,7 +2975,7 @@ function main(argc: int, argv: char**) => int {
                             // the battery save file is the truth for cart RAM / flash: the Auto state can be up to 20 s older
                             if (kind == 2) {
                                 loadGbaSave(&adv, savePath.cstr());
-                            } else if (gb.battery && gb.ramBytes > 0) {
+                            } else if (kind == 1 && gb.battery && gb.ramBytes > 0) {
                                 let rp0: u8* = gb.ramPtr();
                                 for (let i: int = 0; i < gb.ramBytes; i = i + 1) { rp0[i] = SAVEBUF[i]; }
                             }
@@ -3191,7 +3570,7 @@ function main(argc: int, argv: char**) => int {
                     }
                     toastT = 3.0;
                 }
-                if (saveB.clicked && kind != 3) {
+                if (saveB.clicked) {
                     screen = 4;
                     stDirty = true;
                     gameScr.setAttr("hidden", "hidden");
@@ -3199,7 +3578,7 @@ function main(argc: int, argv: char**) => int {
                     gSpc.removeAttr("hidden");
                     stScr.removeAttr("hidden");
                 }
-                if (kind != 3 && win.keyPressed(BIND[11])) {
+                if (win.keyPressed(BIND[11])) {
                     ctx.em.lock();
                     let qs: bool = saveStateFile(curSlot, STSLOT, kind, &gb, &adv);
                     ctx.em.unlock();
@@ -3216,7 +3595,7 @@ function main(argc: int, argv: char**) => int {
                     }
                     toastT = 2.0;
                 }
-                if (kind != 3 && win.keyPressed(BIND[12])) {
+                if (win.keyPressed(BIND[12])) {
                     ctx.em.lock();
                     let lr: int = loadStateFile(curSlot, STSLOT, kind, &gb, &adv);
                     if (lr == 1) {
@@ -3421,6 +3800,7 @@ function main(argc: int, argv: char**) => int {
     ctx.run.store(0);
     ctx.quit.store(1);
     if (thOk) { th.join(); }
+    if (wOk) { wth.join(); }        // finishes a queued Auto state first
     if (kind != 0 && curSlot >= 0) {
         flushSave(&gb, &adv, kind, savePath.cstr(), true);
         if (G_RESUME != 0) { saveStateFile(curSlot, 0, kind, &gb, &adv); }

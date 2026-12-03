@@ -2,6 +2,7 @@
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/VariableAttributes.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
+#include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/WindowsAPILLVMResolver.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/AccessStatements.h>
@@ -21,15 +22,31 @@ static std::unordered_set<const llvm::Value*> volatileStorage;
 
 // generateCast is signless and always sign-extends. A u8/u16/u32 value widened into a wider
 // variable (`let x: int = A[0]`) must zero-extend or bytes >= 0x80 turn negative.
-static bool isUnsignedSource(const std::shared_ptr<Expression>& e) {
-    if (!e || !e->getType()) return false;
-    switch (e->getType()->getKind()) {
+static bool isUnsignedKind(const std::shared_ptr<Type>& t) {
+    if (!t) return false;
+    switch (t->getKind()) {
         case Kind::UInt8: case Kind::UInt16: case Kind::UInt32: case Kind::UInt64:
         case Kind::Size_t:
             return true;
         default:
             return false;
     }
+}
+
+// Looks through arithmetic: `BASE + 1` with BASE: u32 is unsigned even if the node itself is typed i32.
+static bool isUnsignedSource(const std::shared_ptr<Expression>& e) {
+    if (!e) return false;
+    if (isUnsignedKind(e->getType())) return true;
+    if (auto b = std::dynamic_pointer_cast<BinaryExpression>(e)) {
+        switch (b->op.getType()) {
+            case TokenTypes::Plus: case TokenTypes::Minus: case TokenTypes::Multiply:
+            case TokenTypes::Divide: case TokenTypes::Modulo:
+                return isUnsignedSource(b->left) || isUnsignedSource(b->right);
+            default:
+                return false;
+        }
+    }
+    return false;
 }
 
 // Where each global was first declared ("file:line"), for the duplicate-declaration error.

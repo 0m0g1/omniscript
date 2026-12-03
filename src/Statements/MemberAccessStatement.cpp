@@ -285,10 +285,15 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
                     if (!fnType || !fnType->isFunction()) continue;
 
                     // Express `this.<field>` as a MemberAccessExpression getter.
+                    // A function-typed field is stored as a pointer (llvm::FunctionType is unsized), so the getter must
+                    // load a pointer. Typing the access as the bare function type made codegen load a function type,
+                    // which aborts the engine (exit 0x80000003). The call below still uses fnType for the signature.
+                    std::shared_ptr<Type> loadType = fieldType;
+                    if (fieldType->isFunction()) loadType = Type::createPointerType(fieldType);
                     auto fieldAccess = std::make_shared<MemberAccessExpression>(
                         baseExpr, baseTypeName, resolvedObjectName, memberName,
-                        i, fieldType, nullptr);
-                    fieldAccess->type = fieldType;
+                        i, loadType, nullptr);
+                    fieldAccess->type = loadType;
                     fieldAccess->setSpan(this->getSpan());
 
                     // Express each argument.

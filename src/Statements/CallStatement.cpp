@@ -114,6 +114,17 @@ namespace {
 // Returns the address expression (typed T*), or nullptr when nothing needs wrapping: the parameter is not a
 // reference, or the argument already is a pointer / reference (`f(&b)` keeps working unchanged).
 // `arg` is the AST argument, `value` what it evaluated to.
+// Does an argument of type `arg` bind to the `T&` parameter `param`? A plain T, a T& or a T* all do.
+bool bindsToReferenceReferent(const std::shared_ptr<Type>& arg, const std::shared_ptr<Type>& param) {
+    if (!arg || !param || !param->isReference()) return false;
+    auto referent = param->getReferencedType();
+    if (!referent) return false;
+    std::shared_ptr<Type> a = arg;
+    if (a->isReference()) a = a->getReferencedType();
+    else if (a->isPointer()) a = a->getPointeeType();
+    return a && canonicalTypeSpelling(a->toString()) == canonicalTypeSpelling(referent->toString());
+}
+
 std::shared_ptr<Expression> bindToReferenceParameter(
     const std::shared_ptr<Statement>& arg,
     const std::shared_ptr<Expression>& value,
@@ -1065,7 +1076,8 @@ std::shared_ptr<Expression> Call::resolveOverload(
                     for (size_t i = 0; i < evaluated.size() && i < ps.size(); ++i) {
                         if (ps[i]->isVariadic) break;
                         if (!evaluated[i] || !evaluated[i]->getType() || !ps[i]->getType()) continue;
-                        if (!isSameOrCastableToAliased(evaluated[i]->getType(), ps[i]->getType())) return false;
+                        if (!bindsToReferenceReferent(evaluated[i]->getType(), ps[i]->getType()) &&
+                            !isSameOrCastableToAliased(evaluated[i]->getType(), ps[i]->getType())) return false;
                     }
                     return true;
                 };
@@ -1241,6 +1253,7 @@ void Call::coerceArgumentTypes(const std::vector<std::shared_ptr<FunctionInputEx
         }
         
         if (matchingArg) {
+            if (param->getType() && param->getType()->isReference()) continue;   // T& takes the address later
             if (auto typedArg = std::dynamic_pointer_cast<TypedStatement>(matchingArg)) {
                 DEBUG_LOG("Coercing matching arg's type");
                 typedArg->setType(param->getType());
@@ -1373,7 +1386,7 @@ bool Call::processNamedArguments(
             
             auto param = parameters[paramIndex];
             if (auto typed = std::dynamic_pointer_cast<TypedStatement>(namedArg->value)) {
-                typed->setType(param->getType());
+                if (!param->getType()->isReference()) typed->setType(param->getType());
                 DEBUG_LOG("[Call] Set type for named argument '" + paramName + "' to '" + param->getType()->toString() + "'.");
             }
             
@@ -1728,14 +1741,7 @@ bool Call::processRegularPositionalArgument(
 
     // `T&` parameter: a plain T value is accepted (its address is taken below). Only an exactly matching
     // referent type is added here, so existing conversions behave as before.
-    bool bindsToReferent = false;
-    if (param->getType() && param->getType()->isReference() && value->getType() &&
-        !value->getType()->isPointer() && !value->getType()->isReference()) {
-        if (auto referent = param->getType()->getReferencedType()) {
-            bindsToReferent = canonicalTypeSpelling(value->getType()->toString()) ==
-                              canonicalTypeSpelling(referent->toString());
-        }
-    }
+    const bool bindsToReferent = bindsToReferenceReferent(value->getType(), param->getType());
 
     // Check type compatibility
     if (!bindsToReferent && !isSameOrCastableToAliased(value->getType(), param->getType())) {
@@ -2065,7 +2071,8 @@ bool Call::matchArgumentsToParameters(
                                matchingArg->defaultValue->getType() : 
                                matchingArg->defaultValue->getRootType());
         
-        if (!isSameOrCastableToAliased(matchingArgType, param->getType())) {
+        if (!bindsToReferenceReferent(matchingArgType, param->getType()) &&
+            !isSameOrCastableToAliased(matchingArgType, param->getType())) {
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"
                 "1. Check type requirements\n"

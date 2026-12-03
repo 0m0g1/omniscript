@@ -23,6 +23,10 @@
 
 namespace Omniscript {
 
+// Defined in AssignmentsAndGetterStatements.cpp: records where a variable is declared so a use that comes
+// before the declaration can be reported as "declare it first" instead of "not declared".
+void noteVariableDeclaration(const std::string& name, const FileSpan& at);
+
 // The lexer stores integer literals in the token's variant value, not as text (getValue() is empty for
 // them), the same way ParseTypes.cpp reads array sizes. Returns the number as text, or the token text.
 static std::string integerTokenText(const Token& tok) {
@@ -111,6 +115,8 @@ std::shared_ptr<Statement> Parser::parseAssignment(parameterType paramTypes) {
         return nullptr;
     }
     variableName = currentToken.getValue();
+    noteVariableDeclaration(variableName, FileSpan(currentToken.getLine(), currentToken.getColumn(),
+                                                   currentToken.getLine(), currentToken.getColumn(), currentToken.getFilePath()));
     eat(TokenTypes::Identifier);
 
     if (currentToken.getType() == TokenTypes::Colon) {
@@ -283,6 +289,10 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                 return nullptr;
             }
             variableName = currentToken.getValue();
+            if (startToken.getType() == TokenTypes::Let || startToken.getType() == TokenTypes::Const) {
+                noteVariableDeclaration(variableName, FileSpan(currentToken.getLine(), currentToken.getColumn(),
+                                                               currentToken.getLine(), currentToken.getColumn(), currentToken.getFilePath()));
+            }
             eat(TokenTypes::Identifier);
 
             std::vector<std::string> dataTypes;

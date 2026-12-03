@@ -1,8 +1,12 @@
 // ps1/ps1_timers.os  root counters 0..2 (0x1F801100 + 0x10*n: +0 value, +4 mode, +8 target)
 // Must come AFTER ps1_gpu.os (uses dotDiv()).
 // Clock sources: T0 sysclk | dotclk, T1 sysclk | hblank, T2 sysclk | sysclk/8.
-// Sync modes are only honoured for timer 2 (stop counter). timerAdv(cycles) is called in batches from ps1Devices().
+// Sync modes: timer 0 gates on hblank, timer 1 on vblank, timer 2 stops the counter. timerAdv(cycles) is called in batches from ps1Devices()
+// and splits each batch at hblank / line / vblank boundaries (TLPH = cycles into line, TLLN = line 0..262).
 
+let TIMER_REL: i64[3];          // sync mode 3: first blank edge seen, now free-running
+let TLPH: i64 = 0;
+let TLLN: i64 = 0;
 let TIMER_VAL: i64[3];
 let TIMER_MODE: i64[3];
 let TIMER_TARGET: i64[3];
@@ -16,7 +20,10 @@ function timerReset() => void {
         TIMER_TARGET[i] = 0;
         TIMER_IRQ_HELD[i] = 0;
         TIMER_FRAC[i] = 0;
+        TIMER_REL[i] = 0;
     }
+    TLPH = 0;
+    TLLN = 0;
 }
 
 function timerRead(n: int, reg: int) => i64 {
@@ -37,6 +44,7 @@ function timerWrite(n: int, reg: int, v: i64) => void {
         TIMER_VAL[n] = 0;
         TIMER_IRQ_HELD[n] = 0;
         TIMER_FRAC[n] = 0;
+        TIMER_REL[n] = 0;
     } else if (reg == 2) { TIMER_TARGET[n] = v & 0xFFFF; }
 }
 
@@ -79,8 +87,8 @@ function timerCount(n: int, ticks: i64) => void {
     }
 }
 
-// cyc = CPU cycles elapsed (33.8688 MHz)
-function timerAdv(cyc: i64) => void {
+// One run of cycles with constant hblank / vblank state.
+function timerSeg(cyc: i64, inHb: bool, inVb: bool) => void {
     for (let n: int = 0; n < 3; n = n + 1) {
         let m: i64 = TIMER_MODE[n];
         let src: i64 = (m >> 8) & 3;
@@ -104,10 +112,57 @@ function timerAdv(cyc: i64) => void {
                 ticks = TIMER_FRAC[n] >> 3;
                 TIMER_FRAC[n] = TIMER_FRAC[n] & 7;
             }
+            let sm2: i64 = (m >> 1) & 3;
+            if ((m & 1) != 0 && (sm2 == 0 || sm2 == 3)) { ticks = 0; }
+        }
+        if (n < 2 && (m & 1) != 0) {
+            let blk: bool = inHb;
+            if (n == 1) { blk = inVb; }
             let sm: i64 = (m >> 1) & 3;
-            if ((m & 1) != 0 && (sm == 0 || sm == 3)) { ticks = 0; }
+            let ok: bool = false;
+            if (sm == 0) { ok = !blk; }
+            else if (sm == 1) { ok = true; }
+            else if (sm == 2) { ok = blk; }
+            else if (TIMER_REL[n] != 0) { ok = true; }
+            if (!ok) { ticks = 0; }
         }
         if (ticks > 0) { timerCount(n, ticks); }
+    }
+}
+
+// Blank-start edge for timer n (0 = hblank, 1 = vblank).
+function timerEdge(n: int) => void {
+    let m: i64 = TIMER_MODE[n];
+    if ((m & 1) == 0) { return; }
+    let sm: i64 = (m >> 1) & 3;
+    if (sm == 1 || sm == 2) { TIMER_VAL[n] = 0; }
+    else if (sm == 3) { TIMER_REL[n] = 1; }
+}
+
+// cyc = CPU cycles elapsed (33.8688 MHz); split at hblank / line / vblank boundaries
+function timerAdv(cyc: i64) => void {
+    let hbStart: i64 = 1629;
+    if (HRES2 != 0) { hbStart = 1639; }
+    let left: i64 = cyc;
+    while (left > 0) {
+        let inHb: bool = false;
+        if (TLPH >= hbStart) { inHb = true; }
+        let inVb: bool = false;
+        if (TLLN >= 240) { inVb = true; }
+        let bound: i64 = 2146;
+        if (!inHb) { bound = hbStart; }
+        let step: i64 = bound - TLPH;
+        if (step > left) { step = left; }
+        timerSeg(step, inHb, inVb);
+        TLPH = TLPH + step;
+        left = left - step;
+        if (TLPH == hbStart) { timerEdge(0); }
+        if (TLPH >= 2146) {
+            TLPH = 0;
+            TLLN = TLLN + 1;
+            if (TLLN >= 263) { TLLN = 0; }
+            if (TLLN == 240) { timerEdge(1); }
+        }
     }
 }
 

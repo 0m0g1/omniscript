@@ -1,3 +1,5 @@
+#include <unordered_map>
+#include <vector>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AccessStatements.h>
@@ -20,6 +22,51 @@
 namespace Omniscript {
 
 std::string canonicalTypeName(const std::string& name);   // defined elsewhere (see CallStatement.cpp)
+
+// ---- "used before declared" detection ----------------------------------------------------------------
+// Expression passes run top to bottom, so when a name is looked up its LATER declaration has not been
+// expressed yet and is invisible to the symbol table. The parser therefore reports every `let`/`const`
+// declaration here as it parses it; GetVariable / AssignVariable use the list to tell "declared further
+// down" apart from "never declared".
+namespace {
+struct DeclarationSite { std::string filePath; size_t line; size_t col; };
+std::unordered_map<std::string, std::vector<DeclarationSite>>& declarationSites() {
+    static std::unordered_map<std::string, std::vector<DeclarationSite>> sites;
+    return sites;
+}
+
+// The first declaration of `name` in the same file that comes after the use at `use`, if any.
+const DeclarationSite* declaredAfter(const std::string& name, const FileSpan& use) {
+    auto it = declarationSites().find(name);
+    if (it == declarationSites().end()) return nullptr;
+    const DeclarationSite* best = nullptr;
+    for (const auto& d : it->second) {
+        if (d.filePath != use.start.filePath) continue;
+        const bool after = d.line > (size_t)use.start.line ||
+                           (d.line == (size_t)use.start.line && d.col > (size_t)use.start.col);
+        if (!after) continue;
+        if (!best || d.line < best->line || (d.line == best->line && d.col < best->col)) best = &d;
+    }
+    return best;
+}
+
+std::string declaredLaterMessage(const std::string& name, const DeclarationSite& d) {
+    return "Variable '" + name + "' is used before it is declared (it is declared later, at line " +
+           std::to_string(d.line) + ")";
+}
+std::string declaredLaterSuggestion(const std::string& name, const DeclarationSite& d) {
+    return "To resolve this:\n"
+           "1. Declare '" + name + "' first (move the declaration from line " + std::to_string(d.line) +
+           " above this use)\n"
+           "2. Variables must be declared before they are used";
+}
+} // namespace
+
+// Called by the parser for every variable/constant declaration it parses.
+void noteVariableDeclaration(const std::string& name, const FileSpan& at) {
+    if (name.empty()) return;
+    declarationSites()[name].push_back({at.start.filePath, (size_t)at.start.line, (size_t)at.start.col});
+}
 
 std::shared_ptr<Expression> AddressOf::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
@@ -227,6 +274,11 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     }
 
     if (!expr) {
+        if (const DeclarationSite* later = declaredAfter(name, getSpan())) {
+            console.reportError(Console::TYPE_ERROR, declaredLaterMessage(name, *later),
+                                declaredLaterSuggestion(name, *later), getSpan());
+            return nullptr;
+        }
         std::string suggestion = "To resolve this:\n"
                                "1. Check spelling of '" + name + "'\n"
                                "2. Verify symbol is declared\n"
@@ -474,6 +526,10 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     };
 
     if (isReassign && !scope->exists(variable)) {
+        if (const DeclarationSite* later = declaredAfter(variable, getSpan())) {
+            console.reportError(Console::TYPE_ERROR, declaredLaterMessage(variable, *later),
+                                declaredLaterSuggestion(variable, *later), getSpan());
+        } else {
         std::string suggestion = "To resolve this:\n"
                                "1. Check variable spelling\n"
                                "2. Declare variable before reassignment\n"
@@ -484,6 +540,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             suggestion,
             getSpan()
         );
+        }
     }
 
     if (value) {
@@ -619,7 +676,27 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         // declared-type path rebinds (`JsonValue*` vs `Json.JsonValue*`); without this a later `v.s` cannot
         // resolve the pointee as a user-defined type.
         rebindUserTypeName(result->getType(), scope);
-        type = result->getType();
+        // An enum-typed value is its underlying integer: `let tmp = <enum var>` (the switch desugaring) must not
+        // keep the enum's name as its type.
+        bool enumHandled = false;
+        if (result->getType()) {
+            if (auto enumExpr = std::dynamic_pointer_cast<EnumExpression>(scope->get(result->getType()->getName()))) {
+                if (enumExpr->underlyingType) {
+                    auto cast = std::make_shared<CastExpression>(result, enumExpr->underlyingType);
+                    cast->setSpan(this->getSpan());
+                    result = cast;
+                    enumHandled = true;
+                }
+            }
+        }
+        // An enum-typed FUNCTION PARAMETER reports its type as "type", so the name lookup above misses it.
+        // Re-express the variable through ASTCast to int: the same path as `switch (o as int)`, which works.
+        if (!enumHandled && std::dynamic_pointer_cast<GetVariable>(value) &&
+            result->getType() && result->getType()->toString() == "type") {
+            auto asInt = std::make_shared<ASTCast>(value, Type::createPrimitiveType(Kind::Int32));
+            asInt->setSpan(this->getSpan());
+            if (auto recast = asInt->express(scope)) result = recast;
+        }
     }
 
     if (isReassign) {

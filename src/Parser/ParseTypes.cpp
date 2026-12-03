@@ -710,20 +710,25 @@ std::vector<std::string> Parser::parseType() {
             currentToken.getType() == TokenTypes::BitwiseAnd ||
             currentToken.getType() == TokenTypes::QuestionMark) {
 
-        // `x as float * scale`: a pointer suffix is never directly followed by an operand, so a '*'
-        // followed by one is a multiplication. Leave it unconsumed for the expression parser.
-        // (`**` is still read as two pointers.)
-        if (currentToken.getType() == TokenTypes::Multiply) {
+        // `x as float * scale` / `x as i64 & 1`: a pointer/reference suffix is never directly followed by
+        // an operand, so a '*' or '&' followed by one is a binary operator. Leave it unconsumed for the
+        // expression parser. (`**` is still read as two pointers.)
+        if (currentToken.getType() == TokenTypes::Multiply ||
+            currentToken.getType() == TokenTypes::BitwiseAnd) {
+            auto startsOperand = [](TokenTypes t) {
+                return t == TokenTypes::Identifier || t == TokenTypes::IntegerLiteral ||
+                       t == TokenTypes::HexLiteral || t == TokenTypes::BinaryLiteral ||
+                       t == TokenTypes::OctalLiteral || t == TokenTypes::FloatLiteral ||
+                       t == TokenTypes::LeftParen || t == TokenTypes::Minus ||
+                       t == TokenTypes::LogicalNot || t == TokenTypes::Tilde;
+            };
             TokenTypes next = lexer.peekToken(1).getType();
-            if (next == TokenTypes::Identifier || next == TokenTypes::IntegerLiteral ||
-                next == TokenTypes::FloatLiteral || next == TokenTypes::LeftParen ||
-                next == TokenTypes::Minus || next == TokenTypes::LogicalNot ||
-                next == TokenTypes::Tilde) {
+            if (startsOperand(next)) {
                 break;
             }
             // `x as float * &z`: `*&` followed by an operand is multiply + address-of. A real `T*&`
             // type is never directly followed by an operand, so this is unambiguous.
-            if (next == TokenTypes::BitwiseAnd) {
+            if (currentToken.getType() == TokenTypes::Multiply && next == TokenTypes::BitwiseAnd) {
                 TokenTypes after = lexer.peekToken(2).getType();
                 if (after == TokenTypes::Identifier || after == TokenTypes::LeftParen) {
                     break;

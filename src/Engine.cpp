@@ -951,7 +951,7 @@ Engine::run(const Config& config) noexcept {
     } catch (const Console::FatalDiagnostic& e) {   // only thrown in watch mode (see Console::setThrowOnFatal)
         currentStats_.result = ParseResult::ConfigurationError;
         return std::unexpected(std::string("Fatal diagnostic: ") + e.what());
-    } catch (const std::exception& e) {              
+    } catch (const std::exception& e) {              // the JIT backend throws std::runtime_error on failure
         currentStats_.result = ParseResult::ConfigurationError;
         error::globalErrorCollector.addError(error::Severity::Error, e.what(), "Execution");
         return std::unexpected(std::string("Compilation/execution failed: ") + e.what());
@@ -1328,7 +1328,7 @@ std::string runUefiInQemu(const Config& config) {
     std::string cmd = "\"" + qemu.string() + "\""
         " -drive \"if=pflash,format=raw,readonly=on,file=" + ovmf.string() + "\""
         " -drive \"format=raw,file=fat:rw:" + esp.string() + "\""
-        " -net none -m 128";
+        " -net none -m 128 -serial stdio";   // COM1 output (Serial.os) appears in this console
     console.log("Booting in QEMU (close its window to stop): " + esp.string());
     DEBUG_LOG("QEMU command: " + cmd);
 #ifdef _WIN32

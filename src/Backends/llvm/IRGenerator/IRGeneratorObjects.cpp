@@ -477,6 +477,12 @@ llvm::Value* IRGenerator::generateCast(llvm::Value* src, llvm::Type* destType, b
         return Builder->CreateBitCast(src, funcPtrType, "void_to_func_ptrcast");
     }
 
+    // Cast from an integer (e.g. an address read from a firmware table) to a function pointer type.
+    // Function pointers are opaque `ptr` values, so this is an inttoptr to the unqualified pointer type.
+    if (srcType->isIntegerTy() && destType->isFunctionTy()) {
+        return Builder->CreateIntToPtr(src, llvm::PointerType::getUnqual(*Context), "int_to_func_ptr");
+    }
+
     // Cast from function pointer to void*
     if (srcType->isFunctionTy() && destType->isPointerTy()) {
         llvm::PointerType* srcPtrType = llvm::PointerType::getUnqual(*Context);

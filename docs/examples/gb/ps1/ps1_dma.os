@@ -23,18 +23,18 @@ let DMA1REM: i64 = 0;            // words remaining in the currently armed DMA1 
 // Always-on ring of the last 64 DMA / MDEC events (freeze report). t: 1 transfer start (a=channel b=madr d=words)
 // 2 MDEC-out armed but decoder empty | 3 pending MDEC-out started by the poll | 4 pending MDEC-out force-completed (UNSTUCK)
 // 5 DMA IRQ3 raised (a=DICR) | 6 DICR written (a=value) | 7 transfer end (a=channel b=madr). nmb/st = MDEC macroblocks / state, fr = frame.
-let DE_T: int[64];
-let DE_A: int[64];
-let DE_B: int[64];
-let DE_D: int[64];
-let DE_M: int[64];
-let DE_S: int[64];
-let DE_F: int[64];
+let DE_T: int[256];
+let DE_A: int[256];
+let DE_B: int[256];
+let DE_D: int[256];
+let DE_M: int[256];
+let DE_S: int[256];
+let DE_F: int[256];
 let DE_N: int = 0;
 let DE_FR: int = 0;
 
 function deEv(t: int, a: int, b: int, d: int) => void {
-    let i: int = DE_N & 63;
+    let i: int = DE_N & 255;
     DE_T[i] = t;
     DE_A[i] = a;
     DE_B[i] = b;
@@ -48,9 +48,9 @@ function deEv(t: int, a: int, b: int, d: int) => void {
 function deDump() => void {
     Console.print("DMA/MDEC event ring (oldest first; total events "); printHex(DE_N as i64); Console.print(")\n");
     let n: int = DE_N;
-    if (n > 64) { n = 64; }
+    if (n > 256) { n = 256; }
     for (let k: int = 0; k < n; k = k + 1) {
-        let i: int = (DE_N - n + k) & 63;
+        let i: int = (DE_N - n + k) & 255;
         Console.print("de t="); printHex(DE_T[i] as i64);
         Console.print(" a="); printHex(DE_A[i] as i64);
         Console.print(" b="); printHex(DE_B[i] as i64);
@@ -182,6 +182,7 @@ function dmaRun(n: int) => void {
 }
 
 let DMA1WAIT: int = 0;
+let DMA1_UNST_FRAMES: int = 1;   // frames a starved MDEC-out DMA waits before force-complete (was 5; must be < CD hold timeout of 2.6 frames)
 
 function dma1Step() => void {
     if (!DMA1PEND || DMA1REM <= 0) { return; }
@@ -238,6 +239,7 @@ function dmaWrite(a: i64, v: i64) => void {
                     if (!mdecOutReady()) { deEv(2, 1, DMAM[1] as int, DMA1REM as int); mdecLog("dma1 pending", 0, 0); }
                     dma1Step();
                 } else {
+                    if (n == 0) { deEv(1, 0, (DMAM[0] & 0x1FFFFC) as int, dmaWords(0) as int); }
                     dmaRun(n);
                 }
             }
@@ -252,13 +254,21 @@ function dmaMdecPoll() => void {
     }
 }
 
-// once per frame: an MDEC-out transfer that has waited for decoder data for 5 frames never gets it (the frame ran dry, the decoder is idle).
+// once per frame: an MDEC-out transfer that has waited for decoder data for DMA1_UNST_FRAMES frames never gets it (the frame ran dry, the decoder is idle).
 // Complete it (the missing words read as 0 = black) so the game does not wait forever for the DMA1 interrupt.
 function dmaMdecFrame() => void {
+    if ((DE_FR % 60) == 0 && DE_FR < 1800) {
+        Console.print("PCSAMPLE fr="); printHex(DE_FR as i64);
+        Console.print(" pc="); printHex(PCUR);
+        Console.print(" istat="); printHex(ISTAT);
+        Console.print(" imask="); printHex(IMASK);
+        Console.print("\n");
+    }
+
     DE_FR = DE_FR + 1;
     if (DMA1PEND) {
         DMA1WAIT = DMA1WAIT + 1;
-        if (DMA1WAIT >= 5) {
+        if (DMA1WAIT >= DMA1_UNST_FRAMES) {
             DMA_UNST = DMA_UNST + 1;
             deEv(4, 1, DMA1REM as int, 0);
             mdecLog("dma1 UNSTUCK (no data came)", MDEC_ST as i64, DMA1REM);

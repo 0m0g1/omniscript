@@ -394,6 +394,25 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
         }
     }
 
+    // Pointer arithmetic with a known result type (`let q: u8* = p + 2;`, `p = p + 1;`): the offset is an integer
+    // index (i64), not the pointer type, so keep it out of the "operand compatible with result type" check below.
+    bool skipRightCheck = false;
+    if (type && type->isPointer() && (op.getType() == TokenTypes::Plus || op.getType() == TokenTypes::Minus) &&
+        leftType && leftType->isPointer() && !std::dynamic_pointer_cast<Literal>(left)) {
+        auto indexType = Type::createPrimitiveType(Kind::Int64);
+        if (std::dynamic_pointer_cast<Literal>(right)) {
+            rightType = indexType;
+            if (rightTyped) rightTyped->setType(indexType);
+            skipRightCheck = true;
+        } else if (!rightType->isPointer() && !rightType->isFloat() && !rightType->isNull() && !rightType->isNullable()) {
+            if (!Type::isSame(rightType, indexType)) {
+                right = std::make_shared<ASTCast>(right, indexType);
+                rightType = indexType;
+            }
+            skipRightCheck = true;
+        }
+    }
+
     if (type) {
         if (!op.isComparisonOperator()) {
             if (Type::isSameOrCastableTo(leftType, type)) {
@@ -427,7 +446,9 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 );
             }
     
-            if (Type::isSameOrCastableTo(rightType, type)) {
+            if (skipRightCheck) {
+                // pointer offset: already an i64 index
+            } else if (Type::isSameOrCastableTo(rightType, type)) {
                 if (auto rightLiteral = std::dynamic_pointer_cast<Literal>(right)) {
                     rightType = type;
                     if (rightTyped) rightTyped->setType(type);
@@ -561,7 +582,35 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
             const bool isShift = op.getType() == TokenTypes::ShiftLeft || op.getType() == TokenTypes::ShiftRight;
             const bool leftIsLit = std::dynamic_pointer_cast<Literal>(left) != nullptr;
             const bool rightIsLit = std::dynamic_pointer_cast<Literal>(right) != nullptr;
-            if (leftIsLit && rightIsLit) {
+            // Pointer arithmetic: `p + n`, `p - n`, `n + p` (exactly one side a pointer). The integer side must stay an
+            // integer (i64 index); typing it as the pointer made `p + 2` fail with "The specified type is '* UInt8' but
+            // '2' is an integer". The result is the pointer type; IRGenerator emits the scaled GEP.
+            const bool leftPtrT = leftType->isPointer();
+            const bool rightPtrT = rightType->isPointer();
+            const bool addSubOp = op.getType() == TokenTypes::Plus || op.getType() == TokenTypes::Minus;
+            auto notIndexable = [](const std::shared_ptr<Type>& t) {
+                return !t || t->isFloat() || t->isNull() || t->isNullable();
+            };
+            const bool ptrArith = addSubOp && (leftPtrT != rightPtrT) &&
+                                  !(rightPtrT && op.getType() == TokenTypes::Minus) &&   // `n - p` is not defined
+                                  !notIndexable(leftPtrT ? rightType : leftType);
+            if (ptrArith) {
+                auto indexType = Type::createPrimitiveType(Kind::Int64);
+                type = leftPtrT ? leftType : rightType;
+                if (leftPtrT) {
+                    if (rightIsLit) {
+                        if (rightTyped) rightTyped->setType(indexType);
+                    } else if (!Type::isSame(rightType, indexType)) {
+                        right = std::make_shared<ASTCast>(right, indexType);
+                    }
+                } else {
+                    if (leftIsLit) {
+                        if (leftTyped) leftTyped->setType(indexType);
+                    } else if (!Type::isSame(leftType, indexType)) {
+                        left = std::make_shared<ASTCast>(left, indexType);
+                    }
+                }
+            } else             if (leftIsLit && rightIsLit) {
                 // Two untyped literals: give BOTH the same concrete type. rootType can be a narrow
                 // smallest-fit type (e.g. Int8), which made `64 * 64` wrap to 0 in 8 bits.
                 // Float literals: leftType is the left literal's smallest-fit rootType, which for 0.0 or

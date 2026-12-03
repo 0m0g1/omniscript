@@ -1,15 +1,15 @@
 ﻿===== t01a_ginit_widen.os =====
 (exit 0)
-global i64 = int const + 4 FAIL got 0 want 260
+global i64 = int const + 4 ok
 ===== t01b_ginit_cast.os =====
 (exit 0)
-global i64 = (BASE + 4) as i64 FAIL got 0 want 260
+global i64 = (BASE + 4) as i64 ok
 ===== t01c_ginit_u32.os =====
 (exit 0)
-global i64 = u32 const + 1 FAIL got 0 want 2147483649
+global i64 = u32 const + 1 ok
 ===== t01d_ginit_float.os =====
 (exit 0)
-global f64 = int const + 4 FAIL got 0 want 260
+global f64 = int const + 4 ok
 ===== t01e_local_widen.os =====
 (exit 0)
 local i64 = int var ok
@@ -17,14 +17,77 @@ local f64 = int var ok
 local i64 = negative int var ok
 ===== t02a_switch_enum.os =====
 (exit 1)
-type error: Incompatible comparison types: 'GetVariable:__sw1' (type) vs 'Get: ObjectMember(GetVariable:Op).Add' (Int32)
+type error: User type 'type' is not registered in the active scope
+help: Declare the type before using it in a function signature or variable
+type error: Cannot create function 'pick(Op)': unresolved type for parameter 'o'
+type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:18:35
+  17 | function main() => int {
+  18 |     check("switch enum Add", pick(Op.Add), 1);
+     |                                   ^
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
 help: To resolve this:
-1. Check comparison operand types
-2. Add explicit casts if needed
-3. Verify type compatibility
-4. Left type: type
-5. Right type: Int32
-runtime error: Failed to evaluate if condition 1
+1. Check type requirements
+2. Available conversions:
+ - Explicit cast: `(type)value`
+ - Conversion method: `value.to_type()`
+3. Verify source type implements required traits
+type error: No matching overload found for 'pick'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:18:30-41
+  17 | function main() => int {
+  18 |     check("switch enum Add", pick(Op.Add), 1);
+     |                              ^^^^^^^^^^^
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
+help: To resolve this:
+1. Check function signature for 'pick'
+2. Verify parameter types match
+3. Ensure correct argument count
+type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:19:35
+  18 |     check("switch enum Add", pick(Op.Add), 1);
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
+     |                                   ^
+  20 |     check("switch enum Mul", pick(Op.Mul), 3);
+help: To resolve this:
+1. Check type requirements
+2. Available conversions:
+ - Explicit cast: `(type)value`
+ - Conversion method: `value.to_type()`
+3. Verify source type implements required traits
+type error: No matching overload found for 'pick'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:19:30-41
+  18 |     check("switch enum Add", pick(Op.Add), 1);
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
+     |                              ^^^^^^^^^^^
+  20 |     check("switch enum Mul", pick(Op.Mul), 3);
+help: To resolve this:
+1. Check function signature for 'pick'
+2. Verify parameter types match
+3. Ensure correct argument count
+type error: Cannot bind argument of type 'Int8' to parameter 'o'; expected 'type'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:20:35
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
+  20 |     check("switch enum Mul", pick(Op.Mul), 3);
+     |                                   ^
+  21 |     return 0;
+help: To resolve this:
+1. Check type requirements
+2. Available conversions:
+ - Explicit cast: `(type)value`
+ - Conversion method: `value.to_type()`
+3. Verify source type implements required traits
+type error: No matching overload found for 'pick'
+  --> docs\examples\probes\round3\t02a_switch_enum.os:20:30-41
+  19 |     check("switch enum Sub", pick(Op.Sub), 2);
+  20 |     check("switch enum Mul", pick(Op.Mul), 3);
+     |                              ^^^^^^^^^^^
+  21 |     return 0;
+help: To resolve this:
+1. Check function signature for 'pick'
+2. Verify parameter types match
+3. Ensure correct argument count
+semantic error: Function not found in module during body generation: pick(Op)
+Not executing: 9 error(s) reported during IR generation
 ===== t02b_switch_enum_asint.os =====
 (exit 0)
 switch (o as int) with enum labels ok
@@ -38,41 +101,11 @@ explicit value Code.B ok
 (exit 0)
 switch const labels ok
 ===== t03a_ptr_add_noannot.os =====
-(exit 1)
-type error: The specified type is '* UInt8' but '2' is an integer
-  --> docs\examples\probes\round3\t03a_ptr_add_noannot.os:11:17-18
-  10 |     let p: u8* = B;
-  11 |     let q = p + 2;
-     |                 ^
-  12 |     check("p + 2 (no annotation)", q[0] as i64, 0x34);
-help: To resolve this:
-1. Ensure type '* UInt8' is compatible with integer values
-2. Check for valid integer type casts
-3. Verify type annotations
-runtime error: Right operand evaluated to null
-  --> docs\examples\probes\round3\t03a_ptr_add_noannot.os:11:17-18
-  10 |     let p: u8* = B;
-  11 |     let q = p + 2;
-     |                 ^
-  12 |     check("p + 2 (no annotation)", q[0] as i64, 0x34);
+(exit 0)
+p + 2 (no annotation) ok
 ===== t03b_ptr_add_annot.os =====
-(exit 1)
-type error: The specified type is '* UInt8' but '2' is an integer
-  --> docs\examples\probes\round3\t03b_ptr_add_annot.os:11:22-23
-  10 |     let p: u8* = B;
-  11 |     let q: u8* = p + 2;
-     |                      ^
-  12 |     check("p + 2 (annotated)", q[0] as i64, 0x34);
-help: To resolve this:
-1. Ensure type '* UInt8' is compatible with integer values
-2. Check for valid integer type casts
-3. Verify type annotations
-runtime error: Right operand evaluated to null
-  --> docs\examples\probes\round3\t03b_ptr_add_annot.os:11:22-23
-  10 |     let p: u8* = B;
-  11 |     let q: u8* = p + 2;
-     |                      ^
-  12 |     check("p + 2 (annotated)", q[0] as i64, 0x34);
+(exit 0)
+p + 2 (annotated) ok
 ===== t03c_ptr_cast_workaround.os =====
 (exit 0)
 (p as u64 + 2) as u8* ok
@@ -88,23 +121,9 @@ q - p ok
 (exit 0)
 B as u32* ok
 ===== t03g_ptr_add_compound.os =====
-(exit 1)
-type error: The specified type is '* UInt8' but '1' is an integer
-  --> docs\examples\probes\round3\t03g_ptr_add_compound.os:11:13-14
-  10 |     let p: u8* = B;
-  11 |     p = p + 1;
-     |             ^
-  12 |     check("p = p + 1", (*p) as i64, 2);
-help: To resolve this:
-1. Ensure type '* UInt8' is compatible with integer values
-2. Check for valid integer type casts
-3. Verify type annotations
-runtime error: Right operand evaluated to null
-  --> docs\examples\probes\round3\t03g_ptr_add_compound.os:11:13-14
-  10 |     let p: u8* = B;
-  11 |     p = p + 1;
-     |             ^
-  12 |     check("p = p + 1", (*p) as i64, 2);
+(exit 0)
+p = p + 1 ok
+u32* + 1 scales by 4 (B[4]) ok
 ===== t04a_nested_capture.os =====
 (exit 1)
 runtime error: Variable 'base' not found in scope
@@ -112,51 +131,17 @@ runtime error: Variable 'base' not found in scope
 (exit 0)
 nested fn, param instead of capture ok
 ===== t05a_ref_arg_byvalue.os =====
-(exit 1)
-type error: Unsupported cast from '%Buf = type { i32 }' to 'ptr'
-type error: Argument 0 type mismatch
-semantic error: Call to 'f(&Buf)' failed in '__main': Call: f(&Buf)
-  --> docs\examples\probes\round3\t05a_ref_arg_byvalue.os:11:29-34
-  10 |     let b: Buf;
-  11 |     check("T& param, f(b)", f(b) as i64, 3);
-     |                             ^^^^^
-  12 |     return 0;
-semantic error: [IRGenerator] Failed to generate code for argument: Cast<Int64>(Call: f(&Buf))
-type error: Argument count mismatch for 'check(Char*,Int64,Int64)'
-Not executing: 5 error(s) reported during IR generation
+(exit 0)
+T& param, f(b) ok
 ===== t05b_ref_arg_addr.os =====
-(exit 1)
-type error: Cannot bind argument of type '* Buf' to parameter 'b'; expected '&Buf'
-  --> docs\examples\probes\round3\t05b_ref_arg_addr.os:11:32
-  10 |     let b: Buf;
-  11 |     check("T& param, f(&b)", f(&b) as i64, 3);
-     |                                ^
-  12 |     return 0;
-help: To resolve this:
-1. Check type requirements
-2. Available conversions:
- - Explicit cast: `(&Buf)value`
- - Conversion method: `value.to_&Buf()`
-3. Verify source type implements required traits
-type error: No matching overload found for 'f'
-  --> docs\examples\probes\round3\t05b_ref_arg_addr.os:11:30-36
-  10 |     let b: Buf;
-  11 |     check("T& param, f(&b)", f(&b) as i64, 3);
-     |                              ^^^^^^
-  12 |     return 0;
-help: To resolve this:
-1. Check function signature for 'f'
-2. Verify parameter types match
-3. Ensure correct argument count
-internal error: There is no value to be codegened.
+(exit 0)
+T& param, f(&b) ok
 ===== t05c_ptr_param.os =====
 (exit 0)
 T* param, f(&b) ok
 ===== t05d_ref_arg_write.os =====
-(exit 1)
-type error: Unsupported cast from '%Buf = type { i32 }' to 'ptr'
-type error: Argument 0 type mismatch
-Not executing: 2 error(s) reported during IR generation
+(exit 0)
+write through T& ok
 ===== t06a_fnptr_array_prefix_global.os =====
 (exit 0)
 T[0](5) ok
@@ -166,7 +151,8 @@ T[1](5) ok
 local T[0](5) ok
 local T[1](5) ok
 ===== t06c_fnptr_struct_field.os =====
-(exit -2147483645)
+(exit 0)
+o.f(5) ok
 ===== t06d_fnptr_array_paren_global.os =====
 (exit 1)
 syntax error: Expected identifier for type, found 'LeftParen'
@@ -279,14 +265,15 @@ a | b << 8 ok
 ===== t12_global_init_nonconst.os =====
 (exit 0)
 GA = 260 (literal) ok
-GB = BASE FAIL got 0 want 256
-GC = BASE + 4 FAIL got 0 want 260
-GD = mk() FAIL got 0 want 77
-GE top-level assign FAIL got 0 want 260
+GB = BASE ok
+GC = BASE + 4 ok
+GD = mk() ok
+GE top-level assign ok
 GF i64 = 260 (literal) ok
 ===== t13_global_init_order.os =====
 (exit 0)
-in main:    GC = 0
+file level: GC = 260
+in main:    GC = 260
 ===== t14_no_main_toplevel.os =====
 (exit 0)
 file level, no main: GC = 260

@@ -1,3 +1,4 @@
+// LLVMAOTBackend.cpp
 // src/Backends/llvm/LLVMAOTBackend.cpp
 #include <cctype>
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/Support/CodeGen.h>
 #include <llvm/Target/TargetMachine.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/Support/raw_ostream.h>
 #include <nlohmann/json.hpp>
 #include <thread>
@@ -61,6 +63,23 @@ void LLVMAOTBackend::setupTargetMachine(const Config& config) {
             for (const auto& feature : llvm::sys::getHostCPUFeatures()) {
                 if (!features.empty()) features += ",";
                 features += (feature.getValue() ? "+" : "-") + feature.getKey().str();
+            }
+        }
+
+        // Freestanding UEFI x86-64: firmware/QEMU only guarantees the baseline CPU. Config::cpuFeatures defaults to
+        // "native", which makes resolveCPUName/buildFeatureString return the BUILD machine's CPU and features, so LLVM
+        // emits BMI2 (shrx/shlx/sarx), AVX etc. and the image dies with #UD on CPUs without them. Host features are
+        // never valid for firmware code, so --native is ignored here; only explicit enable/disable features are kept.
+        if (config.uefi && targetTriple.rfind("x86_64", 0) == 0) {
+            cpu = "x86-64";
+            features.clear();
+            for (const auto& f : config.enabledFeatures) {
+                if (!features.empty()) features += ",";
+                features += "+" + f;
+            }
+            for (const auto& f : config.disabledFeatures) {
+                if (!features.empty()) features += ",";
+                features += "-" + f;
             }
         }
 
@@ -315,6 +334,15 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         }
         entryFn->setName(config.entry);
         entryFn->setLinkage(llvm::GlobalValue::ExternalLinkage);
+
+        // A custom entry (efi_main, kernels) is not `main`, so nothing calls __top_level__ (file-level statements and
+        // non-constant global initialisers), and without a CRT nothing runs llvm.global_ctors either. Call it first.
+        if (llvm::Function* topFn = entryModule->getFunction("__top_level__")) {
+            if (topFn != entryFn && topFn->arg_size() == 0 && !entryFn->empty()) {
+                llvm::IRBuilder<> initBuilder(&*entryFn->getEntryBlock().getFirstInsertionPt());
+                initBuilder.CreateCall(topFn);
+            }
+        }
 
         // A custom entry point means there is no CRT (UEFI, kernels). Firmware provides a committed
         // stack, and __chkstk / ___chkstk_ms don't exist without the CRT, so don't emit stack probes.

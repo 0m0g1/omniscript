@@ -368,10 +368,31 @@ function busRead32(addr: i64) => i64 {
 
 // ===================== BUS WRITE =====================
 
+// DEBUG (FF7 freeze, BUG 1): logs CPU writes into the movie slot ring around physical 0x1B8434 (slot status halfword the game polls).
+// Compare a run that works (frames before the freeze) with the last lines before the freeze. Set SLOTW_LOG = false to silence.
+let SLOTW_LOG: bool = true;
+let SLOTW_N: int = 0;
+const SLOTW_LO: i64 = 0x1B8334;
+const SLOTW_HI: i64 = 0x1B8534;
+
+function slotWatch(a: i64, v: i64, w: int) => void {
+    if (!SLOTW_LOG) { return; }
+    let p: i64 = a & 0x1FFFFF;
+    if (p < SLOTW_LO || p >= SLOTW_HI) { return; }
+    if (SLOTW_N >= 600) { return; }
+    SLOTW_N = SLOTW_N + 1;
+    Console.print("SLOTW a="); printHex(p);
+    Console.print(" w="); Console.print(w);
+    Console.print(" v="); printHex(v);
+    Console.print(" pc="); printHex(PCUR);
+    Console.print(" fr="); printHex(DE_FR as i64);
+    Console.print("\n");
+}
+
 function busWrite8(addr: i64, v: i64) => void {
     if ((SR & 65536) != 0) { return; }
     let a: i64 = addr & KSEGM;
-    if (a < 0x800000) { RAM[(a & 0x1FFFFF) as int] = (v & 255) as u8; return; }
+    if (a < 0x800000) { slotWatch(a, v & 255, 8); RAM[(a & 0x1FFFFF) as int] = (v & 255) as u8; return; }
     if (a >= 0x1F800000 && a < 0x1F800400) { SCR[(a - 0x1F800000) as int] = (v & 255) as u8; return; }
     if (a >= 0x1F801000 && a < 0x1F804000) { ioWrite(a, v & 255, 8); return; }
     if (a >= 0x1FFE0000) { return; }
@@ -382,6 +403,7 @@ function busWrite16(addr: i64, v: i64) => void {
     if ((SR & 65536) != 0) { return; }
     let a: i64 = addr & KSEGM;
     if (a < 0x800000) {
+        slotWatch(a, v & 65535, 16);
         let o: int = (a & 0x1FFFFE) as int;
         RAM[o] = (v & 255) as u8;
         RAM[o + 1] = ((v >> 8) & 255) as u8;
@@ -407,6 +429,7 @@ function busWrite32(addr: i64, v: i64) => void {
     }
     if ((SR & 65536) != 0) { return; }
     if (a < 0x800000) {
+        slotWatch(a, v & M32, 32);
         let o: int = (a & 0x1FFFFC) as int;
         RAM[o] = (v & 255) as u8;
         RAM[o + 1] = ((v >> 8) & 255) as u8;
