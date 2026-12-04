@@ -1328,7 +1328,8 @@ std::string runUefiInQemu(const Config& config) {
     std::string cmd = "\"" + qemu.string() + "\""
         " -drive \"if=pflash,format=raw,readonly=on,file=" + ovmf.string() + "\""
         " -drive \"format=raw,file=fat:rw:" + esp.string() + "\""
-        " -net none -m 128 -serial stdio";   // COM1 output (Serial.os) appears in this console
+        " -device qemu-xhci -device usb-tablet"   // absolute pointer: no mouse grab needed, firmware exposes it
+        " -net none -m 256 -serial stdio";
     console.log("Booting in QEMU (close its window to stop): " + esp.string());
     DEBUG_LOG("QEMU command: " + cmd);
 #ifdef _WIN32

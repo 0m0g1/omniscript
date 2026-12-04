@@ -1,0 +1,34 @@
+N64 EMULATOR (OmniScript) - CONTEXT DUMP. Update at end of each session. Last update: session 3.
+Run: C:\dev\omniscript\omniscript> .\bin\Release-windows-x86_64\Osengine.exe docs/examples/gb/emu.os [--debug]   (files in docs/examples/n64/)
+Test ROM: Zelda OoT. Core API in n64_main.os (n64Boot/Frame/...). Every unfinished feature calls n64Todo(msg) (halts, prints STOP + PC) or n64Note(id,msg) (prints once, keeps running).
+Owner preference: complete file rewrites (send whole files back), direct and minimal answers. A PS1 emulator in the same project has its own handoff file PS1_DEBUG_CONTEXT.txt.
+
+LANGUAGE NOTES (learned): `include` = textual paste, NO hoisting: declare globals/functions BEFORE use. Avoid local arrays (use globals), avoid `continue`, avoid ternary. Casts: `x as int`. i64 >> is arithmetic (n64Srl64 for logical).
+Helpers in n64_mem.os (not seen in full): n64Be16/Be32(p,o), n64Put16/32(p,o,v), n64Sx8/16/32, n64Hex(&Str,v,digits), n64Todo/n64TodoHex/n64Note, N64_RDRAM(_SIZE), N64_DMEM/IMEM, N64_C0[], N64_GPR[], N64_M32, N64_HALT, N64_DEBUG.
+Include order: mem mi tlb cp1 rdp gfx_hle audio_hle rsp vi ai save pi si_pif bus cpu loader state main.
+
+FILE STATUS
+ n64_cpu.os  complete-ish: MIPS III, COP0, TLB faults, interrupts, counters N64_NINT/_TIMER/_MI/_LASTMI/_LASTEPC. TODO: overflow traps, address errors, speed.
+ n64_tlb.os, n64_cp1.os done. n64_mi/vi/bus.os reviewed OK.
+ n64_pi.os   reviewed session 3: OK for now. Inaccuracy: PI_DRAM / PI_CART do not advance after a DMA; STATUS always 0.
+ n64_si_pif.os PATCHED session 3: Controller Pak cmds 0x02/0x03 answered "no pak" (info status byte 0, read data 0, inverted data CRC -> libultra PFS_ERR_NOPACK); pifDataCrc (poly 0x85). SI STATUS bit 12 reflects ANY MI interrupt (minor inaccuracy).
+ n64_rsp.os  PATCHED session 3: finished task sets sig2 TASKDONE (status 0x200) and clears YIELDED; MI_DP raised after every gfx task (RSP_DP_ON_GFX); RSPTASK lines dump first 6 OSTasks; DMA_FULL/BUSY read 0.
+ n64_rdp.os  (~640 lines, session 1) NOW RUNS but output wrong (see issues). No bilinear/LOD/fog/AA; RGBA32 approximate.
+ n64_gfx_hle.os (session 1) NOW RUNS, F3DEX2 path. Not done: texgen, fog, BRANCH_Z, CULLDL, MODIFYVTX.
+ n64_main.os n64Diag every 60 frames up to 1200.
+ NOT SEEN: n64_mem, audio_hle, ai, save, loader, state.
+
+HISTORY
+ Session 2: Zelda stuck in idle loop 0x80000814 after 678 PI DMAs, one RSP task (type 4), no SI/AI/timer.
+ Session 3: ROOT CAUSE 1: HLE task completion did not set sig2 (TASKDONE). libultra __osException SP handler tests SP_STATUS & (YIELDED|TASKDONE); without it it posts OS_EVENT_SP_BREAK, not OS_EVENT_SP, so the scheduler never saw the task end. FIXED (rsp). Then STOP on joybus cmd 0x03 (OoT Rumble Pak probe) -> answered as no pak (si_pif). FIXED.
+ Now (frame 1200): title screen renders, game runs: tasks gfx/aud = 540/935, raised sp/si/ai/vi/pi/dp = 1476/4734/1189/1200/4152/1080, timer armed (CMP moves). The first type 4 OSTask: 00000004 00000000 800065C0 000003E8 00006720 00000020 00006D30 00000008 rest 0 (skipped, fine).
+
+CURRENT ISSUES (session 3, need the files listed)
+ 1. NO AUDIO although audio tasks run (935) and AI interrupts are raised (ai 1189). Suspects: audio_hle stub / missing alist commands, or n64_ai.os not pushing samples to emu.os PcmOut (sample rate from AI_DACRATE, AI_LEN). Files needed: n64_audio_hle.os, n64_ai.os (+ emu.os N64 audio block).
+ 2. INTRO "MOVIE" (3D Hyrule field scene) UPSIDE DOWN. Most likely viewport Y: the microcode negates Y: screenY = vtrans.y - ndcY * vscale.y (and X = vtrans.x + ndcX * vscale.x), values in 1/4 pixel (scale and trans /4). Check gfx_hle viewport transform; also check texrect flip (G_TEXRECTFLIP swaps s/t) and signed dsdx/dtdy (s16, s5.10).
+ 3. TEXT / TEXTURES GARBLED (noise columns, "PRESS START" readable but speckled, logo text noise). Suspects in n64_rdp.os: (a) odd-row TMEM swizzle missing: for LOADBLOCK and for reads, on odd T lines the 32-bit words are swapped within each 64-bit word (xor address 4; for 32-bit RGBA xor 8); (b) LOADBLOCK dxt counter (T advances when the 11.11 accumulator overflows); (c) tile line (in 64-bit words) used as bytes; (d) 4-bit formats nibble order (high nibble first) and IA4/I4/IA8 decode; (e) TLUT palette load (CI4/CI8, palette at TMEM 0x800, entries 16-bit, quadrupled in hardware: index*8); (f) S/T shift and mask/mirror/clamp. Files needed: n64_rdp.os, n64_gfx_hle.os.
+
+NEXT STEPS
+ 1. Owner sends n64_rdp.os, n64_gfx_hle.os, n64_audio_hle.os, n64_ai.os (and the N64 audio part of emu.os).
+ 2. Fix viewport Y sign, TMEM odd-line swizzle / LOADBLOCK dxt / tile line, then audio path.
+ 3. Later: bilinear, fog, texgen, overflow traps, real Controller Pak / Rumble Pak.

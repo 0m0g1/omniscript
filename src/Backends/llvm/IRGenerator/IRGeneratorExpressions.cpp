@@ -162,6 +162,26 @@ llvm::Value* IRGenerator::createBinaryExpression(llvm::Value* left, TokenTypes o
         }
     }
 
+    // C-style integer promotion (BUG-002/003): an integer operand narrower than int becomes i32 before the
+    // operator, so `u8 250 + u8 10` is 260 and `i8 x < 200` compares against 200, not the wrapped -56.
+    // Unsigned operands (the AST flag, or a value loaded from an unsigned variable) zero-extend.
+    // A compound assignment (`x += 10`) narrows the result back when it is stored.
+    if (op != TokenTypes::LogicalAnd && op != TokenTypes::LogicalOr) {
+        auto promote = [&](llvm::Value*& v) {
+            llvm::Type* t = v->getType();
+            if (!t->isIntegerTy()) return;
+            unsigned w = t->getIntegerBitWidth();
+            if (w <= 1 || w >= 32) return;   // bool stays bool; int and wider are untouched
+            const bool u = isUnsigned || unsignedValues.count(v) > 0;
+            v = u ? Builder->CreateZExt(v, Builder->getInt32Ty(), "promote")
+                  : Builder->CreateSExt(v, Builder->getInt32Ty(), "promote");
+        };
+        if (left->getType()->isIntegerTy() && right->getType()->isIntegerTy()) {
+            promote(left);
+            promote(right);
+        }
+    }
+
     // LLVM requires both operands of an arithmetic / bitwise / comparison instruction to have the
     // same type. Mixed-width integers happen when a literal (i32) meets a wider value (e.g. u64 `len == 0`).
     if (op != TokenTypes::LogicalAnd && op != TokenTypes::LogicalOr &&
@@ -381,6 +401,19 @@ llvm::Value* IRGenerator::createTernaryExpression(llvm::Value* cond, llvm::Value
         );
     }
 
+    // Both arms must have the same type for the PHI (`c ? u8_var : 5` gave a module verification
+    // failure). Widen the narrower integer arm here, before branching: both values already exist.
+    if (truthy->getType() != falsey->getType() &&
+        truthy->getType()->isIntegerTy() && falsey->getType()->isIntegerTy()) {
+        const bool bothUnsigned = unsignedValues.count(truthy) > 0 && unsignedValues.count(falsey) > 0;
+        const bool truthyWider = truthy->getType()->getIntegerBitWidth() > falsey->getType()->getIntegerBitWidth();
+        llvm::Type* common = truthyWider ? truthy->getType() : falsey->getType();
+        truthy = generateCast(truthy, common);
+        falsey = generateCast(falsey, common);
+        if (!truthy || !falsey) return nullptr;
+        if (bothUnsigned) { unsignedValues.insert(truthy); unsignedValues.insert(falsey); }
+    }
+
     llvm::Function* fn = Builder->GetInsertBlock()->getParent();
     
     // Create blocks for the true/false/merge cases
@@ -405,6 +438,8 @@ llvm::Value* IRGenerator::createTernaryExpression(llvm::Value* cond, llvm::Value
     llvm::PHINode* phi = Builder->CreatePHI(truthy->getType(), 2, "ternarytmp");
     phi->addIncoming(truthy, trueBB);
     phi->addIncoming(falsey, falseBB);
+
+    if (unsignedValues.count(truthy) > 0 && unsignedValues.count(falsey) > 0) unsignedValues.insert(phi);
 
     return phi;
 }

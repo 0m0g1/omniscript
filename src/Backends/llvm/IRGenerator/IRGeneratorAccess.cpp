@@ -563,6 +563,13 @@ llvm::Value* IRGenerator::handleIndexAccess(
             "Array indices must be integers", expr->getSpan());
         return nullptr;
     }
+    // A narrow index (u8/u16/u32/i8/...) must be widened here: a GEP sign-extends a narrow index itself,
+    // so a u8 200 became -56 and read before the array (BUG-001, W05). generateCast zero-extends
+    // values from unsigned variables (unsignedValues) and sign-extends the rest.
+    if (indexValue->getType()->getIntegerBitWidth() < 64) {
+        indexValue = generateCast(indexValue, Builder->getInt64Ty());
+        if (!indexValue) return nullptr;
+    }
     llvm::Value* elementPtr = Builder->CreateGEP(
         elemTy,  // The type pointed to by the pointer
         baseValue, 

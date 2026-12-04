@@ -1325,6 +1325,19 @@ void IRGenerator::generateFunctionBody(
             Builder->CreateStore(&arg, alloca);
             activeScope->set(argName, alloca);
 
+            // A u8/u16/u32/u64 parameter must zero-extend when widened (S10, W02): mark its slot so
+            // getVariable flags every load from it as unsigned.
+            if (param && param->getType()) {
+                void markUnsignedStorage(const llvm::Value*);
+                switch (param->getType()->getKind()) {
+                    case Kind::UInt8: case Kind::UInt16: case Kind::UInt32: case Kind::UInt64:
+                    case Kind::Size_t:
+                        markUnsignedStorage(alloca);
+                        break;
+                    default: break;
+                }
+            }
+
             // A by-value struct parameter owns its copy (createCall copied it through the copy constructor, or
             // moved a temporary in), so the callee destroys it. Only structs that have both a destructor and a
             // copy constructor: for the others the caller still owns the one real object.
@@ -1410,6 +1423,33 @@ void IRGenerator::generateFunctionBody(
                     if (!memberType || !memberType->hasName()) continue;
                     llvm::Value* memberPtr = Builder->CreateStructGEP(owner, function->getArg(0), i, "member.dtor");
                     registerDtorLocal(memberPtr, memberType);
+                }
+            }
+        }
+    }
+
+    // A `<T>.constructor` stores the declared field defaults first, so fields the constructor does not
+    // assign keep them (K02: `struct S { n: int = 7; constructor(v: int) {...} }`).
+    {
+        std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs();
+        const std::string fname = function->getName().str();
+        const size_t cpos = fname.find(".constructor");
+        // Only constructors with user parameters: a `this`-only constructor is called after createStructInstance
+        // already stored the defaults (or a field literal's values), which this would overwrite.
+        if (cpos != std::string::npos && function->arg_size() >= 2 && function->getArg(0)->getName() == "this") {
+            const std::string ownerName = fname.substr(0, cpos);
+            auto* owner = llvm::StructType::getTypeByName(*Context, ownerName);
+            auto it = typeFieldDefaultExprs().find(ownerName);
+            if (owner && it != typeFieldDefaultExprs().end() && it->second.size() == owner->getNumElements()) {
+                for (unsigned i = 0; i < owner->getNumElements(); ++i) {
+                    if (!it->second[i]) continue;
+                    llvm::Value* v = codegen(it->second[i], localScope);
+                    if (!v) continue;
+                    llvm::Type* expected = owner->getElementType(i);
+                    if (v->getType()->isPointerTy() && !expected->isPointerTy()) v = Builder->CreateLoad(expected, v);
+                    if (v->getType() != expected) v = generateCast(v, expected);
+                    if (!v || v->getType() != expected) continue;   // incompatible default: leave the field as is
+                    Builder->CreateStore(v, Builder->CreateStructGEP(owner, function->getArg(0), i));
                 }
             }
         }

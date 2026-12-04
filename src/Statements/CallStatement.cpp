@@ -376,6 +376,71 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
         }
     }
 
+    // Constrained generics (`function add<T extends ...>`) are declared as one specialization per allowed type
+    // (`add_int`, `add_i64`, ...), so a bare `add(a, b)` finds nothing by its plain name. Infer the specialization
+    // from the argument types: try every spelling of each argument's type, as one piece per distinct type and as
+    // one piece per argument, and take the first `<callee>_<pieces>` that exists (C08, G02, G04, G05).
+    if (!calleeIsType && !args.empty() && (instanceName.empty() || isFromAssignment) &&
+        !std::dynamic_pointer_cast<MemberAccess>(expr) &&
+        scope->getOverloads(contextualName).empty() && scope->getOverloads(callee).empty()) {
+        auto isNameOrCallArg = [](const std::shared_ptr<Statement>& a) {
+            return std::dynamic_pointer_cast<NamedStatement>(a) ||
+                   std::dynamic_pointer_cast<MemberAccess>(a) ||
+                   std::dynamic_pointer_cast<Call>(a);
+        };
+        auto spellings = [](const std::string& canon) {
+            static const std::vector<std::vector<std::string>> groups = {
+                {"i8", "int8"}, {"i16", "int16", "short"}, {"i32", "int", "int32"}, {"i64", "int64", "long"},
+                {"u8", "uint8"}, {"u16", "uint16"}, {"u32", "uint32", "uint"}, {"u64", "uint64"},
+                {"f32", "float", "float32"}, {"f64", "double", "float64"}};
+            for (const auto& g : groups) {
+                for (const auto& n : g) if (n == canon) return g;
+            }
+            return std::vector<std::string>{canon};
+        };
+        auto evaluated = evaluateArguments(scope);
+        bool usable = evaluated.size() == args.size();
+        std::vector<std::string> canonPerArg;
+        for (size_t i = 0; usable && i < evaluated.size(); ++i) {
+            if (!evaluated[i] || !evaluated[i]->getType() || !evaluated[i]->name.empty()) { usable = false; break; }
+            std::string canon = mangleTypeName(evaluated[i]->getType());
+            if (canon == "i8" && !isNameOrCallArg(args[i])) canon = "i32";   // bare integer literal defaults to int
+            canonPerArg.push_back(canon);
+        }
+        if (usable) {
+            std::vector<std::string> distinct;
+            for (const auto& c : canonPerArg) {
+                if (std::find(distinct.begin(), distinct.end(), c) == distinct.end()) distinct.push_back(c);
+            }
+            std::string found;
+            for (const auto* pieces : { &distinct, &canonPerArg }) {
+                if (!found.empty()) break;
+                // cartesian product of the spellings, capped
+                std::vector<std::string> names{""};
+                for (size_t k = 0; k < pieces->size(); ++k) {
+                    std::vector<std::string> next;
+                    for (const auto& prefix : names) {
+                        for (const auto& sp : spellings((*pieces)[k])) {
+                            next.push_back(k ? prefix + "__" + sp : sp);
+                            if (next.size() >= 256) break;
+                        }
+                        if (next.size() >= 256) break;
+                    }
+                    names.swap(next);
+                }
+                for (const auto& n : names) {
+                    if (!scope->getOverloads(callee + "_" + n).empty()) { found = "_" + n; break; }
+                }
+            }
+            if (!found.empty()) {
+                DEBUG_LOG("[Call] Constrained generic call '" + callee + "' -> '" + callee + found + "'.");
+                callee += found;
+                if (!targetName.empty()) targetName += found;
+                contextualName += found;
+            }
+        }
+    }
+
     // Find the callable
     // Bare `f(...)` with a stale/irrelevant inherited access context (e.g. `g = f(...)`):
     // if nothing matches the contextual name but a plain `f` exists, use `f` directly.
@@ -489,7 +554,7 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     // constructor's parameters. Binding them to the struct's FIELDS only works when a constructor
     // happens to take the same types as the fields (`Res(n: char*)` over `name: char*`), and fails for
     // `Buf(n: int)` over `data: u8*`. With no matching constructor the field binding below still applies.
-    if (std::dynamic_pointer_cast<StructExpression>(called) && !args.empty()) {
+    if ((std::dynamic_pointer_cast<StructExpression>(called) || std::dynamic_pointer_cast<ClassExpression>(called)) && !args.empty()) {
         std::vector<std::shared_ptr<Expression>> ctorOverloads = scope->getOverloads(evaluatedCallee + ".constructor");
         if (ctorOverloads.empty() && callee != evaluatedCallee) ctorOverloads = scope->getOverloads(callee + ".constructor");
         if (!ctorOverloads.empty()) {

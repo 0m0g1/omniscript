@@ -271,7 +271,7 @@ foreach ($n in $names) {
     if (-not $SkipAot) {
         $exe = Join-Path $here "bench_$n.exe"
         if (Test-Path $exe) { Remove-Item $exe -Force }
-        $b = Invoke-Timed $Engine @($src, "--make", "-o", $exe)
+        $b = Invoke-Timed $Engine @("--make", $src, "-o", $exe)
         $bestBuild = $b.Ms
         if ($b.Code -eq 0 -and (Test-Path $exe)) {
             for ($bi = 1; $bi -lt $Reps; $bi++) {

@@ -268,6 +268,7 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
     std::vector<std::shared_ptr<FunctionDeclaration>> methodDeclr;
     std::vector<std::shared_ptr<Type>> fieldTypes;
     std::vector<std::string> fieldNames;
+    std::vector<std::shared_ptr<Expression>> fieldDefaultExprs;   // per field, null = no default
 
     SymbolTableType localScope = scope->createChildScope(name);
 
@@ -304,6 +305,7 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
                 }
     
                 fields.push_back(fieldExpr);
+                fieldDefaultExprs.push_back(paramDecl->getDefaultValue() ? paramDecl->getDefaultValue()->express(localScope) : nullptr);
                 fieldExpr->getType()->parameterName = fieldName;
                 fieldTypes.push_back(fieldExpr->getType());
                 DEBUG_LOG("Parameter '" + fieldName + "' has type " + fieldExpr->getType()->toString());
@@ -329,6 +331,10 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
 
     auto structType = Type::createUserDefinedType(name, Kind::Struct, fieldTypes);
     scope->addType(name, structType);
+    {
+        std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs();
+        typeFieldDefaultExprs()[name] = fieldDefaultExprs;
+    }
 
     {
         auto root = scope->getRoot();
@@ -442,6 +448,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     DEBUG_LOG("[ConstructClassPrototype] Constructing a class '" + getName() + "'.");
 
     std::vector<std::shared_ptr<Expression>> fields;
+    std::vector<std::shared_ptr<Expression>> fieldDefaultExprs;   // per field, null = no default
 
     std::vector<std::shared_ptr<FunctionExpression>> constructors;
     std::shared_ptr<FunctionExpression> destructor = nullptr;
@@ -499,6 +506,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
             return nullptr;
         }
         fields.push_back(fieldExpr);
+        fieldDefaultExprs.push_back(member->getDefaultValue() ? member->getDefaultValue()->express(localScope) : nullptr);
         fieldExpr->getType()->parameterName = fieldName;
         classType->paramTypes.push_back(fieldExpr->getType());
         structExpr->parameters.push_back(fieldExpr);
@@ -510,6 +518,11 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
         );
 
         classExpr->members.push_back(classMemberExpr);
+    }
+
+    {
+        std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs();
+        typeFieldDefaultExprs()[name] = fieldDefaultExprs;
     }
 
     // Step 3: Process methods (functions, constructor, destructor)
@@ -636,7 +649,17 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
     // constructor: the arguments initialise the fields. (Before, they were silently dropped, so every field
     // kept its default value.) With a constructor the arguments go to it instead, below.
     std::vector<std::shared_ptr<MemberExpression>> instanceMembers = call->members;
-    if (scope->getOverloads(objectType + ".constructor").empty() && !constructorArgs.empty()) {
+    // A class always has a constructor (the parser inserts an empty one), so "no constructor" is not the test:
+    // the arguments initialise the fields (`C { n: 1 }`) when no constructor takes that many arguments
+    // (K18, Y06: they used to be handed to the empty default constructor -> "Unused named argument 'n'").
+    bool ctorAcceptsArgs = false;
+    for (const auto& o : scope->getOverloads(objectType + ".constructor")) {
+        auto fe = std::dynamic_pointer_cast<FunctionExpression>(o);
+        if (!fe) { ctorAcceptsArgs = true; continue; }
+        if (fe->cloneParameters().size() == constructorArgs.size() + 1) { ctorAcceptsArgs = true; break; }   // +1 = `this`
+    }
+    const bool literalInit = !constructorArgs.empty() && !ctorAcceptsArgs;
+    if (literalInit) {
         // Shallow copies: the default members may be shared with the struct definition, and we replace values.
         for (auto& m : instanceMembers) {
             if (m) {
@@ -724,8 +747,8 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
     call->setSpan(this->getSpan());
     instance->setSpan(this->getSpan());
     
-    // Check if constructor exists and we have arguments to pass to it
-    if (!scope->getOverloads(objectType + ".constructor").empty()) {
+    // Check if constructor exists and we have arguments to pass to it (not for a field literal: see above)
+    if (!literalInit && !scope->getOverloads(objectType + ".constructor").empty()) {
         DEBUG_LOG("Found constructor for '" + objectType + "', calling with provided arguments");
         
         std::vector<std::shared_ptr<Expression>> ctorExpressions;

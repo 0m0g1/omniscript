@@ -8,6 +8,14 @@
 
 namespace Omniscript {
 
+// Field default-value expressions per struct / class name, in field (LLVM element) order; a null entry means
+// "no default". Filled by ConstructStructPrototype / ConstructClassPrototype, read by generateFunctionBody
+// so every constructor stores the defaults at entry (K02, Y07).
+std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs() {
+    static std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>> m;
+    return m;
+}
+
 std::string instanceAliasTarget(const std::string& name);
 std::string canonicalTypeName(const std::string& name);
 
@@ -244,9 +252,13 @@ llvm::Value* IRGenerator::createStructInstance(
                 if (from->isFloatingPointTy() && expectedType->isFloatingPointTy()) {
                     valueToStore = Builder->CreateFPCast(valueToStore, expectedType, cname);
                 } else if (from->isIntegerTy() && expectedType->isIntegerTy()) {
-                    valueToStore = Builder->CreateIntCast(valueToStore, expectedType, from->getIntegerBitWidth() != 1, cname);
+                    // Unsigned sources (u8/u16/u32 locals, params) must zero-extend; i1 (bool) never sign-extends.
+                    // generateCast applies the same rule everywhere else (BUG-001).
+                    valueToStore = generateCast(valueToStore, expectedType);
+                    if (!valueToStore) return;
                 } else if (from->isIntegerTy() && expectedType->isFloatingPointTy()) {
-                    valueToStore = Builder->CreateSIToFP(valueToStore, expectedType, cname);
+                    valueToStore = generateCast(valueToStore, expectedType);   // UIToFP for unsigned sources
+                    if (!valueToStore) return;
                 } else if (from->isFloatingPointTy() && expectedType->isIntegerTy()) {
                     valueToStore = Builder->CreateFPToSI(valueToStore, expectedType, cname);
                 }

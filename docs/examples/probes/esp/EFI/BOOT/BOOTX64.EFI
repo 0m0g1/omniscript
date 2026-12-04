@@ -1,0 +1,1142 @@
+; ModuleID = 'docs\examples\probes\k_probe.os'
+source_filename = "docs\\examples\\probes\\k_probe.os"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-windows-gnu"
+
+%Idtr = type <{ i16, i64 }>
+
+@utf8str = private unnamed_addr constant [17 x i8] c"0123456789ABCDEF\00", align 1
+@MYIDT = internal global [512 x i64] zeroinitializer, align 16
+@VBUF = internal global [4 x i32] zeroinitializer
+@OLDR = internal global %Idtr zeroinitializer
+@NEWR = internal global %Idtr zeroinitializer
+@BP_HIT = internal unnamed_addr global i32 0
+@FAILS = internal unnamed_addr global i32 0
+@utf8str.1 = private unnamed_addr constant [6 x i8] c"PASS \00", align 1
+@utf8str.2 = private unnamed_addr constant [6 x i8] c"FAIL \00", align 1
+@utf8str.3 = private unnamed_addr constant [18 x i8] c"align global 4096\00", align 1
+@utf8str.4 = private unnamed_addr constant [28 x i8] c"align global 16 (u64 array)\00", align 1
+@utf8str.5 = private unnamed_addr constant [15 x i8] c"align local 64\00", align 1
+@utf8str.6 = private unnamed_addr constant [24 x i8] c"volatile_store/load_u32\00", align 1
+@utf8str.7 = private unnamed_addr constant [31 x i8] c"volatile u32* index store/load\00", align 1
+@utf8str.8 = private unnamed_addr constant [20 x i8] c"packed sizeof == 10\00", align 1
+@utf8str.9 = private unnamed_addr constant [26 x i8] c"offsetof(Idtr, base) == 2\00", align 1
+@utf8str.10 = private unnamed_addr constant [28 x i8] c"naked function call returns\00", align 1
+@utf8str.11 = private unnamed_addr constant [34 x i8] c"interrupt fn address (isr as u64)\00", align 1
+@utf8str.12 = private unnamed_addr constant [10 x i8] c"idt: int3\00", align 1
+@utf8str.13 = private unnamed_addr constant [44 x i8] c"interrupt function handles int3 and returns\00", align 1
+@utf8str.14 = private unnamed_addr constant [15 x i8] c"k_probe: start\00", align 1
+@utf8str.15 = private unnamed_addr constant [22 x i8] c"k_probe: done, fails=\00", align 1
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define noundef i32 @__top_level__() local_unnamed_addr #0 {
+entry:
+  ret i32 0
+}
+
+; Function Attrs: nounwind
+define void @"outb(UInt16,UInt8)"(i16 %port, i8 %value) local_unnamed_addr #1 {
+entry:
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %value, i16 %port) #8
+  ret void
+}
+
+; Function Attrs: nounwind
+define i8 @"inb(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %port) #8
+  ret i8 %0
+}
+
+; Function Attrs: nounwind
+define void @"outw(UInt16,UInt16)"(i16 %port, i16 %value) local_unnamed_addr #1 {
+entry:
+  tail call void asm sideeffect inteldialect "out dx, ax", "{ax},{dx},~{memory}"(i16 %value, i16 %port) #8
+  ret void
+}
+
+; Function Attrs: nounwind
+define i16 @"inw(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %0 = tail call i16 asm sideeffect inteldialect "in ax, dx", "={ax},{dx},~{memory}"(i16 %port) #8
+  ret i16 %0
+}
+
+; Function Attrs: nounwind
+define void @"outl(UInt16,UInt32)"(i16 %port, i32 %value) local_unnamed_addr #1 {
+entry:
+  tail call void asm sideeffect inteldialect "out dx, eax", "{eax},{dx},~{memory}"(i32 %value, i16 %port) #8
+  ret void
+}
+
+; Function Attrs: nounwind
+define i32 @"inl(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %0 = tail call i32 asm sideeffect inteldialect "in eax, dx", "={eax},{dx},~{memory}"(i16 %port) #8
+  ret i32 %0
+}
+
+; Function Attrs: nounwind
+define void @"ioWait()"() local_unnamed_addr #1 {
+entry:
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 0, i16 128) #8
+  ret void
+}
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define i16 @"serialReg(UInt16,Int32)"(i16 %base, i32 %offset) local_unnamed_addr #0 {
+entry:
+  %0 = trunc i32 %offset to i16
+  %int.cast1 = add i16 %base, %0
+  ret i16 %int.cast1
+}
+
+; Function Attrs: nounwind
+define noundef i1 @"serialInit(UInt16,UInt16)"(i16 %port, i16 %divisor) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i = add i16 %port, 1
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 0, i16 %int.cast1.i) #8
+  %int.cast1.i25 = add i16 %port, 3
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -128, i16 %int.cast1.i25) #8
+  %int.cast = trunc i16 %divisor to i8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %int.cast, i16 %port) #8
+  %0 = lshr i16 %divisor, 8
+  %int.cast6 = trunc nuw i16 %0 to i8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %int.cast6, i16 %int.cast1.i) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 3, i16 %int.cast1.i25) #8
+  %int.cast1.i29 = add i16 %port, 2
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -57, i16 %int.cast1.i29) #8
+  %int.cast1.i30 = add i16 %port, 4
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 11, i16 %int.cast1.i30) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 30, i16 %int.cast1.i30) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -82, i16 %port) #8
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %port) #8
+  %netmp.not = icmp eq i8 %1, -82
+  br i1 %netmp.not, label %ifcont, label %common.ret
+
+common.ret:                                       ; preds = %entry, %ifcont
+  ret i1 %netmp.not
+
+ifcont:                                           ; preds = %entry
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 15, i16 %int.cast1.i30) #8
+  br label %common.ret
+}
+
+; Function Attrs: nounwind
+define i1 @"serialCanWrite(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i = add i16 %port, 5
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i) #8
+  %andtmp = and i8 %0, 32
+  %netmp = icmp ne i8 %andtmp, 0
+  ret i1 %netmp
+}
+
+; Function Attrs: nounwind
+define i1 @"serialCanRead(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i = add i16 %port, 5
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i) #8
+  %netmp = trunc i8 %0 to i1
+  ret i1 %netmp
+}
+
+; Function Attrs: nounwind
+define void @"serialWriteByte(UInt16,UInt8)"(i16 %port, i8 %value) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i = add i16 %port, 5
+  br label %while.cond
+
+while.cond:                                       ; preds = %while.cond, %entry
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i) #8
+  %andtmp.i = and i8 %0, 32
+  %netmp.i.not = icmp eq i8 %andtmp.i, 0
+  br i1 %netmp.i.not, label %while.cond, label %while.end
+
+while.end:                                        ; preds = %while.cond
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %value, i16 %port) #8
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"serialWrite(UInt16,Char*)"(i16 %port, ptr nofree readonly captures(none) %text) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i.i = add i16 %port, 5
+  br label %while.cond
+
+while.cond:                                       ; preds = %"serialWriteByte(UInt16,UInt8).exit19", %entry
+  %i.0 = phi i32 [ 0, %entry ], [ %addtmp, %"serialWriteByte(UInt16,UInt8).exit19" ]
+  %0 = sext i32 %i.0 to i64
+  %index.ptr = getelementptr i8, ptr %text, i64 %0
+  %load.index = load i8, ptr %index.ptr, align 1
+  switch i8 %load.index, label %ifcont [
+    i8 0, label %while.end
+    i8 10, label %while.cond.i
+  ]
+
+while.cond.i:                                     ; preds = %while.cond, %while.cond.i
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i = and i8 %1, 32
+  %netmp.i.not.i = icmp eq i8 %andtmp.i.i, 0
+  br i1 %netmp.i.not.i, label %while.cond.i, label %"serialWriteByte(UInt16,UInt8).exit"
+
+"serialWriteByte(UInt16,UInt8).exit":             ; preds = %while.cond.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 %port) #8
+  %load.index9.pre = load i8, ptr %index.ptr, align 1
+  br label %ifcont
+
+ifcont:                                           ; preds = %while.cond, %"serialWriteByte(UInt16,UInt8).exit"
+  %load.index9 = phi i8 [ %load.index, %while.cond ], [ %load.index9.pre, %"serialWriteByte(UInt16,UInt8).exit" ]
+  br label %while.cond.i16
+
+while.cond.i16:                                   ; preds = %while.cond.i16, %ifcont
+  %2 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i17 = and i8 %2, 32
+  %netmp.i.not.i18 = icmp eq i8 %andtmp.i.i17, 0
+  br i1 %netmp.i.not.i18, label %while.cond.i16, label %"serialWriteByte(UInt16,UInt8).exit19"
+
+"serialWriteByte(UInt16,UInt8).exit19":           ; preds = %while.cond.i16
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index9, i16 %port) #8
+  %addtmp = add i32 %i.0, 1
+  br label %while.cond
+
+while.end:                                        ; preds = %while.cond
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"serialWriteln(UInt16,Char*)"(i16 %port, ptr nofree readonly captures(none) %text) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i.i.i = add i16 %port, 5
+  br label %while.cond.i
+
+while.cond.i:                                     ; preds = %"serialWriteByte(UInt16,UInt8).exit19.i", %entry
+  %i.0.i = phi i32 [ 0, %entry ], [ %addtmp.i, %"serialWriteByte(UInt16,UInt8).exit19.i" ]
+  %0 = sext i32 %i.0.i to i64
+  %index.ptr.i = getelementptr i8, ptr %text, i64 %0
+  %load.index.i = load i8, ptr %index.ptr.i, align 1
+  switch i8 %load.index.i, label %ifcont.i [
+    i8 0, label %while.cond.i5
+    i8 10, label %while.cond.i.i
+  ]
+
+while.cond.i.i:                                   ; preds = %while.cond.i, %while.cond.i.i
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i.i) #8
+  %andtmp.i.i.i = and i8 %1, 32
+  %netmp.i.not.i.i = icmp eq i8 %andtmp.i.i.i, 0
+  br i1 %netmp.i.not.i.i, label %while.cond.i.i, label %"serialWriteByte(UInt16,UInt8).exit.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i":           ; preds = %while.cond.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 %port) #8
+  %load.index9.pre.i = load i8, ptr %index.ptr.i, align 1
+  br label %ifcont.i
+
+ifcont.i:                                         ; preds = %"serialWriteByte(UInt16,UInt8).exit.i", %while.cond.i
+  %load.index9.i = phi i8 [ %load.index.i, %while.cond.i ], [ %load.index9.pre.i, %"serialWriteByte(UInt16,UInt8).exit.i" ]
+  br label %while.cond.i16.i
+
+while.cond.i16.i:                                 ; preds = %while.cond.i16.i, %ifcont.i
+  %2 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i.i) #8
+  %andtmp.i.i17.i = and i8 %2, 32
+  %netmp.i.not.i18.i = icmp eq i8 %andtmp.i.i17.i, 0
+  br i1 %netmp.i.not.i18.i, label %while.cond.i16.i, label %"serialWriteByte(UInt16,UInt8).exit19.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i":         ; preds = %while.cond.i16.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index9.i, i16 %port) #8
+  %addtmp.i = add i32 %i.0.i, 1
+  br label %while.cond.i
+
+while.cond.i5:                                    ; preds = %while.cond.i, %while.cond.i5
+  %3 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i.i) #8
+  %andtmp.i.i = and i8 %3, 32
+  %netmp.i.not.i = icmp eq i8 %andtmp.i.i, 0
+  br i1 %netmp.i.not.i, label %while.cond.i5, label %"serialWriteByte(UInt16,UInt8).exit"
+
+"serialWriteByte(UInt16,UInt8).exit":             ; preds = %while.cond.i5
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 %port) #8
+  br label %while.cond.i7
+
+while.cond.i7:                                    ; preds = %while.cond.i7, %"serialWriteByte(UInt16,UInt8).exit"
+  %4 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i.i) #8
+  %andtmp.i.i8 = and i8 %4, 32
+  %netmp.i.not.i9 = icmp eq i8 %andtmp.i.i8, 0
+  br i1 %netmp.i.not.i9, label %while.cond.i7, label %"serialWriteByte(UInt16,UInt8).exit10"
+
+"serialWriteByte(UInt16,UInt8).exit10":           ; preds = %while.cond.i7
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 10, i16 %port) #8
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"serialWriteHex(UInt16,UInt64)"(i16 %port, i64 %value) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i.i = add i16 %port, 5
+  br label %while.cond.i
+
+while.cond.i:                                     ; preds = %while.cond.i, %entry
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i = and i8 %0, 32
+  %netmp.i.not.i = icmp eq i8 %andtmp.i.i, 0
+  br i1 %netmp.i.not.i, label %while.cond.i, label %"serialWriteByte(UInt16,UInt8).exit"
+
+"serialWriteByte(UInt16,UInt8).exit":             ; preds = %while.cond.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 48, i16 %port) #8
+  br label %while.cond.i12
+
+while.cond.i12:                                   ; preds = %while.cond.i12, %"serialWriteByte(UInt16,UInt8).exit"
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i13 = and i8 %1, 32
+  %netmp.i.not.i14 = icmp eq i8 %andtmp.i.i13, 0
+  br i1 %netmp.i.not.i14, label %while.cond.i12, label %"serialWriteByte(UInt16,UInt8).exit15"
+
+"serialWriteByte(UInt16,UInt8).exit15":           ; preds = %while.cond.i12
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 120, i16 %port) #8
+  br label %while.body
+
+while.body:                                       ; preds = %"serialWriteByte(UInt16,UInt8).exit15", %"serialWriteByte(UInt16,UInt8).exit20"
+  %indvars.iv = phi i64 [ 15, %"serialWriteByte(UInt16,UInt8).exit15" ], [ %indvars.iv.next, %"serialWriteByte(UInt16,UInt8).exit20" ]
+  %2 = shl i64 %indvars.iv, 2
+  %lshrtmp = lshr i64 %value, %2
+  %int.cast3 = and i64 %lshrtmp, 15
+  %index.ptr = getelementptr i8, ptr @utf8str, i64 %int.cast3
+  %load.index = load i8, ptr %index.ptr, align 1
+  br label %while.cond.i17
+
+while.cond.i17:                                   ; preds = %while.cond.i17, %while.body
+  %3 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i18 = and i8 %3, 32
+  %netmp.i.not.i19 = icmp eq i8 %andtmp.i.i18, 0
+  br i1 %netmp.i.not.i19, label %while.cond.i17, label %"serialWriteByte(UInt16,UInt8).exit20"
+
+"serialWriteByte(UInt16,UInt8).exit20":           ; preds = %while.cond.i17
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index, i16 %port) #8
+  %indvars.iv.next = add nsw i64 %indvars.iv, -1
+  %getmp.not = icmp eq i64 %indvars.iv, 0
+  br i1 %getmp.not, label %while.end, label %while.body
+
+while.end:                                        ; preds = %"serialWriteByte(UInt16,UInt8).exit20"
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"serialWriteDec(UInt16,UInt64)"(i16 %port, i64 %value) local_unnamed_addr #1 {
+entry:
+  %digits = alloca [20 x i8], align 1
+  %eqtmp = icmp eq i64 %value, 0
+  br i1 %eqtmp, label %then, label %ifcont
+
+common.ret:                                       ; preds = %"serialWriteByte(UInt16,UInt8).exit27", %while.cond6.preheader, %"serialWriteByte(UInt16,UInt8).exit"
+  ret void
+
+then:                                             ; preds = %entry
+  %int.cast1.i.i.i = add i16 %port, 5
+  br label %while.cond.i
+
+while.cond.i:                                     ; preds = %while.cond.i, %then
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i) #8
+  %andtmp.i.i = and i8 %0, 32
+  %netmp.i.not.i = icmp eq i8 %andtmp.i.i, 0
+  br i1 %netmp.i.not.i, label %while.cond.i, label %"serialWriteByte(UInt16,UInt8).exit"
+
+"serialWriteByte(UInt16,UInt8).exit":             ; preds = %while.cond.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 48, i16 %port) #8
+  br label %common.ret
+
+ifcont:                                           ; preds = %entry
+  call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(20) %digits, i8 0, i64 20, i1 false)
+  br label %while.body
+
+while.cond6.preheader:                            ; preds = %while.body
+  %gttmp30 = icmp ult i32 %count.028, 2147483647
+  br i1 %gttmp30, label %while.body9.lr.ph, label %common.ret
+
+while.body9.lr.ph:                                ; preds = %while.cond6.preheader
+  %int.cast1.i.i.i23 = add i16 %port, 5
+  %1 = zext i32 %indvars.iv to i64
+  br label %while.body9
+
+while.body:                                       ; preds = %ifcont, %while.body
+  %indvars.iv = phi i32 [ 1, %ifcont ], [ %indvars.iv.next, %while.body ]
+  %n.029 = phi i64 [ %value, %ifcont ], [ %udivtmp, %while.body ]
+  %count.028 = phi i32 [ 0, %ifcont ], [ %addtmp4, %while.body ]
+  %umodtmp = urem i64 %n.029, 10
+  %2 = sext i32 %count.028 to i64
+  %index.ptr = getelementptr i8, ptr %digits, i64 %2
+  %3 = trunc nuw nsw i64 %umodtmp to i8
+  %int.cast = or disjoint i8 %3, 48
+  store i8 %int.cast, ptr %index.ptr, align 1
+  %addtmp4 = add i32 %count.028, 1
+  %udivtmp = udiv i64 %n.029, 10
+  %netmp.not = icmp ult i64 %n.029, 10
+  %indvars.iv.next = add i32 %indvars.iv, 1
+  br i1 %netmp.not, label %while.cond6.preheader, label %while.body
+
+while.body9:                                      ; preds = %while.body9.lr.ph, %"serialWriteByte(UInt16,UInt8).exit27"
+  %indvars.iv32 = phi i64 [ %1, %while.body9.lr.ph ], [ %indvars.iv.next33, %"serialWriteByte(UInt16,UInt8).exit27" ]
+  %indvars.iv.next33 = add nsw i64 %indvars.iv32, -1
+  %index.ptr13 = getelementptr i8, ptr %digits, i64 %indvars.iv.next33
+  %load.index = load i8, ptr %index.ptr13, align 1
+  br label %while.cond.i24
+
+while.cond.i24:                                   ; preds = %while.cond.i24, %while.body9
+  %4 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i.i23) #8
+  %andtmp.i.i25 = and i8 %4, 32
+  %netmp.i.not.i26 = icmp eq i8 %andtmp.i.i25, 0
+  br i1 %netmp.i.not.i26, label %while.cond.i24, label %"serialWriteByte(UInt16,UInt8).exit27"
+
+"serialWriteByte(UInt16,UInt8).exit27":           ; preds = %while.cond.i24
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index, i16 %port) #8
+  %gttmp = icmp samesign ugt i64 %indvars.iv32, 1
+  br i1 %gttmp, label %while.body9, label %common.ret
+}
+
+; Function Attrs: nounwind
+define i8 @"serialReadByte(UInt16)"(i16 %port) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i = add i16 %port, 5
+  br label %while.cond
+
+while.cond:                                       ; preds = %while.cond, %entry
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i) #8
+  %netmp.i = trunc i8 %0 to i1
+  br i1 %netmp.i, label %while.end, label %while.cond
+
+while.end:                                        ; preds = %while.cond
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %port) #8
+  ret i8 %1
+}
+
+; Function Attrs: nounwind
+define noundef i1 @"serialTryRead(UInt16,UInt8*)"(i16 %port, ptr nofree writeonly captures(none) %out) local_unnamed_addr #1 {
+entry:
+  %int.cast1.i.i = add i16 %port, 5
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %int.cast1.i.i) #8
+  %netmp.i = trunc i8 %0 to i1
+  br i1 %netmp.i, label %ifcont, label %common.ret
+
+common.ret:                                       ; preds = %entry, %ifcont
+  ret i1 %netmp.i
+
+ifcont:                                           ; preds = %entry
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 %port) #8
+  store i8 %1, ptr %out, align 1
+  br label %common.ret
+}
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define i64 @"a8(UInt8*)"(ptr %p) local_unnamed_addr #0 {
+entry:
+  %ptrtoint = ptrtoint ptr %p to i64
+  ret i64 %ptrtoint
+}
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define i64 @"a32(UInt32*)"(ptr %p) local_unnamed_addr #0 {
+entry:
+  %ptrtoint = ptrtoint ptr %p to i64
+  ret i64 %ptrtoint
+}
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define i64 @"a64(UInt64*)"(ptr %p) local_unnamed_addr #0 {
+entry:
+  %ptrtoint = ptrtoint ptr %p to i64
+  ret i64 %ptrtoint
+}
+
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
+define i64 @"aIdtr(Idtr*)"(ptr %p) local_unnamed_addr #0 {
+entry:
+  %ptrtoint = ptrtoint ptr %p to i64
+  ret i64 %ptrtoint
+}
+
+; Function Attrs: nounwind
+define void @"check(Char*,Bool)"(ptr nofree readonly captures(none) %name, i1 %ok) local_unnamed_addr #1 {
+entry:
+  br i1 %ok, label %while.cond.i, label %while.cond.i3
+
+while.cond.i:                                     ; preds = %entry, %"serialWriteByte(UInt16,UInt8).exit19.i"
+  %i.0.i = phi i32 [ %addtmp.i, %"serialWriteByte(UInt16,UInt8).exit19.i" ], [ 0, %entry ]
+  %0 = sext i32 %i.0.i to i64
+  %index.ptr.i = getelementptr i8, ptr @utf8str.1, i64 %0
+  %load.index.i = load i8, ptr %index.ptr.i, align 1
+  switch i8 %load.index.i, label %while.cond.i16.i.preheader [
+    i8 0, label %while.cond.i.i20.preheader
+    i8 10, label %while.cond.i.i
+  ]
+
+while.cond.i.i:                                   ; preds = %while.cond.i, %while.cond.i.i
+  %1 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i = and i8 %1, 32
+  %netmp.i.not.i.i = icmp eq i8 %andtmp.i.i.i, 0
+  br i1 %netmp.i.not.i.i, label %while.cond.i.i, label %"serialWriteByte(UInt16,UInt8).exit.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i":           ; preds = %while.cond.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i16.i.preheader
+
+while.cond.i16.i.preheader:                       ; preds = %"serialWriteByte(UInt16,UInt8).exit.i", %while.cond.i
+  br label %while.cond.i16.i
+
+while.cond.i16.i:                                 ; preds = %while.cond.i16.i.preheader, %while.cond.i16.i
+  %2 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i = and i8 %2, 32
+  %netmp.i.not.i18.i = icmp eq i8 %andtmp.i.i17.i, 0
+  br i1 %netmp.i.not.i18.i, label %while.cond.i16.i, label %"serialWriteByte(UInt16,UInt8).exit19.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i":         ; preds = %while.cond.i16.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i, i16 1016) #8
+  %addtmp.i = add i32 %i.0.i, 1
+  br label %while.cond.i
+
+while.cond.i3:                                    ; preds = %entry, %"serialWriteByte(UInt16,UInt8).exit19.i17"
+  %i.0.i4 = phi i32 [ %addtmp.i18, %"serialWriteByte(UInt16,UInt8).exit19.i17" ], [ 0, %entry ]
+  %3 = sext i32 %i.0.i4 to i64
+  %index.ptr.i5 = getelementptr i8, ptr @utf8str.2, i64 %3
+  %load.index.i6 = load i8, ptr %index.ptr.i5, align 1
+  switch i8 %load.index.i6, label %while.cond.i16.i14.preheader [
+    i8 0, label %"serialWrite(UInt16,Char*).exit19"
+    i8 10, label %while.cond.i.i7
+  ]
+
+while.cond.i.i7:                                  ; preds = %while.cond.i3, %while.cond.i.i7
+  %4 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i8 = and i8 %4, 32
+  %netmp.i.not.i.i9 = icmp eq i8 %andtmp.i.i.i8, 0
+  br i1 %netmp.i.not.i.i9, label %while.cond.i.i7, label %"serialWriteByte(UInt16,UInt8).exit.i10"
+
+"serialWriteByte(UInt16,UInt8).exit.i10":         ; preds = %while.cond.i.i7
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i16.i14.preheader
+
+while.cond.i16.i14.preheader:                     ; preds = %"serialWriteByte(UInt16,UInt8).exit.i10", %while.cond.i3
+  br label %while.cond.i16.i14
+
+while.cond.i16.i14:                               ; preds = %while.cond.i16.i14.preheader, %while.cond.i16.i14
+  %5 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i15 = and i8 %5, 32
+  %netmp.i.not.i18.i16 = icmp eq i8 %andtmp.i.i17.i15, 0
+  br i1 %netmp.i.not.i18.i16, label %while.cond.i16.i14, label %"serialWriteByte(UInt16,UInt8).exit19.i17"
+
+"serialWriteByte(UInt16,UInt8).exit19.i17":       ; preds = %while.cond.i16.i14
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i6, i16 1016) #8
+  %addtmp.i18 = add i32 %i.0.i4, 1
+  br label %while.cond.i3
+
+"serialWrite(UInt16,Char*).exit19":               ; preds = %while.cond.i3
+  %FAILS.val = load i32, ptr @FAILS, align 4
+  %addtmp = add i32 %FAILS.val, 1
+  store i32 %addtmp, ptr @FAILS, align 4
+  br label %while.cond.i.i20.preheader
+
+while.cond.i.i20.preheader:                       ; preds = %while.cond.i, %"serialWrite(UInt16,Char*).exit19"
+  br label %while.cond.i.i20
+
+while.cond.i.i20:                                 ; preds = %while.cond.i.i20.preheader, %"serialWriteByte(UInt16,UInt8).exit19.i.i"
+  %i.0.i.i = phi i32 [ %addtmp.i.i, %"serialWriteByte(UInt16,UInt8).exit19.i.i" ], [ 0, %while.cond.i.i20.preheader ]
+  %6 = sext i32 %i.0.i.i to i64
+  %index.ptr.i.i = getelementptr i8, ptr %name, i64 %6
+  %load.index.i.i = load i8, ptr %index.ptr.i.i, align 1
+  switch i8 %load.index.i.i, label %ifcont.i.i [
+    i8 0, label %while.cond.i5.i
+    i8 10, label %while.cond.i.i.i
+  ]
+
+while.cond.i.i.i:                                 ; preds = %while.cond.i.i20, %while.cond.i.i.i
+  %7 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i.i = and i8 %7, 32
+  %netmp.i.not.i.i.i = icmp eq i8 %andtmp.i.i.i.i, 0
+  br i1 %netmp.i.not.i.i.i, label %while.cond.i.i.i, label %"serialWriteByte(UInt16,UInt8).exit.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i.i":         ; preds = %while.cond.i.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  %load.index9.pre.i.i = load i8, ptr %index.ptr.i.i, align 1
+  br label %ifcont.i.i
+
+ifcont.i.i:                                       ; preds = %"serialWriteByte(UInt16,UInt8).exit.i.i", %while.cond.i.i20
+  %load.index9.i.i = phi i8 [ %load.index.i.i, %while.cond.i.i20 ], [ %load.index9.pre.i.i, %"serialWriteByte(UInt16,UInt8).exit.i.i" ]
+  br label %while.cond.i16.i.i
+
+while.cond.i16.i.i:                               ; preds = %while.cond.i16.i.i, %ifcont.i.i
+  %8 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i.i = and i8 %8, 32
+  %netmp.i.not.i18.i.i = icmp eq i8 %andtmp.i.i17.i.i, 0
+  br i1 %netmp.i.not.i18.i.i, label %while.cond.i16.i.i, label %"serialWriteByte(UInt16,UInt8).exit19.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i.i":       ; preds = %while.cond.i16.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index9.i.i, i16 1016) #8
+  %addtmp.i.i = add i32 %i.0.i.i, 1
+  br label %while.cond.i.i20
+
+while.cond.i5.i:                                  ; preds = %while.cond.i.i20, %while.cond.i5.i
+  %9 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i21 = and i8 %9, 32
+  %netmp.i.not.i.i22 = icmp eq i8 %andtmp.i.i.i21, 0
+  br i1 %netmp.i.not.i.i22, label %while.cond.i5.i, label %"serialWriteByte(UInt16,UInt8).exit.i23"
+
+"serialWriteByte(UInt16,UInt8).exit.i23":         ; preds = %while.cond.i5.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i7.i
+
+while.cond.i7.i:                                  ; preds = %while.cond.i7.i, %"serialWriteByte(UInt16,UInt8).exit.i23"
+  %10 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i8.i = and i8 %10, 32
+  %netmp.i.not.i9.i = icmp eq i8 %andtmp.i.i8.i, 0
+  br i1 %netmp.i.not.i9.i, label %while.cond.i7.i, label %"serialWriteln(UInt16,Char*).exit"
+
+"serialWriteln(UInt16,Char*).exit":               ; preds = %while.cond.i7.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 10, i16 1016) #8
+  ret void
+}
+
+; Function Attrs: naked
+define void @"nkRet()"() #2 {
+entry:
+  tail call void asm sideeffect inteldialect "ret", "~{memory}"() #8
+  ret void
+}
+
+; Function Attrs: mustprogress nofree norecurse noredzone nosync nounwind willreturn memory(readwrite, argmem: none, inaccessiblemem: none, target_mem: none)
+define x86_intrcc void @"bpHandler(Void*)"(ptr nofree readnone byval({ i64, i64, i64, i64, i64 }) captures(none) %frame) #3 {
+entry:
+  %BP_HIT.val = load i32, ptr @BP_HIT, align 4
+  %addtmp = add i32 %BP_HIT.val, 1
+  store i32 %addtmp, ptr @BP_HIT, align 4
+  ret void
+}
+
+; Function Attrs: mustprogress nofree norecurse noredzone nosync nounwind willreturn memory(readwrite, argmem: none, inaccessiblemem: none, target_mem: none)
+define x86_intrcc void @"gpHandler(Void*,UInt64)"(ptr nofree readnone byval({ i64, i64, i64, i64, i64 }) captures(none) %frame, i64 %code) local_unnamed_addr #3 {
+entry:
+  %BP_HIT.val = load i32, ptr @BP_HIT, align 4
+  %addtmp = add i32 %BP_HIT.val, 100
+  store i32 %addtmp, ptr @BP_HIT, align 4
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"testAlign()"() local_unnamed_addr #1 {
+entry:
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.3, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.4, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.5, i1 true)
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"testVolatile()"() local_unnamed_addr #1 {
+entry:
+  store volatile i32 9, ptr @VBUF, align 4
+  %0 = load volatile i32, ptr @VBUF, align 4
+  %eqtmp = icmp eq i32 %0, 9
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.6, i1 %eqtmp)
+  store volatile i32 5, ptr getelementptr inbounds nuw (i8, ptr @VBUF, i64 4), align 4
+  %load.index5 = load volatile i32, ptr getelementptr inbounds nuw (i8, ptr @VBUF, i64 4), align 4
+  %eqtmp6 = icmp eq i32 %load.index5, 5
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.7, i1 %eqtmp6)
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"testPacked()"() local_unnamed_addr #1 {
+entry:
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.8, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.9, i1 true)
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"testNaked()"() local_unnamed_addr #1 {
+entry:
+  tail call void asm sideeffect inteldialect "ret", "~{memory}"() #8
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.10, i1 true)
+  ret void
+}
+
+; Function Attrs: nounwind
+define void @"testInterrupt()"() local_unnamed_addr #1 {
+entry:
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.11, i1 true)
+  tail call void asm sideeffect inteldialect "sidt [rax]", "{rax},~{memory}"(i64 ptrtoint (ptr @OLDR to i64)) #8
+  %0 = load i16, ptr @OLDR, align 8
+  %int.cast = zext i16 %0 to i32
+  %addtmp = add nuw nsw i32 %int.cast, 1
+  %divtmp24 = lshr i32 %addtmp, 3
+  %1 = load i64, ptr getelementptr inbounds nuw (i8, ptr @OLDR, i64 2), align 8
+  %inttoptr = inttoptr i64 %1 to ptr
+  %lttmp25.not = icmp eq i32 %divtmp24, 0
+  br i1 %lttmp25.not, label %while.end, label %iter.check
+
+iter.check:                                       ; preds = %entry
+  %spec.store.select = tail call i32 @llvm.umin.i32(i32 %divtmp24, i32 512)
+  %wide.trip.count = zext nneg i32 %spec.store.select to i64
+  %min.iters.check = icmp ult i16 %0, 31
+  %2 = sub i64 add (i64 ptrtoaddr (ptr @MYIDT to i64), i64 -1), %1
+  %diff.check = icmp ult i64 %2, 127
+  %or.cond = select i1 %min.iters.check, i1 true, i1 %diff.check
+  br i1 %or.cond, label %while.body.preheader, label %vector.main.loop.iter.check
+
+vector.main.loop.iter.check:                      ; preds = %iter.check
+  %min.iters.check28 = icmp ult i16 %0, 127
+  br i1 %min.iters.check28, label %vec.epilog.ph, label %vector.ph
+
+vector.ph:                                        ; preds = %vector.main.loop.iter.check
+  %n.mod.vf = and i64 %wide.trip.count, 12
+  %n.vec = and i64 %wide.trip.count, 1008
+  br label %vector.body
+
+vector.body:                                      ; preds = %vector.body, %vector.ph
+  %index = phi i64 [ 0, %vector.ph ], [ %index.next, %vector.body ]
+  %3 = getelementptr [8 x i8], ptr @MYIDT, i64 %index
+  %4 = getelementptr [8 x i8], ptr %inttoptr, i64 %index
+  %5 = getelementptr i8, ptr %4, i64 32
+  %6 = getelementptr i8, ptr %4, i64 64
+  %7 = getelementptr i8, ptr %4, i64 96
+  %wide.load = load <4 x i64>, ptr %4, align 8
+  %wide.load29 = load <4 x i64>, ptr %5, align 8
+  %wide.load30 = load <4 x i64>, ptr %6, align 8
+  %wide.load31 = load <4 x i64>, ptr %7, align 8
+  %8 = getelementptr i8, ptr %3, i64 32
+  %9 = getelementptr i8, ptr %3, i64 64
+  %10 = getelementptr i8, ptr %3, i64 96
+  store <4 x i64> %wide.load, ptr %3, align 16
+  store <4 x i64> %wide.load29, ptr %8, align 16
+  store <4 x i64> %wide.load30, ptr %9, align 16
+  store <4 x i64> %wide.load31, ptr %10, align 16
+  %index.next = add nuw i64 %index, 16
+  %11 = icmp eq i64 %index.next, %n.vec
+  br i1 %11, label %middle.block, label %vector.body, !llvm.loop !4
+
+middle.block:                                     ; preds = %vector.body
+  %cmp.n = icmp eq i64 %n.vec, %wide.trip.count
+  br i1 %cmp.n, label %while.end, label %vec.epilog.iter.check
+
+vec.epilog.iter.check:                            ; preds = %middle.block
+  %min.epilog.iters.check = icmp eq i64 %n.mod.vf, 0
+  br i1 %min.epilog.iters.check, label %while.body.preheader, label %vec.epilog.ph, !prof !7
+
+vec.epilog.ph:                                    ; preds = %vector.main.loop.iter.check, %vec.epilog.iter.check
+  %vec.epilog.resume.val = phi i64 [ %n.vec, %vec.epilog.iter.check ], [ 0, %vector.main.loop.iter.check ]
+  %n.vec33 = and i64 %wide.trip.count, 1020
+  br label %vec.epilog.vector.body
+
+vec.epilog.vector.body:                           ; preds = %vec.epilog.vector.body, %vec.epilog.ph
+  %index34 = phi i64 [ %vec.epilog.resume.val, %vec.epilog.ph ], [ %index.next36, %vec.epilog.vector.body ]
+  %12 = getelementptr [8 x i8], ptr @MYIDT, i64 %index34
+  %13 = getelementptr [8 x i8], ptr %inttoptr, i64 %index34
+  %wide.load35 = load <4 x i64>, ptr %13, align 8
+  store <4 x i64> %wide.load35, ptr %12, align 16
+  %index.next36 = add nuw i64 %index34, 4
+  %14 = icmp eq i64 %index.next36, %n.vec33
+  br i1 %14, label %vec.epilog.middle.block, label %vec.epilog.vector.body, !llvm.loop !8
+
+vec.epilog.middle.block:                          ; preds = %vec.epilog.vector.body
+  %cmp.n37 = icmp eq i64 %n.vec33, %wide.trip.count
+  br i1 %cmp.n37, label %while.end, label %while.body.preheader
+
+while.body.preheader:                             ; preds = %iter.check, %vec.epilog.iter.check, %vec.epilog.middle.block
+  %indvars.iv.ph = phi i64 [ 0, %iter.check ], [ %n.vec, %vec.epilog.iter.check ], [ %n.vec33, %vec.epilog.middle.block ]
+  %15 = sub nsw i64 %wide.trip.count, %indvars.iv.ph
+  %xtraiter = and i64 %15, 7
+  %lcmp.mod.not = icmp eq i64 %xtraiter, 0
+  br i1 %lcmp.mod.not, label %while.body.prol.loopexit, label %while.body.prol
+
+while.body.prol:                                  ; preds = %while.body.preheader, %while.body.prol
+  %indvars.iv.prol = phi i64 [ %indvars.iv.next.prol, %while.body.prol ], [ %indvars.iv.ph, %while.body.preheader ]
+  %prol.iter = phi i64 [ %prol.iter.next, %while.body.prol ], [ 0, %while.body.preheader ]
+  %index.ptr.prol = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.prol
+  %index.ptr5.prol = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.prol
+  %load.index.prol = load i64, ptr %index.ptr5.prol, align 8
+  store i64 %load.index.prol, ptr %index.ptr.prol, align 8
+  %indvars.iv.next.prol = add nuw nsw i64 %indvars.iv.prol, 1
+  %prol.iter.next = add i64 %prol.iter, 1
+  %prol.iter.cmp.not = icmp eq i64 %prol.iter.next, %xtraiter
+  br i1 %prol.iter.cmp.not, label %while.body.prol.loopexit, label %while.body.prol, !llvm.loop !9
+
+while.body.prol.loopexit:                         ; preds = %while.body.prol, %while.body.preheader
+  %indvars.iv.unr = phi i64 [ %indvars.iv.ph, %while.body.preheader ], [ %indvars.iv.next.prol, %while.body.prol ]
+  %16 = sub nsw i64 %indvars.iv.ph, %wide.trip.count
+  %17 = icmp ugt i64 %16, -8
+  br i1 %17, label %while.end, label %while.body
+
+while.body:                                       ; preds = %while.body.prol.loopexit, %while.body
+  %indvars.iv = phi i64 [ %indvars.iv.next.7, %while.body ], [ %indvars.iv.unr, %while.body.prol.loopexit ]
+  %index.ptr = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv
+  %index.ptr5 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv
+  %load.index = load i64, ptr %index.ptr5, align 8
+  store i64 %load.index, ptr %index.ptr, align 8
+  %indvars.iv.next = add nuw nsw i64 %indvars.iv, 1
+  %index.ptr.1 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next
+  %index.ptr5.1 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next
+  %load.index.1 = load i64, ptr %index.ptr5.1, align 8
+  store i64 %load.index.1, ptr %index.ptr.1, align 8
+  %indvars.iv.next.1 = add nuw nsw i64 %indvars.iv, 2
+  %index.ptr.2 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.1
+  %index.ptr5.2 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.1
+  %load.index.2 = load i64, ptr %index.ptr5.2, align 8
+  store i64 %load.index.2, ptr %index.ptr.2, align 8
+  %indvars.iv.next.2 = add nuw nsw i64 %indvars.iv, 3
+  %index.ptr.3 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.2
+  %index.ptr5.3 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.2
+  %load.index.3 = load i64, ptr %index.ptr5.3, align 8
+  store i64 %load.index.3, ptr %index.ptr.3, align 8
+  %indvars.iv.next.3 = add nuw nsw i64 %indvars.iv, 4
+  %index.ptr.4 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.3
+  %index.ptr5.4 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.3
+  %load.index.4 = load i64, ptr %index.ptr5.4, align 8
+  store i64 %load.index.4, ptr %index.ptr.4, align 8
+  %indvars.iv.next.4 = add nuw nsw i64 %indvars.iv, 5
+  %index.ptr.5 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.4
+  %index.ptr5.5 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.4
+  %load.index.5 = load i64, ptr %index.ptr5.5, align 8
+  store i64 %load.index.5, ptr %index.ptr.5, align 8
+  %indvars.iv.next.5 = add nuw nsw i64 %indvars.iv, 6
+  %index.ptr.6 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.5
+  %index.ptr5.6 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.5
+  %load.index.6 = load i64, ptr %index.ptr5.6, align 8
+  store i64 %load.index.6, ptr %index.ptr.6, align 8
+  %indvars.iv.next.6 = add nuw nsw i64 %indvars.iv, 7
+  %index.ptr.7 = getelementptr [8 x i8], ptr @MYIDT, i64 %indvars.iv.next.6
+  %index.ptr5.7 = getelementptr [8 x i8], ptr %inttoptr, i64 %indvars.iv.next.6
+  %load.index.7 = load i64, ptr %index.ptr5.7, align 8
+  store i64 %load.index.7, ptr %index.ptr.7, align 8
+  %indvars.iv.next.7 = add nuw nsw i64 %indvars.iv, 8
+  %exitcond.not.7 = icmp eq i64 %indvars.iv.next.7, %wide.trip.count
+  br i1 %exitcond.not.7, label %while.end, label %while.body, !llvm.loop !11
+
+while.end:                                        ; preds = %while.body.prol.loopexit, %while.body, %middle.block, %vec.epilog.middle.block, %entry
+  %18 = tail call i16 asm sideeffect inteldialect "mov ax, cs", "={ax},~{memory}"() #8
+  %andtmp = and i64 ptrtoint (ptr @"bpHandler(Void*)" to i64), 65535
+  %int.cast9 = zext i16 %18 to i64
+  %shltmp = shl nuw nsw i64 %int.cast9, 16
+  %ortmp = or disjoint i64 %shltmp, %andtmp
+  %19 = shl i64 ptrtoint (ptr @"bpHandler(Void*)" to i64), 32
+  %andtmp12 = and i64 %19, -281474976710656
+  %ortmp10 = or disjoint i64 %ortmp, %andtmp12
+  %ortmp14 = or disjoint i64 %ortmp10, 156130651144192
+  store i64 %ortmp14, ptr getelementptr inbounds nuw (i8, ptr @MYIDT, i64 48), align 16
+  %lshrtmp16 = lshr i64 ptrtoint (ptr @"bpHandler(Void*)" to i64), 32
+  store i64 %lshrtmp16, ptr getelementptr inbounds nuw (i8, ptr @MYIDT, i64 56), align 8
+  %20 = load i16, ptr @OLDR, align 8
+  store i16 %20, ptr @NEWR, align 8
+  store i64 ptrtoint (ptr @MYIDT to i64), ptr getelementptr inbounds nuw (i8, ptr @NEWR, i64 2), align 8
+  tail call void asm sideeffect inteldialect "lidt [rax]", "{rax},~{memory}"(i64 ptrtoint (ptr @NEWR to i64)) #8
+  br label %while.cond.i.i
+
+while.cond.i.i:                                   ; preds = %"serialWriteByte(UInt16,UInt8).exit19.i.i", %while.end
+  %i.0.i.i = phi i32 [ 0, %while.end ], [ %addtmp.i.i, %"serialWriteByte(UInt16,UInt8).exit19.i.i" ]
+  %21 = sext i32 %i.0.i.i to i64
+  %index.ptr.i.i = getelementptr i8, ptr @utf8str.12, i64 %21
+  %load.index.i.i = load i8, ptr %index.ptr.i.i, align 1
+  switch i8 %load.index.i.i, label %while.cond.i16.i.i.preheader [
+    i8 0, label %while.cond.i5.i
+    i8 10, label %while.cond.i.i.i
+  ]
+
+while.cond.i.i.i:                                 ; preds = %while.cond.i.i, %while.cond.i.i.i
+  %22 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i.i = and i8 %22, 32
+  %netmp.i.not.i.i.i = icmp eq i8 %andtmp.i.i.i.i, 0
+  br i1 %netmp.i.not.i.i.i, label %while.cond.i.i.i, label %"serialWriteByte(UInt16,UInt8).exit.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i.i":         ; preds = %while.cond.i.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i16.i.i.preheader
+
+while.cond.i16.i.i.preheader:                     ; preds = %"serialWriteByte(UInt16,UInt8).exit.i.i", %while.cond.i.i
+  br label %while.cond.i16.i.i
+
+while.cond.i16.i.i:                               ; preds = %while.cond.i16.i.i.preheader, %while.cond.i16.i.i
+  %23 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i.i = and i8 %23, 32
+  %netmp.i.not.i18.i.i = icmp eq i8 %andtmp.i.i17.i.i, 0
+  br i1 %netmp.i.not.i18.i.i, label %while.cond.i16.i.i, label %"serialWriteByte(UInt16,UInt8).exit19.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i.i":       ; preds = %while.cond.i16.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i.i, i16 1016) #8
+  %addtmp.i.i = add i32 %i.0.i.i, 1
+  br label %while.cond.i.i
+
+while.cond.i5.i:                                  ; preds = %while.cond.i.i, %while.cond.i5.i
+  %24 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i = and i8 %24, 32
+  %netmp.i.not.i.i = icmp eq i8 %andtmp.i.i.i, 0
+  br i1 %netmp.i.not.i.i, label %while.cond.i5.i, label %"serialWriteByte(UInt16,UInt8).exit.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i":           ; preds = %while.cond.i5.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i7.i
+
+while.cond.i7.i:                                  ; preds = %while.cond.i7.i, %"serialWriteByte(UInt16,UInt8).exit.i"
+  %25 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i8.i = and i8 %25, 32
+  %netmp.i.not.i9.i = icmp eq i8 %andtmp.i.i8.i, 0
+  br i1 %netmp.i.not.i9.i, label %while.cond.i7.i, label %"serialWriteln(UInt16,Char*).exit"
+
+"serialWriteln(UInt16,Char*).exit":               ; preds = %while.cond.i7.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 10, i16 1016) #8
+  tail call void asm sideeffect inteldialect "int3", "~{memory}"() #8
+  tail call void asm sideeffect inteldialect "lidt [rax]", "{rax},~{memory}"(i64 ptrtoint (ptr @OLDR to i64)) #8
+  %BP_HIT.val = load i32, ptr @BP_HIT, align 4
+  %eqtmp = icmp eq i32 %BP_HIT.val, 1
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.13, i1 %eqtmp)
+  ret void
+}
+
+; Function Attrs: noreturn nounwind
+define noundef i64 @efi_main(ptr nofree readnone captures(none) %image, ptr nofree readnone captures(none) %systab) local_unnamed_addr #4 {
+entry:
+  %digits.i = alloca [20 x i8], align 1
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 0, i16 1017) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -128, i16 1019) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 1, i16 1016) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 0, i16 1017) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 3, i16 1019) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -57, i16 1018) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 11, i16 1020) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 30, i16 1020) #8
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 -82, i16 1016) #8
+  %0 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1016) #8
+  %netmp.not.i = icmp eq i8 %0, -82
+  br i1 %netmp.not.i, label %ifcont.i, label %while.cond.i.i.preheader
+
+ifcont.i:                                         ; preds = %entry
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 15, i16 1020) #8
+  br label %while.cond.i.i.preheader
+
+while.cond.i.i.preheader:                         ; preds = %entry, %ifcont.i
+  br label %while.cond.i.i
+
+while.cond.i.i:                                   ; preds = %while.cond.i.i.preheader, %"serialWriteByte(UInt16,UInt8).exit19.i.i"
+  %i.0.i.i = phi i32 [ %addtmp.i.i, %"serialWriteByte(UInt16,UInt8).exit19.i.i" ], [ 0, %while.cond.i.i.preheader ]
+  %1 = sext i32 %i.0.i.i to i64
+  %index.ptr.i.i = getelementptr i8, ptr @utf8str.14, i64 %1
+  %load.index.i.i = load i8, ptr %index.ptr.i.i, align 1
+  switch i8 %load.index.i.i, label %while.cond.i16.i.i.preheader [
+    i8 0, label %while.cond.i5.i
+    i8 10, label %while.cond.i.i.i
+  ]
+
+while.cond.i.i.i:                                 ; preds = %while.cond.i.i, %while.cond.i.i.i
+  %2 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i.i = and i8 %2, 32
+  %netmp.i.not.i.i.i = icmp eq i8 %andtmp.i.i.i.i, 0
+  br i1 %netmp.i.not.i.i.i, label %while.cond.i.i.i, label %"serialWriteByte(UInt16,UInt8).exit.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i.i":         ; preds = %while.cond.i.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i16.i.i.preheader
+
+while.cond.i16.i.i.preheader:                     ; preds = %"serialWriteByte(UInt16,UInt8).exit.i.i", %while.cond.i.i
+  br label %while.cond.i16.i.i
+
+while.cond.i16.i.i:                               ; preds = %while.cond.i16.i.i.preheader, %while.cond.i16.i.i
+  %3 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i.i = and i8 %3, 32
+  %netmp.i.not.i18.i.i = icmp eq i8 %andtmp.i.i17.i.i, 0
+  br i1 %netmp.i.not.i18.i.i, label %while.cond.i16.i.i, label %"serialWriteByte(UInt16,UInt8).exit19.i.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i.i":       ; preds = %while.cond.i16.i.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i.i, i16 1016) #8
+  %addtmp.i.i = add i32 %i.0.i.i, 1
+  br label %while.cond.i.i
+
+while.cond.i5.i:                                  ; preds = %while.cond.i.i, %while.cond.i5.i
+  %4 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i = and i8 %4, 32
+  %netmp.i.not.i.i = icmp eq i8 %andtmp.i.i.i, 0
+  br i1 %netmp.i.not.i.i, label %while.cond.i5.i, label %"serialWriteByte(UInt16,UInt8).exit.i"
+
+"serialWriteByte(UInt16,UInt8).exit.i":           ; preds = %while.cond.i5.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i7.i
+
+while.cond.i7.i:                                  ; preds = %while.cond.i7.i, %"serialWriteByte(UInt16,UInt8).exit.i"
+  %5 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i8.i = and i8 %5, 32
+  %netmp.i.not.i9.i = icmp eq i8 %andtmp.i.i8.i, 0
+  br i1 %netmp.i.not.i9.i, label %while.cond.i7.i, label %"serialWriteln(UInt16,Char*).exit"
+
+"serialWriteln(UInt16,Char*).exit":               ; preds = %while.cond.i7.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 10, i16 1016) #8
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.3, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.4, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.5, i1 true)
+  store volatile i32 9, ptr @VBUF, align 4
+  %6 = load volatile i32, ptr @VBUF, align 4
+  %eqtmp.i = icmp eq i32 %6, 9
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.6, i1 %eqtmp.i)
+  store volatile i32 5, ptr getelementptr inbounds nuw (i8, ptr @VBUF, i64 4), align 4
+  %load.index5.i = load volatile i32, ptr getelementptr inbounds nuw (i8, ptr @VBUF, i64 4), align 4
+  %eqtmp6.i = icmp eq i32 %load.index5.i, 5
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.7, i1 %eqtmp6.i)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.8, i1 true)
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.9, i1 true)
+  tail call void asm sideeffect inteldialect "ret", "~{memory}"() #8
+  tail call void @"check(Char*,Bool)"(ptr nonnull @utf8str.10, i1 true)
+  tail call void @"testInterrupt()"()
+  br label %while.cond.i
+
+while.cond.i:                                     ; preds = %"serialWriteByte(UInt16,UInt8).exit19.i", %"serialWriteln(UInt16,Char*).exit"
+  %i.0.i = phi i32 [ 0, %"serialWriteln(UInt16,Char*).exit" ], [ %addtmp.i, %"serialWriteByte(UInt16,UInt8).exit19.i" ]
+  %7 = sext i32 %i.0.i to i64
+  %index.ptr.i = getelementptr i8, ptr @utf8str.15, i64 %7
+  %load.index.i = load i8, ptr %index.ptr.i, align 1
+  switch i8 %load.index.i, label %while.cond.i16.i.preheader [
+    i8 0, label %"serialWrite(UInt16,Char*).exit"
+    i8 10, label %while.cond.i.i5
+  ]
+
+while.cond.i.i5:                                  ; preds = %while.cond.i, %while.cond.i.i5
+  %8 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i6 = and i8 %8, 32
+  %netmp.i.not.i.i7 = icmp eq i8 %andtmp.i.i.i6, 0
+  br i1 %netmp.i.not.i.i7, label %while.cond.i.i5, label %"serialWriteByte(UInt16,UInt8).exit.i8"
+
+"serialWriteByte(UInt16,UInt8).exit.i8":          ; preds = %while.cond.i.i5
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i16.i.preheader
+
+while.cond.i16.i.preheader:                       ; preds = %"serialWriteByte(UInt16,UInt8).exit.i8", %while.cond.i
+  br label %while.cond.i16.i
+
+while.cond.i16.i:                                 ; preds = %while.cond.i16.i.preheader, %while.cond.i16.i
+  %9 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i17.i = and i8 %9, 32
+  %netmp.i.not.i18.i = icmp eq i8 %andtmp.i.i17.i, 0
+  br i1 %netmp.i.not.i18.i, label %while.cond.i16.i, label %"serialWriteByte(UInt16,UInt8).exit19.i"
+
+"serialWriteByte(UInt16,UInt8).exit19.i":         ; preds = %while.cond.i16.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i, i16 1016) #8
+  %addtmp.i = add i32 %i.0.i, 1
+  br label %while.cond.i
+
+"serialWrite(UInt16,Char*).exit":                 ; preds = %while.cond.i
+  %FAILS.val = load i32, ptr @FAILS, align 4
+  call void @llvm.lifetime.start.p0(ptr nonnull %digits.i)
+  %eqtmp.i10 = icmp eq i32 %FAILS.val, 0
+  br i1 %eqtmp.i10, label %while.cond.i.i15, label %ifcont.i11
+
+while.cond.i.i15:                                 ; preds = %"serialWrite(UInt16,Char*).exit", %while.cond.i.i15
+  %10 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i16 = and i8 %10, 32
+  %netmp.i.not.i.i17 = icmp eq i8 %andtmp.i.i.i16, 0
+  br i1 %netmp.i.not.i.i17, label %while.cond.i.i15, label %"serialWriteByte(UInt16,UInt8).exit.i18"
+
+"serialWriteByte(UInt16,UInt8).exit.i18":         ; preds = %while.cond.i.i15
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 48, i16 1016) #8
+  br label %"serialWriteDec(UInt16,UInt64).exit"
+
+ifcont.i11:                                       ; preds = %"serialWrite(UInt16,Char*).exit"
+  %int.cast = sext i32 %FAILS.val to i64
+  call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(20) %digits.i, i8 0, i64 20, i1 false)
+  br label %while.body.i
+
+while.cond6.preheader.i:                          ; preds = %while.body.i
+  %gttmp30.i = icmp ult i32 %count.028.i, 2147483647
+  br i1 %gttmp30.i, label %while.body9.lr.ph.i, label %"serialWriteDec(UInt16,UInt64).exit"
+
+while.body9.lr.ph.i:                              ; preds = %while.cond6.preheader.i
+  %11 = zext i32 %indvars.iv.i to i64
+  br label %while.body9.i
+
+while.body.i:                                     ; preds = %while.body.i, %ifcont.i11
+  %indvars.iv.i = phi i32 [ 1, %ifcont.i11 ], [ %indvars.iv.next.i, %while.body.i ]
+  %n.029.i = phi i64 [ %int.cast, %ifcont.i11 ], [ %udivtmp.i, %while.body.i ]
+  %count.028.i = phi i32 [ 0, %ifcont.i11 ], [ %addtmp4.i, %while.body.i ]
+  %umodtmp.i = urem i64 %n.029.i, 10
+  %12 = sext i32 %count.028.i to i64
+  %index.ptr.i12 = getelementptr i8, ptr %digits.i, i64 %12
+  %13 = trunc nuw nsw i64 %umodtmp.i to i8
+  %int.cast.i = or disjoint i8 %13, 48
+  store i8 %int.cast.i, ptr %index.ptr.i12, align 1
+  %addtmp4.i = add i32 %count.028.i, 1
+  %udivtmp.i = udiv i64 %n.029.i, 10
+  %netmp.not.i13 = icmp ult i64 %n.029.i, 10
+  %indvars.iv.next.i = add i32 %indvars.iv.i, 1
+  br i1 %netmp.not.i13, label %while.cond6.preheader.i, label %while.body.i
+
+while.body9.i:                                    ; preds = %"serialWriteByte(UInt16,UInt8).exit27.i", %while.body9.lr.ph.i
+  %indvars.iv32.i = phi i64 [ %11, %while.body9.lr.ph.i ], [ %indvars.iv.next33.i, %"serialWriteByte(UInt16,UInt8).exit27.i" ]
+  %indvars.iv.next33.i = add nsw i64 %indvars.iv32.i, -1
+  %index.ptr13.i = getelementptr i8, ptr %digits.i, i64 %indvars.iv.next33.i
+  %load.index.i14 = load i8, ptr %index.ptr13.i, align 1
+  br label %while.cond.i24.i
+
+while.cond.i24.i:                                 ; preds = %while.cond.i24.i, %while.body9.i
+  %14 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i25.i = and i8 %14, 32
+  %netmp.i.not.i26.i = icmp eq i8 %andtmp.i.i25.i, 0
+  br i1 %netmp.i.not.i26.i, label %while.cond.i24.i, label %"serialWriteByte(UInt16,UInt8).exit27.i"
+
+"serialWriteByte(UInt16,UInt8).exit27.i":         ; preds = %while.cond.i24.i
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 %load.index.i14, i16 1016) #8
+  %gttmp.i = icmp samesign ugt i64 %indvars.iv32.i, 1
+  br i1 %gttmp.i, label %while.body9.i, label %"serialWriteDec(UInt16,UInt64).exit"
+
+"serialWriteDec(UInt16,UInt64).exit":             ; preds = %"serialWriteByte(UInt16,UInt8).exit27.i", %"serialWriteByte(UInt16,UInt8).exit.i18", %while.cond6.preheader.i
+  call void @llvm.lifetime.end.p0(ptr nonnull %digits.i)
+  br label %while.cond.i5.i35
+
+while.cond.i5.i35:                                ; preds = %"serialWriteDec(UInt16,UInt64).exit", %while.cond.i5.i35
+  %15 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i.i36 = and i8 %15, 32
+  %netmp.i.not.i.i37 = icmp eq i8 %andtmp.i.i.i36, 0
+  br i1 %netmp.i.not.i.i37, label %while.cond.i5.i35, label %"serialWriteByte(UInt16,UInt8).exit.i38"
+
+"serialWriteByte(UInt16,UInt8).exit.i38":         ; preds = %while.cond.i5.i35
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 13, i16 1016) #8
+  br label %while.cond.i7.i39
+
+while.cond.i7.i39:                                ; preds = %while.cond.i7.i39, %"serialWriteByte(UInt16,UInt8).exit.i38"
+  %16 = tail call i8 asm sideeffect inteldialect "in al, dx", "={al},{dx},~{memory}"(i16 1021) #8
+  %andtmp.i.i8.i40 = and i8 %16, 32
+  %netmp.i.not.i9.i41 = icmp eq i8 %andtmp.i.i8.i40, 0
+  br i1 %netmp.i.not.i9.i41, label %while.cond.i7.i39, label %"serialWriteln(UInt16,Char*).exit42"
+
+"serialWriteln(UInt16,Char*).exit42":             ; preds = %while.cond.i7.i39
+  tail call void asm sideeffect inteldialect "out dx, al", "{al},{dx},~{memory}"(i8 10, i16 1016) #8
+  br label %while.cond
+
+while.cond:                                       ; preds = %while.cond, %"serialWriteln(UInt16,Char*).exit42"
+  tail call void asm sideeffect inteldialect "hlt", "~{memory}"() #8
+  br label %while.cond
+}
+
+; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
+declare i32 @llvm.umin.i32(i32, i32) #5
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg) #6
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.start.p0(ptr captures(none)) #7
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.end.p0(ptr captures(none)) #7
+
+attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) "no-stack-arg-probe" }
+attributes #1 = { nounwind "no-stack-arg-probe" }
+attributes #2 = { naked "no-stack-arg-probe" }
+attributes #3 = { mustprogress nofree norecurse noredzone nosync nounwind willreturn memory(readwrite, argmem: none, inaccessiblemem: none, target_mem: none) "no-stack-arg-probe" }
+attributes #4 = { noreturn nounwind "no-stack-arg-probe" }
+attributes #5 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #6 = { nocallback nofree nosync nounwind willreturn memory(argmem: write) }
+attributes #7 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #8 = { nounwind }
+
+!llvm.module.flags = !{!0, !1, !2, !3}
+
+!0 = !{i32 2, !"source.file", !"docs\\examples\\probes\\k_probe.os"}
+!1 = !{i32 2, !"language.standard", !"latest"}
+!2 = !{i32 2, !"compile.mode", !"aot"}
+!3 = !{i32 2, !"safety.level", i32 0}
+!4 = distinct !{!4, !5, !6}
+!5 = !{!"llvm.loop.isvectorized", i32 1}
+!6 = !{!"llvm.loop.unroll.runtime.disable"}
+!7 = !{!"branch_weights", i32 4, i32 12}
+!8 = distinct !{!8, !5, !6}
+!9 = distinct !{!9, !10}
+!10 = !{!"llvm.loop.unroll.disable"}
+!11 = distinct !{!11, !5}

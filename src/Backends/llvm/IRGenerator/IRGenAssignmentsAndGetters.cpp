@@ -11,6 +11,9 @@
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <string>
+#include <cstdio>
+#include <typeinfo>
+#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -19,6 +22,13 @@ namespace Omniscript {
 // Storage (alloca / global) of variables declared `volatile`. Every later load and store of such a
 // variable is emitted volatile too, so the optimizer cannot remove, merge or reorder them.
 static std::unordered_set<const llvm::Value*> volatileStorage;
+
+// Storage (alloca / global) of variables declared with an unsigned type. getVariable marks every
+// value loaded from such storage in `unsignedValues`, so generateCast zero-extends it (BUG-001).
+static std::unordered_set<const llvm::Value*> unsignedStorage;
+
+// Lets other IR files (parameter allocas in IRGenFunctions.cpp) mark their storage as unsigned.
+void markUnsignedStorage(const llvm::Value* storage) { unsignedStorage.insert(storage); }
 
 // generateCast is signless and always sign-extends. A u8/u16/u32 value widened into a wider
 // variable (`let x: int = A[0]`) must zero-extend or bytes >= 0x80 turn negative.
@@ -293,25 +303,47 @@ llvm::Value* IRGenerator::assignVariable(
     // whole initialisation.
     auto isPlainStruct = [&]() -> bool {
         auto* st = type ? llvm::dyn_cast<llvm::StructType>(type) : nullptr;
-        if (!st || !st->hasName() || st->isOpaque() || st->getNumElements() == 0) return false;   // unnamed = Nullable<T>
+        if (!st || !st->hasName() || st->isOpaque() || st->getNumElements() == 0) { if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] %s\n", "exit1: not a named struct type"); return false; }   // unnamed = Nullable<T>
         auto omni = statement->getType();
-        if (!omni || omni->isPointer() || omni->isNullable()) return false;
+        if (!omni || omni->isPointer() || omni->isNullable()) { if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] %s\n", "exit2: type null/pointer/nullable"); return false; }
         auto udt = std::dynamic_pointer_cast<UserDefinedType>(omni);
-        if (!udt) return false;
+        if (!udt) { if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] %s\n", "exit3: not UserDefinedType: %s", omni->toString().c_str()); return false; }
         // This used to test `omni->getKind() != Kind::Struct`. A user type does not necessarily report
         // Kind::Struct (the trace showed defaultsApply=0 for a plain `struct R` with no constructor), so classes
         // are excluded by symbol instead, trying the same spellings as the front end (alias-qualified, bare).
         std::vector<std::string> names{udt->name};
         const size_t dot = udt->name.rfind('.');
         if (dot != std::string::npos) names.push_back(udt->name.substr(dot + 1));
+        // Classes and structs with constructors now get their field defaults too (K04, I01, K07, Y07).
+        // A type whose constructors all need arguments is left alone (`let c: C;` cannot call them, and
+        // building the default call would report an arity error): require a zero-argument constructor
+        // (LLVM function `<T>.constructor*` taking only `this`) whenever any constructor exists.
         for (const auto& n : names) {
-            if (std::dynamic_pointer_cast<ClassExpression>(scope->get(n))) return false;   // classes: unchanged
-            if (!scope->getOverloads(n + ".constructor").empty()) return false;            // constructor initialises it
+            if (scope->getOverloads(n + ".constructor").empty()) continue;
+            bool zeroArgCtor = false;
+            bool anyCtorEmitted = false;
+            if (activeModule) {
+                for (llvm::Function& f : activeModule->functions()) {
+                    if (!f.getName().starts_with(n + ".constructor")) continue;
+                    anyCtorEmitted = true;
+                    if (f.arg_size() == 1) { zeroArgCtor = true; break; }
+                }
+            }
+            // Constructors are not emitted yet when `main` is generated before the class body: then the parser-
+            // inserted empty constructor is assumed (hypothesis (a) for K04/K07/I01/Y07).
+            if (!anyCtorEmitted) zeroArgCtor = true;
+            if (std::getenv("OS_TRACE_DEFAULTS"))
+                fprintf(stderr, "[defaults] type=%s emitted=%d zeroArg=%d elems=%u\n", n.c_str(), (int)anyCtorEmitted, (int)zeroArgCtor, st->getNumElements());
+            if (!zeroArgCtor) return false;
+            if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] %s\n", "ctor ok for %s", n.c_str());
         }
         return true;
     };
     auto structDefaultsApply = [&]() -> bool {
-        if ((statement->getValue() && !implicitNullInit) || statement->isExtern || statement->isReassignment) return false;
+        if ((statement->getValue() && !implicitNullInit) || statement->isExtern || statement->isReassignment) {
+            if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] exit0: var=%s value=%s nullInit=%d type=%s\n", statement->variableName.c_str(), statement->getValue() ? typeid(*statement->getValue()).name() : "none", (int)implicitNullInit, statement->getType() ? statement->getType()->toString().c_str() : "?");
+            return false;
+        }
         return isPlainStruct();
     };
     // The default value of every field, in field order (the same list `R()` is built from). Returns false when
@@ -322,6 +354,8 @@ llvm::Value* IRGenerator::assignVariable(
         auto udt = std::dynamic_pointer_cast<UserDefinedType>(statement->getType());
         std::vector<std::shared_ptr<Statement>> noArgs;
         auto callExpr = std::dynamic_pointer_cast<CallExpression>(std::make_shared<Call>(udt->name, noArgs)->express(scope));
+        if (std::getenv("OS_TRACE_DEFAULTS"))
+            fprintf(stderr, "[defaults] call=%d members=%zu elems=%u\n", callExpr ? 1 : 0, callExpr ? callExpr->members.size() : (size_t)0, st->getNumElements());
         if (!callExpr || callExpr->members.size() != st->getNumElements()) return false;
         for (const auto& m : callExpr->members) {
             if (!m || !m->value) return false;
@@ -366,6 +400,7 @@ llvm::Value* IRGenerator::assignVariable(
         const auto declSpan = statement->getSpan();
         globalDeclSites[gVar] = std::string(declSpan.start.filePath) + ":" + std::to_string(declSpan.start.line);
         if (isVolatile) volatileStorage.insert(gVar);
+        if (isUnsignedKind(statement->getType())) unsignedStorage.insert(gVar);
         if (const unsigned wanted = variableAlignment(statement->variableName)) {
             gVar->setAlignment(llvm::Align(wanted));   // `let x: T align(N)`
         }
@@ -615,6 +650,7 @@ llvm::Value* IRGenerator::assignVariable(
     llvm::AllocaInst* alloca = Builder->CreateAlloca(type, nullptr, name);
     Builder->restoreIP(savedIP);
     if (isVolatile) volatileStorage.insert(alloca);
+    if (isUnsignedKind(statement->getType())) unsignedStorage.insert(alloca);
 
     // Set alignment
     llvm::Align align = activeModule->getDataLayout().getPrefTypeAlign(type);
@@ -624,7 +660,11 @@ llvm::Value* IRGenerator::assignVariable(
     alloca->setAlignment(align);
 
     // --- Handle initialization ---
-    if (statement->getValue()) {
+    if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] local '%s' value=%s nullInit=%d type=%s\n", name.c_str(), statement->getValue() ? typeid(*statement->getValue()).name() : "none", (int)implicitNullInit, statement->getType() ? statement->getType()->toString().c_str() : "?");
+    // Patch 23: `let x: T;` arrives with an implicit null value; when field defaults apply, take the no-initializer
+    // branch below (zero fill + stores of the defaults) instead of codegen of the null placeholder.
+    const bool takeDefaultsBranch = implicitNullInit && structDefaultsApply();
+    if (statement->getValue() && !takeDefaultsBranch) {
         if (type->isArrayTy()) {
             if (auto arrayLit = std::dynamic_pointer_cast<FixedArrayExpression>(statement->getValue())) {
                 llvm::ArrayType* arrayType = llvm::cast<llvm::ArrayType>(type);
@@ -750,6 +790,10 @@ llvm::Value* IRGenerator::getVariable(const std::string& name, bool extractValue
 
     if (extractValue && isNullableStruct(loaded->getType())) {
         return Builder->CreateExtractValue(loaded, 1);
+    }
+
+    if (unsignedStorage.count(val) && loaded->getType()->isIntegerTy()) {
+        unsignedValues.insert(loaded);   // u8/u16/u32/u64 local or global: widen with zext
     }
 
     return loaded;

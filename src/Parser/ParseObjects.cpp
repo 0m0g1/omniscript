@@ -118,6 +118,11 @@ std::shared_ptr<Statement> Parser::parseClass() {
 
     while (currentToken.getType() != TokenTypes::RightBrace) {
         MemberModifiers modifiers = parseMemberModifiers();
+        // `const n: int = 5;` / `public const n: int = 5;` (K15): the modifier parser does not take `const`.
+        while (currentToken.getType() == TokenTypes::Const) {
+            eat(TokenTypes::Const);
+            modifiers.isConst = true;
+        }
 
         // ---- TEXTUAL INCLUDE (class body) ----
         if (currentToken.getType() == TokenTypes::Include) {
@@ -236,6 +241,27 @@ std::shared_ptr<Statement> Parser::parseClass() {
             if (auto ctxAware = std::dynamic_pointer_cast<ContextAwareStatement>(valueExpr)) {
                 ctxAware->pushContext(className);
             }
+        } else if (currentToken.getType() == TokenTypes::LeftParen &&
+                   (memberName == "constructor" || memberName == "destructor") &&
+                   lexer.peekToken(1).getType() == TokenTypes::RightParen &&
+                   lexer.peekToken(2).getType() == TokenTypes::Assign &&
+                   lexer.peekToken(3).getValue() == "default") {
+            // `constructor() = default;` / `destructor() = default;` (K14): the compiler-generated one is the
+            // empty body (field defaults are applied by the instance creation / constructor entry).
+            eat(TokenTypes::LeftParen);
+            eat(TokenTypes::RightParen);
+            eat(TokenTypes::Assign);
+            eat(currentToken.getType());   // `default`
+            auto emptyBody = BlockStatement::create();
+            auto defaulted = std::make_shared<FunctionDeclaration>(
+                className + "." + memberName,
+                std::vector<std::shared_ptr<Statement>>{},
+                emptyBody,
+                resolveType({"void"})
+            );
+            defaulted->pushContext(className);
+            valueExpr = defaulted;
+            modifiers.isDefault = true;
         } else if (currentToken.getType() == TokenTypes::LeftParen) {
             valueExpr = parseLambdaFunction(className + "." + memberName);
             auto methodExpr = std::dynamic_pointer_cast<FunctionDeclaration>(valueExpr);

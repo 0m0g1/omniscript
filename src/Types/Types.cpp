@@ -106,6 +106,28 @@ std::shared_ptr<Type> resolveType(const std::vector<std::string>& dataTypes) {
         return Type::createInvalid();
     }
 
+    // Leading `volatile` qualifier (emitted by Parser::parseType): `volatile u32*` -> ["volatile","u32","*"].
+    // PointerType::isVolatile means "accesses through this pointer are volatile", so the flag goes on the
+    // innermost pointer, the one whose pointee is the volatile object (`volatile u32**` = pointer to pointer to volatile u32).
+    if (dataTypes[0] == "volatile") {
+        std::vector<std::string> rest(dataTypes.begin() + 1, dataTypes.end());
+        if (rest.empty()) {
+            TYPE_ERROR("Expected a type after 'volatile'");
+            return Type::createInvalid();
+        }
+        auto qualified = resolveType(rest);
+        if (!qualified || qualified->isInvalid()) return qualified;
+        auto ptr = std::dynamic_pointer_cast<PointerType>(qualified);
+        if (!ptr) {
+            TYPE_ERROR("'volatile' is only supported on pointer types (e.g. `volatile u32*`); "
+                       "for a plain variable take its address and use a volatile pointer, or use the volatile_load_*/volatile_store_* intrinsics");
+            return Type::createInvalid();
+        }
+        while (auto inner = std::dynamic_pointer_cast<PointerType>(ptr->getPointeeType())) ptr = inner;
+        ptr->isVolatile = true;
+        return qualified;
+    }
+
     size_t index = 0;
 
     // NEW: parenthesized sub-type with optional suffix, e.g.

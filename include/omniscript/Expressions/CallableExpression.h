@@ -25,7 +25,12 @@ struct Callable : public virtual Expression {
     std::vector<std::shared_ptr<FunctionInputExpression>> cloneParameters() const {
         std::vector<std::shared_ptr<FunctionInputExpression>> clonedParams;
         for (const auto& parameter : parameters) {
-            clonedParams.push_back(std::dynamic_pointer_cast<FunctionInputExpression>(parameter->clone()));
+            // A class's `parameters` also hold its method expressions (ConstructClassPrototype pushes them
+            // there). They are not inputs: casting them gave nullptr entries that crashed Call argument
+            // binding (BUG-015). Keep only real inputs.
+            if (!parameter) continue;
+            auto input = std::dynamic_pointer_cast<FunctionInputExpression>(parameter->clone());
+            if (input) clonedParams.push_back(input);
         }
         return clonedParams;
     }

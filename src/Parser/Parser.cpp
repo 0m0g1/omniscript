@@ -73,6 +73,10 @@ std::string Parser::expectedIdentifierMessage(const std::string& what) const {
 }
         
 
+// Set by a parse routine that already reported a specific error before returning nullptr, so parseProgram
+// does not add the generic "Failed to parse statement" on top of it.
+bool g_errorAlreadyReported = false;
+
 void Parser::parseProgram() {
     FileSpan span;
     span.start.line = currentToken.getLine();
@@ -104,13 +108,17 @@ void Parser::parseProgram() {
             stmtSpan.end.col = previousToken.getColumn();
             stmtSpan.end.filePath = previousToken.getFilePath();
 
-            // Enhanced error reporting with source location
-            REPORT_ERROR_WITH_SPAN_AND_SUGGESTION(
-                Console::SYNTAX_ERROR,
-                "Failed to parse statement",
-                "To resolve this:\n1. Verify statement syntax\n2. Check for valid statement types\n3. Ensure proper declaration",
-                stmtSpan
-            );
+            // Enhanced error reporting with source location (skipped when a specific error was already reported)
+            if (g_errorAlreadyReported) {
+                g_errorAlreadyReported = false;
+            } else {
+                REPORT_ERROR_WITH_SPAN_AND_SUGGESTION(
+                    Console::SYNTAX_ERROR,
+                    "Failed to parse statement",
+                    "To resolve this:\n1. Verify statement syntax\n2. Check for valid statement types\n3. Ensure proper declaration",
+                    stmtSpan
+                );
+            }
             
             // Try to recover by consuming the current token
             if (currentToken.getType() != TokenTypes::EOI) {

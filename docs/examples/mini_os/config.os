@@ -1,6 +1,7 @@
 // config.os - constants and shared globals for the mini OS.
-// RULE: every const is a plain literal. A const initialised from another const gives 0 today (open compiler bug).
+// A const may now be initialised from another const (fixed 2026-12-03, p4_init), but keep plain literals anyway.
 // Colors are plain ints (0x00RRGGBB); gfx.os converts to u32 when storing.
+// Array sizes in other files are written as literals (16 = MAX_WIN, 64 = event ring); keep them in step.
 
 const MAX_WIN: int = 16;
 const TASKBAR_H: int = 32;
@@ -51,4 +52,5 @@ const C_RED: int = 0x00B02020;
 // Shared globals (set in one place, read everywhere)
 let DIRTY: int = 1;        // 1 = recompose + present on the next frame
 let TICKS: int = 0;        // frame loop counter (~100 per second, approximate)
-let REQ_OPEN: int = 0;     // apps set this to an APP_* id; wm.os opens it (apps never call wm.os)
+let REQ_OPEN: int = 0;     // apps set this to an APP_* id; main opens it (apps never call wm.os)
+let WIN_OPEN: int = 0;     // number of open windows (written by wm.os, read by apps)

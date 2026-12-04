@@ -1622,8 +1622,14 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
                 Builder->CreateGlobalString("true", ".interp.true", 0, mod),
                 Builder->CreateGlobalString("false", ".interp.false", 0, mod)));
         } else if (t->isIntegerTy()) {
-            fmt += "%lld";
-            fmtArgs.push_back(Builder->CreateSExtOrTrunc(v, i64Ty));
+            // Unsigned values (u8 200, u32 4000000000) must zero-extend and print unsigned (Z03).
+            if (isUnsignedOmniType(part.expr->getType()) || unsignedValues.count(v) > 0) {
+                fmt += "%llu";
+                fmtArgs.push_back(Builder->CreateZExtOrTrunc(v, i64Ty));
+            } else {
+                fmt += "%lld";
+                fmtArgs.push_back(Builder->CreateSExtOrTrunc(v, i64Ty));
+            }
         } else if (t->isFloatingPointTy()) {
             fmt += "%g";
             fmtArgs.push_back(Builder->CreateFPCast(v, f64Ty));

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <omniscript/Core.h>
+#include <omniscript/FunctionAttributes.h>
 #include <omniscript/Console.h>
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/FunctionStatement.h>
@@ -675,6 +676,13 @@ bool GenericInstantiator::ensureInstance(const std::shared_ptr<UserDefinedType>&
         }
 
         newBody.push_back(member->clone());
+    }
+
+    // `packed struct Pk<T> {...}`: the parser records only the template's own name (`Pk`), but the instance is
+    // created under `Pk_u64`, so createStructType would not find it and the instance was laid out unpacked
+    // (BUG-009: C20, P04, P05, P06). Register the instance name as packed too.
+    if (isPackedStruct(tmpl.name) || isPackedStruct(udt->templateName)) {
+        packedStructRegistry().insert(instName);
     }
 
     auto proto = std::make_shared<ConstructStructPrototype>(instName, newBody);   // no typeParams: concrete

@@ -840,6 +840,10 @@ std::shared_ptr<Literal> BoolLiteral::castTo(std::shared_ptr<Type> targetType) c
     }
 }
 
+// A negative integer converted to char32_t (`let c: char = -3;`) is far above U+10FFFF, and the UTF-32 encoders
+// throw "Invalid UTF-32 codepoint" (BUG-006). Such a value is a raw byte / unit, not a code point: keep its low bits.
+static bool isRawCharUnit(char32_t v) { return v > 0x10FFFF; }
+
 std::shared_ptr<Expression> CharacterLiteral::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
 
@@ -848,8 +852,12 @@ std::shared_ptr<Expression> CharacterLiteral::express(SymbolTableType scope) {
     if (!type) {
         DEBUG_LOG("Creating a char literal");
         type = Type::createPrimitiveType(Kind::Char);
-        auto utf8 = utf32_to_utf8(std::u32string(1, value));
-        result = std::make_shared<Primitive<char>>(utf8[0]);
+        if (isRawCharUnit(value)) {
+            result = std::make_shared<Primitive<char>>(static_cast<char>(value & 0xFF));
+        } else {
+            auto utf8 = utf32_to_utf8(std::u32string(1, value));
+            result = std::make_shared<Primitive<char>>(utf8[0]);
+        }
         result->setSpan(this->getSpan());
         return result;
     }
@@ -887,13 +895,21 @@ std::shared_ptr<Expression> CharacterLiteral::express(SymbolTableType scope) {
 
     if (type->isChar(8)) {
         DEBUG_LOG("Creating UTF-8 char");
-        std::string utf8_value = utf32_to_utf8(std::u32string(1, value));
-        result = std::make_shared<Primitive<char>>(utf8_value[0]);
+        if (isRawCharUnit(value)) {
+            result = std::make_shared<Primitive<char>>(static_cast<char>(value & 0xFF));
+        } else {
+            std::string utf8_value = utf32_to_utf8(std::u32string(1, value));
+            result = std::make_shared<Primitive<char>>(utf8_value[0]);
+        }
     }
     else if (type->isChar(16)) {
         DEBUG_LOG("Creating UTF-16 char");
-        std::u16string utf16_value = utf32_to_utf16(std::u32string(1, value));
-        result = std::make_shared<Primitive<char16_t>>(utf16_value[0]);
+        if (isRawCharUnit(value)) {
+            result = std::make_shared<Primitive<char16_t>>(static_cast<char16_t>(value & 0xFFFF));
+        } else {
+            std::u16string utf16_value = utf32_to_utf16(std::u32string(1, value));
+            result = std::make_shared<Primitive<char16_t>>(utf16_value[0]);
+        }
     }
     else if (type->isChar(32)) {
         DEBUG_LOG("Creating UTF-32 char");

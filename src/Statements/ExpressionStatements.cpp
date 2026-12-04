@@ -593,6 +593,20 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 if (rightTyped) rightTyped->setType(leftType);
             } else if (leftType->isNull() && rightType->isNullable()) {
                 if (leftTyped) leftTyped->setType(rightType);
+            } else if (std::dynamic_pointer_cast<IntegerLiteral>(right) && !std::dynamic_pointer_cast<IntegerLiteral>(left) &&
+                       fixedIntWidth(leftType) && fixedIntWidth(leftType) < 32 && fixedIntWidth(rightType)) {
+                // C-style promotion (BUG-003): `i8_var < 200` must compare against 200, not the literal wrapped to
+                // 8 bits (-56). Compare in int: widen the narrow variable instead of narrowing the literal.
+                auto promoted = Type::createPrimitiveType(Kind::Int32);
+                left = std::make_shared<ASTCast>(left, promoted);
+                leftType = promoted;
+                if (rightTyped) rightTyped->setType(promoted);
+            } else if (std::dynamic_pointer_cast<IntegerLiteral>(left) && !std::dynamic_pointer_cast<IntegerLiteral>(right) &&
+                       fixedIntWidth(rightType) && fixedIntWidth(rightType) < 32 && fixedIntWidth(leftType)) {
+                auto promoted = Type::createPrimitiveType(Kind::Int32);
+                right = std::make_shared<ASTCast>(right, promoted);
+                rightType = promoted;
+                if (leftTyped) leftTyped->setType(promoted);
             } else if (Type::isSameOrCastableTo(rightType, leftType)) {
                 if (retypeStringLiteral(rightTyped, leftType)) {
                     // handled

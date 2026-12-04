@@ -21,6 +21,8 @@
 #include <omniscript/VariableAttributes.h>
 #include <omniscript/omniscript_pch.h>
 
+namespace Omniscript { extern bool g_errorAlreadyReported; }   // defined in Parser.cpp
+
 namespace Omniscript {
 
 // Defined in AssignmentsAndGetterStatements.cpp: records where a variable is declared so a use that comes
@@ -165,7 +167,7 @@ std::shared_ptr<Statement> Parser::parseAssignment(parameterType paramTypes) {
         variableAlignmentRegistry()[variableName] = static_cast<unsigned>(alignBytes);
         return true;
     };
-    if (!parseAlignClause()) return nullptr;
+    if (!parseAlignClause()) { g_errorAlreadyReported = true; return nullptr; }
 
     if (currentToken.getType() != TokenTypes::Assign) {
         if (type) {
@@ -296,12 +298,24 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
             eat(TokenTypes::Identifier);
 
             std::vector<std::string> dataTypes;
+            bool volatileVar = false;   // `let x: volatile T` on a non-pointer type: the variable's own loads/stores are volatile
             std::shared_ptr<Type> currentType = nullptr;
             std::shared_ptr<Statement> currentValue = nullptr;
 
             if (currentToken.getType() == TokenTypes::Colon) {
                 eat(TokenTypes::Colon);
                 dataTypes = parseType();
+                // `volatile u32*` keeps the qualifier in the type (pointee is volatile). On anything else
+                // (`volatile u32`, `volatile u32[4]`) it qualifies the variable itself: drop it from the type
+                // and mark the variable volatile.
+                if (dataTypes.size() > 1 && dataTypes[0] == "volatile") {
+                    std::vector<std::string> unqualified(dataTypes.begin() + 1, dataTypes.end());
+                    auto probe = resolveType(unqualified);
+                    if (probe && !probe->isInvalid() && !std::dynamic_pointer_cast<PointerType>(probe)) {
+                        dataTypes = unqualified;
+                        volatileVar = true;
+                    }
+                }
                 currentType = resolveType(dataTypes);
                 if (!currentType) {
                     std::string suggestion = Console::formatString(
@@ -349,7 +363,7 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                     variableAlignmentRegistry()[variableName] = static_cast<unsigned>(alignBytes);
                     return true;
                 };
-                if (!parseAlignClause()) return nullptr;
+                if (!parseAlignClause()) { g_errorAlreadyReported = true; return nullptr; }
 
                 // `let s: T(args);` is the same as `let s = T(args);` (C++ style declaration with a constructor call).
                 if (currentToken.getType() == TokenTypes::LeftParen) {
@@ -482,10 +496,12 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                 if (variableType == TokenTypes::Const) {
                     auto constant = std::make_shared<AssignVariable>(variableName, currentType, currentValue);
                     constant->markAsConstant();
+                    if (volatileVar) constant->isVolatile = true;
                     constant->setPosition(startToken, currentToken);
                     declarations.push_back(constant);
                 } else {
                     auto assignment = std::make_shared<AssignVariable>(variableName, currentType, currentValue);
+                    if (volatileVar) assignment->isVolatile = true;
                     assignment->setPosition(startToken, currentToken);
                     declarations.push_back(assignment);
                 }

@@ -451,6 +451,35 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
         }
     }
 
+    // `Alias.fn` used as a value (`apply(M.fn)`, `let f = M.fn;`): a module function that is not called.
+    // The alias has no type, so the data-member path below fails with "Type '<null>' is not a user-defined
+    // type" (BUG-013). Resolve it the way the call path does (alias-qualified names) and express the
+    // function name as a value.
+    if (!assignmentValue && arguments.empty() && !isMethodCall() && baseExpr &&
+        (!baseExpr->getType() || baseTypeName == "<null>")) {   // module alias type is Invalid, not null (BUG-013)
+        std::string aliasName = resolvedObjectName.empty() ? objectName : resolvedObjectName;
+        std::vector<std::string> candidates;
+        if (!aliasName.empty()) {
+            candidates.push_back(aliasName + "." + memberName);
+            std::string qualifiedName;
+            for (const auto& context : accessContext) {
+                if (!qualifiedName.empty()) qualifiedName += ".";
+                qualifiedName += context;
+                candidates.push_back(qualifiedName + "." + aliasName + "." + memberName);
+            }
+        }
+        for (const auto& candidate : candidates) {
+            if (!scope->get(candidate) && scope->getOverloads(candidate).empty()) continue;
+            auto fnValue = std::make_shared<GetVariable>(candidate);
+            fnValue->setSpan(this->getSpan());
+            auto result = fnValue->express(scope);
+            if (result) {
+                if (result->getType()) this->type = result->getType();
+                return result;
+            }
+        }
+    }
+
     // Original member access logic for data members
     // Get user-defined type
     auto userType = getUserDefinedType(scope, baseTypeName);
@@ -511,6 +540,11 @@ void MemberAccess::validateAccessChain(SymbolTableType scope) {
     for (size_t i = 0; i + 1 < accessContext.size(); ++i) {
         const std::string& baseName = accessContext[i];
         const std::string& memberName = accessContext[i + 1];
+
+        // `this` is the implicit receiver of a method/constructor, not a member of the class: looking it up
+        // in ClassExpression::members always failed ("Member 'this' not found in class 'C'") and the
+        // compiler then crashed on the null result (BUG-015). Access to the class's own members is allowed.
+        if (memberName == "this" || baseName == "this") continue;
 
         DEBUG_LOG("Validating access for '" + memberName + "' in '" + baseName + "'.");
         validateAccessiblity(baseName, memberName, scope);

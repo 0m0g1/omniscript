@@ -62,6 +62,9 @@ runtime error: Variable 'base' not found in scope
 ===== t04b_nested_param.os =====
 (exit 0)
 nested fn, param instead of capture ok
+===== t04c_nested_capture_minimal.os =====
+(exit 1)
+runtime error: Variable 'base' not found in scope
 ===== t05a_ref_arg_byvalue.os =====
 (exit 0)
 T& param, f(b) ok
@@ -138,3 +141,60 @@ in main:    GC = 260
 ===== t14_no_main_toplevel.os =====
 (exit 0)
 file level, no main: GC = 260
+===== t15_bare_case.os =====
+(exit 0)
+bare case Idle ok
+bare case Run ok
+bare case Stop ok
+===== t16_dup_enum_member.os =====
+(exit 0)
+bare X = A.X ok
+B.X qualified ok
+B.Z ok
+A.Y ok
+both enum types usable
+===== t17a_postfix_baseline.os =====
+(exit 0)
+postfix T[0](3,4)=7 ok
+postfix T[1](3,4)=12 ok
+===== t17b_prefix_form.os =====
+(exit 0)
+prefix T[0](3,4)=7 ok
+prefix T[1](3,4)=12 ok
+===== t18a_global_charptr_array.os =====
+(exit 0)
+global char*[4] ok
+===== t18b_global_struct_charptr_field.os =====
+(exit 0)
+global struct char* field ok
+===== t18c_global_struct_charptr_array.os =====
+(exit 0)
+global Entry[3] char* ok
+===== t18d_local_charptr_array.os =====
+(exit 0)
+local char*[4] ok
+===== t19a_http_local_wrapper_register.os =====
+(exit 0)
+local wrapper: get returned true
+local wrapper handler registered ok
+===== t19b_handlers.os =====
+(exit 0)
+===== t19c_http_module_qualified_register.os =====
+(exit 1)
+type error: Type '<null>' is not a user-defined type.
+  --> docs\examples\probes\round3\t19c_http_module_qualified_register.os:18:33-35
+  17 | function main() => int {
+  18 |     let r: bool = srv.get("/x", M.handle);
+     |                                 ^^
+  19 |     if (r) { Console.println("module-qualified: get returned true"); }
+type error: Invalid assignment value for 'r'
+  --> docs\examples\probes\round3\t19c_http_module_qualified_register.os:18:19-42
+  17 | function main() => int {
+  18 |     let r: bool = srv.get("/x", M.handle);
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  19 |     if (r) { Console.println("module-qualified: get returned true"); }
+help: To resolve this:
+1. Check right-hand expression
+2. Verify expression validity
+3. Add debug output
+runtime error: Variable 'r' not found in scope
