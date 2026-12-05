@@ -1,5 +1,7 @@
 #include <omniscript/Console.h>
 #include <cstdarg>
+#include <cstdlib>
+#include <string_view>
 #include <fstream> 
 #include <limits>
 
@@ -383,7 +385,13 @@ void Console::addDiagnosticNote(const std::string& note) {
 }
 
 void Console::writeToLogFile(const std::string& content) const {
-    std::ofstream logFile("omniscript_errors.log", std::ios::app);
+    // Tooling (the VS Code extension lints on every save) sets OMNISCRIPT_NO_ERROR_LOG=1 so that
+    // those runs do not keep appending to omniscript_errors.log in the working directory.
+    if (const char* off = std::getenv("OMNISCRIPT_NO_ERROR_LOG"); off && *off && std::string_view(off) != "0") return;
+    // OMNISCRIPT_ERROR_LOG=<path> redirects the log (the VS Code extension uses it to keep one log per run in .omniscript/logs).
+    std::string logPath = "omniscript_errors.log";
+    if (const char* p = std::getenv("OMNISCRIPT_ERROR_LOG"); p && *p) logPath = p;
+    std::ofstream logFile(logPath, std::ios::app);
     if (logFile.is_open()) {
         auto now = std::chrono::system_clock::now();
         auto time_t = std::chrono::system_clock::to_time_t(now);

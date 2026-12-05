@@ -674,7 +674,7 @@ std::shared_ptr<Statement> Parser::parseStruct() {
             // here so a later stage can infer it, instead of dereferencing null.
 
             body.push_back(field);
-            eat(TokenTypes::Semicolon);
+            if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);
 
         } else {
             // A reserved word used as a field name gets the "rename it" explanation.
