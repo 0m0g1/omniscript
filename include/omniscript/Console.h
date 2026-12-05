@@ -88,6 +88,8 @@ public:
     void setErrorDisplayLimit(int limit);      // 0 = unlimited; extra errors are counted but not printed
     void printSuppressedSummary();             // "... and N more error(s) not shown"
     void setThrowOnFatal(bool enable);
+    void setDiagJson(bool enable);             // --diag-json: one JSON object per diagnostic on stdout, logs to stderr
+    bool isDiagJson() const;
 
     static std::string formatString(const char* format, ...);
 
@@ -111,6 +113,7 @@ private:
     int suppressedErrors = 0;
     int errorDisplayLimit = 0;
     bool throwOnFatal = false;
+    bool diagJson = false;
     bool lastDiagnosticShown = true;
     bool colorEnabled = true;
     int errorCount = 0;

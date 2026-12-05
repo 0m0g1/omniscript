@@ -191,4 +191,4 @@
 0|0|0|0|84af706d86071fed|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/timers/timers.exe
 1|27|1796312144|0|58bb17b811f8e34f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Summon Night_ Swordcraft Story/Summon Night - Swordcraft Story (USA).gba
 1|60|1796312077|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\docs\examples\gb\roms/tobutobugirl/tobutobugirl/tobu.gb
-34|1814|1796406112|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64
+37|1864|1796466805|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64

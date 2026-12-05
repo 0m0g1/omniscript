@@ -18,16 +18,29 @@ class Parser {
         void setDebugMode(bool state) {
             debugMode = state;
         }
+        // Formatting only needs the shape of the text: `include` inside a block is not read from disk or spliced.
+        void setFormatMode(bool state) { formatMode_ = state; }
         void setExecution(bool state) {
             executeStatements = state;
         }
 
         std::vector<std::shared_ptr<Statement>> parse();
+
+        // Token-start positions (1-based line/col) of the first and last token of every statement that
+        // parseStatement() produced. Used by the formatter to tell a statement's own line breaks from the
+        // breaks between statements.
+        struct StatementRange {
+            int startLine = 0, startCol = 0, endLine = 0, endCol = 0;
+            bool simple = false;   // no body, nothing contextual: the formatter may append a missing `;`
+        };
+        const std::vector<StatementRange>& statementRanges() const { return statementRanges_; }
         
     private:
         
         std::vector<std::shared_ptr<Statement>> statements;
         
+        std::vector<StatementRange> statementRanges_;
+        bool formatMode_ = false;
         bool executeStatements = true;
         bool debugMode = false;
         int switchNesting_ = 0;   // >0 while parsing the cases of a switch (continue is not allowed there)
@@ -191,5 +204,10 @@ class Parser {
         void eat(TokenTypes expectedType, const std::string& errorMessage = "");
         void eat(TokenTypes expectedType, const std::function<void()>& errorHandler);
 };
+
+// Parses `source` silently (no diagnostics printed or logged) and returns the statement ranges.
+// Returns false if the text did not parse cleanly; `out` is then empty and must not be trusted.
+bool parseStatementRanges(const std::string& source, const std::string& filePath,
+                          std::vector<Parser::StatementRange>& out);
 
 } // namespace Omniscript

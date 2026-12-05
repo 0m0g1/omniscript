@@ -14,12 +14,13 @@ function n64Boot(path: char*) => bool {
     N64_NINT = 0; N64_NINT_TIMER = 0; N64_NINT_MI = 0; N64_NINT_LASTMI = 0; N64_NINT_LASTEPC = 0;
     if (!n64LoadRomFile(path)) { return false; }
     n64HleBoot();
-    Console.println("n64: ROM loaded, HLE boot done");
+    if (N64_DEBUG) { Console.println("n64: ROM loaded, HLE boot done"); }
     return true;
 }
 
 // Diagnostic: one line every 60 frames (first 20 seconds). Shows where the CPU is and what the interrupt controller / RSP / timer look like.
 function n64Diag() => void {
+    if (!N64_DEBUG) { return; }
     let t: Str.String;
     t.append("n64 diag frame "); t.appendInt(N64_FRAMES);
     t.append(" PC="); n64Hex(&t, N64_PC, 16);
@@ -44,7 +45,7 @@ function n64Diag() => void {
 }
 
 function n64Frame() => void {
-    if ((N64_FRAMES % 60) == 0 && N64_FRAMES <= 1200) { n64Diag(); }
+    if (N64_DEBUG && (N64_FRAMES % 60) == 0 && N64_FRAMES <= 1200) { n64Diag(); }
     N64_FCYC = 0;
     if (!N64_HALT) {
         while (N64_FCYC < N64_FRAMECYC && !N64_HALT) { cpuStep(); }

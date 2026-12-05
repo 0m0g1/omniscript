@@ -441,23 +441,29 @@ function cpuStep() => void {
     }
     N64_INDELAY = N64_NEXTDELAY;
     N64_NEXTDELAY = false;
-    N64_CURPC = N64_PC;
+    let pc: i64 = N64_PC;
+    N64_CURPC = pc;
     let st: i64 = N64_C0[C0_STATUS];
     if ((st & 7) == 1) {                                                // IE set, EXL and ERL clear
         let ip: i64 = N64_C0[C0_CAUSE] & 65280;
-        if (miPending()) { ip = ip | 1024; }                            // IP2 = MI
+        if ((st & 1024) != 0 && miPending()) { ip = ip | 1024; }        // IP2 = MI (only asked when unmasked)
         if ((ip & st & 65280) != 0) {
             N64_NINT = N64_NINT + 1;
             if ((ip & st & 32768) != 0) { N64_NINT_TIMER = N64_NINT_TIMER + 1; }
             if ((ip & st & 1024) != 0) { N64_NINT_MI = N64_NINT_MI + 1; N64_NINT_LASTMI = MI_INTR & MI_MASK; }
-            N64_NINT_LASTEPC = N64_CURPC;
+            N64_NINT_LASTEPC = pc;
             cpuException(0);
             return;
         }
     }
-    let pa: i64 = n64Translate(N64_PC, false);
-    if (pa < 0) { cpuTlbException(); return; }                          // instruction fetch missed the TLB
-    let ins: int = busRead32(pa) as int;
+    let ins: int = 0;
+    if (pc >= -2147483648 && pc < -1073741824 && (pc & 3) == 0 && (pc & 536870911) < 8388608) {
+        ins = n64Be32(N64_RDRAM, (pc & 536870911) as int) as int;       // fast path: kseg0 / kseg1 code in RDRAM, no translate, no bus
+    } else {
+        let pa: i64 = n64Translate(pc, false);
+        if (pa < 0) { cpuTlbException(); return; }                      // instruction fetch missed the TLB
+        ins = busRead32(pa) as int;
+    }
     N64_PC = N64_NPC;
     N64_NPC = N64_NPC + 4;
     let keep: i64 = N64_GPR[(ins >> 16) & 31];

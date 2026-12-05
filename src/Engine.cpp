@@ -16,6 +16,7 @@
 #include <omniscript/Lexer.h>
 #include <omniscript/Parser.h>
 #include <omniscript/DocGen.h>
+#include <omniscript/Formatter.h>
 #include <omniscript/BuildCache.h>
 #include <omniscript/Modules/Sha256.h>
 #include <omniscript/Modules/ModuleResolver.h>
@@ -573,6 +574,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
         return std::unexpected("Too many arguments (" + std::to_string(argc - 1) + " given, the limit is " + std::to_string(MAX_ARGS) + ").");
     }
 
+    if (hasFlag(argc, argv, "--format") || hasFlag(argc, argv, "--format-all")) {
+        std::exit(runFormatCli(argc, argv, {toolchainRoot().string()}));
+    }
+
     Config config;
     config.rawArgs.assign(argv, argv + argc);
     bool fileSpecified = false;
@@ -615,6 +620,8 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             i += (argc - i - 1) - static_cast<int>(args.size());
         } else if (arg == "--verbose") {
             config.diagnostics.verbose = true;
+        } else if (arg == "--diag-json") {
+            console.setDiagJson(true);   // one JSON object per diagnostic on stdout; logs go to stderr
         } else if (arg == "--execute") {
             config.mode = CompileMode::JIT;
         } else if (arg == "--make") {
@@ -832,7 +839,7 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             fileSpecified = true;
         } else {
             static const char* const otherOptions[] = {
-                "--verbose", "--execute", "--make", "--dry", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
+                "--verbose", "--diag-json", "--execute", "--make", "--dry", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
                 "--doc", "--doc-all", "--doc-search", "--doc-list", "--doc-show", "--all", "--entry", "--output", "--keep-obj", "--log-asm",
                 "--run", "--qemu", "--ovmf",
                 "--log-final-code", "--show-metadata", "--no-cache", "--clear-cache", "--enable-parallel-gc", "--enable-concurrent-gc"};
@@ -1725,6 +1732,7 @@ void Engine::printUsage() noexcept {
     console.log("  --version                Display version");
     console.log("  --help                   Display this help");
     console.log("  --verbose                Show parse tree and token stream");
+    console.log("  --diag-json              Print each diagnostic as one JSON object per line (for tools)");
     console.log("  --show-metadata          Show metadata");
     console.log("Security Options:");
     console.log("  --enable-stack-protection   Enable stack protection");
@@ -1744,6 +1752,10 @@ void Engine::printUsage() noexcept {
     console.log("  --stack-size <size>      Set stack size (e.g., 8MB)");
     console.log("  --enable-parallel-gc     Enable parallel GC");
     console.log("  --enable-concurrent-gc   Enable concurrent GC");
+    console.log("  --format <files|dirs...> Format .os files (prints to stdout; add --write or --check)");
+    console.log("  --format-all <root.os>   Format every project file reachable via include/import");
+    console.log("  --check / --write        Exit 1 if a file would change / apply the changes");
+    console.log("  --generics <keep|leading|trailing>  Move generic params of top-level functions");
 }
 
 void Engine::listTargets() noexcept {

@@ -36,6 +36,7 @@ std::shared_ptr<Statement> Parser::parseBlock() {
         const std::string incPath = currentToken.getValue();
         eat(TokenTypes::StringLiteral);
         if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);
+        if (formatMode_) return true;   // formatter: keep the line, don't read or splice the file
 
         auto incStmt = std::make_shared<IncludeStatement>(incPath);
         incStmt->setSpan(incSpan);

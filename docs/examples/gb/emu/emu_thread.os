@@ -109,10 +109,21 @@ function emuThread(arg: void*) => u32 {
                 let ffN: int = 0;
                 for (let k: int = 0; k < todo; k = k + 1) {
                     if (kind == 4) {
+                        let q0: u64 = Time.monotonicNs();
                         N64.n64Frame();
                         c.fm.lock();
                         n64Grab();
                         c.fm.unlock();
+                        psNs = psNs + (Time.monotonicNs() - q0);
+                        psN = psN + 1;
+                        if (psN >= 60) {
+                            if (LOG_EMU && c.log.load() != 0) {
+                                Console.print("n64: average ms per frame "); Console.print((psNs / 60000000) as int);
+                                Console.print("  (needs <= 16 for full speed)  audio queue level="); Console.println(SND_LEVEL);
+                            }
+                            psNs = 0;
+                            psN = 0;
+                        }
                     } else if (kind == 3) {
                         let p0: u64 = Time.monotonicNs();
                         PS1.ps1Frame();

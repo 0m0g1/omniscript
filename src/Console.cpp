@@ -4,6 +4,11 @@
 #include <string_view>
 #include <fstream> 
 #include <limits>
+#include <iostream>
+#include <iomanip>
+#include <chrono>
+#include <ctime>
+#include <algorithm>
 
 namespace Omniscript {
 
@@ -23,6 +28,40 @@ FileSpan normalized(FileSpan s) {
         s.end.filePath = s.start.filePath;
     }
     return s;
+}
+
+// ---- --diag-json helpers ------------------------------------------------------------------
+std::string g_jsonHelp; // help text handed from the suggestion overload to reportError
+
+std::string jsonEscape(const std::string& s) {
+    std::string o;
+    o.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"':  o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+                else o += static_cast<char>(c);
+        }
+    }
+    return o;
+}
+
+std::string jsonStr(const std::string& s) { return "\"" + jsonEscape(s) + "\""; }
+
+// {"file":..,"line":..,"col":..,"endLine":..,"endCol":..} or null when the span has no usable location.
+std::string spanJson(const FileSpan& raw) {
+    const FileSpan s = normalized(raw);
+    if (!isUsable(s)) return "null";
+    return "{\"file\":" + jsonStr(s.start.filePath) +
+           ",\"line\":" + std::to_string(s.start.line) +
+           ",\"col\":" + std::to_string(s.start.col) +
+           ",\"endLine\":" + std::to_string(s.end.line) +
+           ",\"endCol\":" + std::to_string(s.end.col) + "}";
 }
 } // namespace
 
@@ -136,10 +175,11 @@ void Console::log(const std::string& message, bool addNewline, LogLevel level) {
     std::string colorCode = getColorCode(level);
     std::string resetCode = colorEnabled ? "\033[0m" : "";
     
-    std::cout << colorCode << message << resetCode;
+    std::ostream& out = diagJson ? std::cerr : std::cout;
+    out << colorCode << message << resetCode;
     
     if (addNewline) {
-        std::cout << std::endl;
+        out << std::endl;
     }
 }
 
@@ -261,6 +301,8 @@ void Console::beginBuild() {
 
 void Console::setErrorDisplayLimit(int limit) { errorDisplayLimit = limit < 0 ? 0 : limit; }
 void Console::setThrowOnFatal(bool enable) { throwOnFatal = enable; }
+void Console::setDiagJson(bool enable) { diagJson = enable; }
+bool Console::isDiagJson() const { return diagJson; }
 
 void Console::printSuppressedSummary() {
     if (suppressedErrors > 0) {
@@ -288,7 +330,16 @@ void Console::reportError(ErrorType errorType, const std::string& message, const
     errorCount++;
 
     std::string location = formatSpan(span);
+    const std::string jsonHelp = std::move(g_jsonHelp);
+    g_jsonHelp.clear();
     if (shouldDisplay(getErrorTypeName(errorType) + "\n" + message + "\n" + location, true)) {
+      if (diagJson) {
+        std::cout << "{\"severity\":\"error\",\"type\":" << jsonStr(getErrorTypeName(errorType))
+                  << ",\"message\":" << jsonStr(message)
+                  << ",\"help\":" << (jsonHelp.empty() ? "null" : jsonStr(jsonHelp))
+                  << ",\"location\":" << spanJson(span)
+                  << ",\"related\":[]}" << std::endl;
+      } else {
         std::cout << getColorCode(ERR) << getErrorTypeName(errorType) << ": "
                   << "\033[0m" << message << std::endl;
 
@@ -296,7 +347,7 @@ void Console::reportError(ErrorType errorType, const std::string& message, const
             std::cout << getColorCode(INFO) << "  --> " << location << "\033[0m" << std::endl;
             showSourceContext(span, 1);
         }
-
+      }
         writeToLogFile(getErrorTypeName(errorType) + " at " + location + ": " + message);
     }
 
@@ -308,6 +359,7 @@ void Console::reportError(ErrorType errorType, const std::string& message, const
 
 void Console::reportError(ErrorType errorType, const std::string& message,
                          const std::string& suggestion, const FileSpan& span) {
+    if (diagJson) { g_jsonHelp = suggestion; reportError(errorType, message, span); return; }
     reportError(errorType, message, span);
 
     if (!suggestion.empty() && lastDiagnosticShown) {
@@ -320,6 +372,11 @@ void Console::reportWarning(const std::string& message, const FileSpan& span) {
 
     std::string location = formatSpan(span);
     if (!shouldDisplay("warning\n" + message + "\n" + location, false)) return;
+    if (diagJson) {
+        std::cout << "{\"severity\":\"warning\",\"type\":\"warning\",\"message\":" << jsonStr(message)
+                  << ",\"help\":null,\"location\":" << spanJson(span) << ",\"related\":[]}" << std::endl;
+        return;
+    }
     std::cout << getColorCode(WARN) << "warning: " << "\033[0m" << message << std::endl;
 
     if (isUsable(span)) {
@@ -330,6 +387,11 @@ void Console::reportWarning(const std::string& message, const FileSpan& span) {
 
 void Console::reportNote(const std::string& message, const FileSpan& span) {
     std::string location = formatSpan(span);
+    if (diagJson) {
+        std::cout << "{\"severity\":\"note\",\"type\":\"note\",\"message\":" << jsonStr(message)
+                  << ",\"help\":null,\"location\":" << spanJson(span) << ",\"related\":[]}" << std::endl;
+        return;
+    }
     std::cout << getColorCode(NOTE) << "note: " << "\033[0m" << message;
     
     if (isUsable(span)) {
@@ -345,6 +407,21 @@ void Console::reportErrorWithContext(ErrorType errorType, const std::string& mes
     std::string key = getErrorTypeName(errorType) + "\n" + message;
     for (const auto& c : contexts) key += "\n" + formatSpan(c.first);
     if (!shouldDisplay(key, true)) return;
+
+    if (diagJson) {
+        std::string rel;
+        for (size_t i = 1; i < contexts.size(); ++i) {
+            if (i > 1) rel += ",";
+            rel += "{\"message\":" + jsonStr(contexts[i].second) + ",\"location\":" + spanJson(contexts[i].first) + "}";
+        }
+        const FileSpan primary = contexts.empty() ? FileSpan() : contexts[0].first;
+        std::string primaryMsg = message;
+        if (!contexts.empty() && !contexts[0].second.empty()) primaryMsg += ": " + contexts[0].second;
+        std::cout << "{\"severity\":\"error\",\"type\":" << jsonStr(getErrorTypeName(errorType))
+                  << ",\"message\":" << jsonStr(primaryMsg) << ",\"help\":null,\"location\":" << spanJson(primary)
+                  << ",\"related\":[" << rel << "]}" << std::endl;
+        return;
+    }
 
     std::cout << getColorCode(ERR) << getErrorTypeName(errorType) << ": "
               << "\033[0m" << message << std::endl;

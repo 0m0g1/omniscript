@@ -31,6 +31,46 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
         DEBUG_LOG(message); 
     #endif
 
+    // "Simple" statements have no body and nothing contextual about them: the formatter may append a missing `;`.
+    bool simpleStatement = false;
+    switch (currentToken.getType()) {
+        case TokenTypes::Assign:
+        case TokenTypes::Volatile:
+        case TokenTypes::Delete:
+        case TokenTypes::Let:
+        case TokenTypes::Const:
+        case TokenTypes::Return:
+        case TokenTypes::Break:
+        case TokenTypes::Continue:
+        case TokenTypes::Import:
+        case TokenTypes::Include:
+        case TokenTypes::Module:
+        case TokenTypes::Multiply:
+        case TokenTypes::BitwiseAnd:
+        case TokenTypes::LogicalNot:
+        case TokenTypes::Tilde:
+        case TokenTypes::Minus:
+        case TokenTypes::Plus:
+        case TokenTypes::Increment:
+        case TokenTypes::Decrement:
+        case TokenTypes::False:
+        case TokenTypes::True:
+        case TokenTypes::IntegerLiteral:
+        case TokenTypes::FloatLiteral:
+        case TokenTypes::StringLiteral:
+        case TokenTypes::TemplateTail:
+            simpleStatement = true;
+            break;
+        case TokenTypes::Identifier: {
+            const std::string w = currentToken.getValue();
+            simpleStatement = !(w == "do" || w == "switch" || w == "defer" || w == "arena" ||
+                                w == "naked" || w == "interrupt" || w == "packed");
+            break;
+        }
+        default:
+            break;
+    }
+
     switch (currentToken.getType()) {
         case TokenTypes::Include:
             statement = parseInclude();
@@ -273,6 +313,11 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
     // if (statement && !statement->span) {
     //     statement->setSpan(span);
     // }
+
+    if (statement) {
+        statementRanges_.push_back({static_cast<int>(span.start.line), static_cast<int>(span.start.col),
+                                    static_cast<int>(span.end.line), static_cast<int>(span.end.col), simpleStatement});
+    }
 
     return statement;
 }

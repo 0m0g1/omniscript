@@ -24,7 +24,7 @@ let RSP_DP_ON_GFX: bool = true;              // raise MI_DP after every gfx task
 let RSP_TASKLOG: int = 0;                    // first few tasks are printed in full (OSTask dump)
 
 function rspDumpTask() => void {
-    if (RSP_TASKLOG >= 6) { return; }
+    if (!N64_DEBUG || RSP_TASKLOG >= 6) { return; }
     RSP_TASKLOG = RSP_TASKLOG + 1;
     let t: Str.String;
     t.append("RSPTASK type/flags/boot/bootsz/ucode/ucsz/udata/udsz/dram_stack/dssz/outbuf/outsz/data/datasz/yield/yieldsz:");
@@ -34,7 +34,7 @@ function rspDumpTask() => void {
     }
     t.append(" status=");
     n64Hex(&t, SP_STATUS, 4);
-    Console.print(t.cstr());
+    Console.println(t.cstr());
 }
 
 function spDma(toDram: bool, v: i64) => void {

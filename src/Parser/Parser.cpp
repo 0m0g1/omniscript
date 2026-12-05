@@ -6,6 +6,8 @@
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Symboltable.h>
 #include <omniscript/omniscript_pch.h>
+#include <cstdlib>
+#include <streambuf>
 
 namespace Omniscript {
 // Entry point for parsing the program
@@ -233,6 +235,49 @@ void Parser::expectSemicolonOrNewLine() {
     span.end.line = previousToken.getLine();
     span.end.col = previousToken.getColumn();
     span.end.filePath = previousToken.getFilePath();
+}
+
+namespace {
+struct NullBuf : std::streambuf {
+    int overflow(int c) override { return c; }
+};
+} // namespace
+
+bool parseStatementRanges(const std::string& source, const std::string& filePath,
+                          std::vector<Parser::StatementRange>& out) {
+    out.clear();
+
+    // Keep the parse silent: no output, no omniscript_errors.log entries, no process exit on fatal diagnostics.
+#ifdef _WIN32
+    _putenv_s("OMNISCRIPT_NO_ERROR_LOG", "1");
+#else
+    setenv("OMNISCRIPT_NO_ERROR_LOG", "1", 1);
+#endif
+    NullBuf nullBuf;
+    std::streambuf* savedOut = std::cout.rdbuf(&nullBuf);
+    std::streambuf* savedErr = std::cerr.rdbuf(&nullBuf);
+    console.beginBuild();               // resets the error count and the "already shown" set
+    console.setThrowOnFatal(true);
+
+    bool ok = false;
+    try {
+        Lexer lexer(source, filePath);
+        Parser parser(lexer);
+        parser.setExecution(false);
+        parser.setFormatMode(true);
+        parser.parse();
+        ok = console.getErrorCount() == 0;
+        if (ok) out = parser.statementRanges();
+    } catch (...) {
+        ok = false;
+    }
+
+    console.setThrowOnFatal(false);
+    console.beginBuild();
+    std::cout.rdbuf(savedOut);
+    std::cerr.rdbuf(savedErr);
+    if (!ok) out.clear();
+    return ok;
 }
 
 } // namespace Omniscript
