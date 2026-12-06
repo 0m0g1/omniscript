@@ -44,11 +44,53 @@ function n64Diag() => void {
     Console.println(t.cstr());
 }
 
+// True when pc is a self branch with a nop delay slot (b / j to itself), either on the branch or on its delay slot: the classic idle thread.
+function n64SelfLoopAt(pc: i64) => bool {
+    if (pc < -2147483648 || pc >= -1073741824 || (pc & 3) != 0) { return false; }
+    let a: int = (pc & 536870911) as int;
+    if (a + 8 >= N64_RDRAM_SIZE) { return false; }
+    if (n64Be32(N64_RDRAM, a + 4) != 0) { return false; }
+    let w: i64 = n64Be32(N64_RDRAM, a);
+    if (w == 268500991) { return true; }                               // beq zero, zero, -1  (0x1000FFFF)
+    if (w == (134217728 | ((pc >> 2) & 67108863))) { return true; }    // j pc
+    return false;
+}
+function n64SelfLoop(pc: i64) => bool {
+    if (n64SelfLoopAt(pc)) { return true; }
+    return n64SelfLoopAt(pc - 4);
+}
+
+// Set to false to switch the idle-loop skip off completely (if the game ever stops progressing).
+let N64_IDLESKIP: bool = true;
+
 function n64Frame() => void {
     if (N64_DEBUG && (N64_FRAMES % 60) == 0 && N64_FRAMES <= 1200) { n64Diag(); }
     N64_FCYC = 0;
     if (!N64_HALT) {
-        while (N64_FCYC < N64_FRAMECYC && !N64_HALT) { cpuStep(); }
+        // Idle-loop skip: the CPU runs in chunks of 60 steps. When a chunk ends on the same PC as the one before, with no store and no
+        // interrupt in between, the CPU is spinning (OoT idle thread), and nothing can change before the next interrupt source:
+        // the timer (COUNT == COMPARE) or the frame end (AI / VI). The rest of the frame is then skipped (if the timer stays quiet), COUNT advancing as it would.
+        let lastPc: i64 = 1;
+        let lastNst: i64 = -1;
+        let lastNint: i64 = -1;
+        let idleN: int = 0;
+        let lastSum: i64 = 0;
+        while (N64_FCYC < N64_FRAMECYC && !N64_HALT) {
+            for (let i: int = 0; i < 60 && !N64_HALT; i = i + 1) { cpuStep(); }
+            let sum: i64 = 0;                                       // register fingerprint: a countdown / delay loop changes a register every pass, a real idle loop does not
+            for (let r: int = 1; r < 32; r = r + 1) { sum = sum ^ (N64_GPR[r] + (r as i64)); }
+            if (N64_PC == lastPc && N64_NST == lastNst && N64_NINT == lastNint && sum == lastSum) { idleN = idleN + 1; } else { idleN = 0; }
+            lastPc = N64_PC; lastNst = N64_NST; lastNint = N64_NINT; lastSum = sum;
+            if (N64_IDLESKIP && idleN >= 2 && (N64_C0[C0_STATUS] & 7) == 1 && n64SelfLoop(N64_PC)) {      // only with interrupts enabled (the OoT idle thread); a boot-time poll loop is never skipped
+                let rem: i64 = (N64_FRAMECYC as i64) - (N64_FCYC as i64);
+                let toCmp: i64 = ((N64_C0[C0_COMPARE] - N64_C0[C0_COUNT]) & N64_M32) * 2;
+                if (toCmp > rem + 16) {                         // no timer interrupt before the frame ends: skip to the end
+                    N64_C0[C0_COUNT] = (N64_C0[C0_COUNT] + (rem >> 1)) & N64_M32;
+                    N64_FCYC = N64_FRAMECYC;
+                }
+                idleN = 0;
+            }
+        }
     }
     aiFrame();
     viFrame();
@@ -61,6 +103,7 @@ function n64Pixels() => u8* { return N64_FB; }
 function n64Halted() => bool { return N64_HALT; }
 function n64Frames() => int { return N64_FRAMES; }
 function n64SetDebug(on: bool) => void { N64_DEBUG = on; }
+function n64SetSkipGfx(on: bool) => void { N64_SKIPGFX = on; }     // frame skip: graphics tasks are finished without drawing (never two in a row)
 
 function n64SetButton(bit: int, down: bool) => void {
     if (down) { N64_BTN = N64_BTN | (1 << bit); } else { N64_BTN = N64_BTN & (~(1 << bit)); }

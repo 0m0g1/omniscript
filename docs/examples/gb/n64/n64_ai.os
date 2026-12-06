@@ -20,6 +20,14 @@ let AI_PR: int = 0;
 let AI_SRC: i16[2048];
 let AI_OUT: i16[16384];            // 44.1 kHz stereo, interleaved
 let AI_ON: int = 0;                // frames waiting in AI_OUT
+// debug counters (printed every 60 frames with --debug)
+let AI_DN: int = 0;                // frames counted
+let AI_DSIL: int = 0;              // source frames of silence the DAC had to play (queue ran dry)
+let AI_DDROP: int = 0;             // LEN writes ignored because both slots were taken
+let AI_DWR: int = 0;               // LEN writes accepted
+let AI_DDONE: int = 0;             // buffers finished
+let AI_DCLIP: int = 0;             // output frames lost because AI_OUT was full
+let AI_DEMPTY: int = 0;            // emulated frames that started with an empty queue
 
 function aiFreq() => int {
     if (AI_DACRATE < 100) { return 32000; }
@@ -47,7 +55,9 @@ function aiWrite(off: int, v: i64) => void {
     if (off == 0) { AI_ADDR = v & 16777215; }
     else if (off == 4) {
         let len: i64 = v & 262136;                      // multiple of 8, 18 bits
+        if (len != 0 && AI_QN >= 2) { AI_DDROP = AI_DDROP + 1; }
         if (len != 0 && AI_QN < 2) {
+            AI_DWR = AI_DWR + 1;
             AI_QADDR[AI_QN] = AI_ADDR;
             AI_QLEN[AI_QN] = len;
             AI_QN = AI_QN + 1;
@@ -67,6 +77,7 @@ function aiFrame() => void {
     if (nf > 1000) { nf = 1000; }
     // 1. take nf source frames from the queue (silence if it runs dry)
     let got: int = 0;
+    if (AI_QN == 0) { AI_DEMPTY = AI_DEMPTY + 1; }
     while (got < nf && AI_QN > 0) {
         let left: int = (((AI_QLEN[0] as int) - AI_POS) / 4);
         let take: int = nf - got;
@@ -88,9 +99,11 @@ function aiFrame() => void {
             AI_QLEN[0] = AI_QLEN[1];
             AI_QN = AI_QN - 1;
             AI_POS = 0;
+            AI_DDONE = AI_DDONE + 1;
             miRaise(MI_AI);
         }
     }
+    AI_DSIL = AI_DSIL + (nf - got);
     while (got < nf) {
         AI_SRC[got * 2] = 0 as i16;
         AI_SRC[got * 2 + 1] = 0 as i16;
@@ -118,11 +131,27 @@ function aiFrame() => void {
         AI_ON = AI_ON + 1;
         pos = pos + step;
     }
+    if (pos < lim) { AI_DCLIP = AI_DCLIP + 1; }
     AI_PH = pos - lim;
     if (AI_PH < 0) { AI_PH = 0; }
     if (nf > 0) {
         AI_PL = AI_SRC[(nf - 1) * 2];
         AI_PR = AI_SRC[(nf - 1) * 2 + 1];
+    }
+    AI_DN = AI_DN + 1;
+    if (AI_DN >= 60) {
+        if (N64_DEBUG) {
+            let t: Str.String;
+            t.append("n64 ai: freq="); t.appendInt(freq);
+            t.append(" buffers done="); t.appendInt(AI_DDONE);
+            t.append(" writes ok="); t.appendInt(AI_DWR);
+            t.append(" writes DROPPED (queue full)="); t.appendInt(AI_DDROP);
+            t.append(" frames that began with an EMPTY queue="); t.appendInt(AI_DEMPTY);
+            t.append(" silence frames played="); t.appendInt(AI_DSIL);
+            t.append(" output overflow="); t.appendInt(AI_DCLIP);
+            Console.println(t.cstr());
+        }
+        AI_DN = 0; AI_DSIL = 0; AI_DDROP = 0; AI_DWR = 0; AI_DDONE = 0; AI_DCLIP = 0; AI_DEMPTY = 0;
     }
 }
 

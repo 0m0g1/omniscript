@@ -27,6 +27,9 @@ struct FileSpan {
         : start(sLine, sCol, path), end(eLine, eCol, path) {}
 
     bool isValid() const;
+    // True once a real position was set. Unset spans keep line/col == (size_t)-1; isValid() is always
+    // true (it compares size_t >= 0), so use this to tell "has a position" from "never set".
+    bool hasPosition() const;
     void merge(const FileSpan& other);
     std::string toString() const;
 

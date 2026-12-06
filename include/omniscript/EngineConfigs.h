@@ -262,6 +262,7 @@ struct Config {
     ErrorHandlingConfig errorHandling;
     DiagnosticsConfig diagnostics;
     bool keepIntermediateFiles = false;
+    bool debugInfo = false;   // -g / --debug-info: emit DWARF/CodeView line tables + variables (not the same as --debug, which is logging)
     std::string tempDirectory;
     int parallelJobs = 0;
     bool enableCaching = true;

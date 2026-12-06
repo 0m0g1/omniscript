@@ -3,6 +3,7 @@
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
+#include <omniscript/Statements/AccessStatements.h>
 
 #include <omniscript/Core.h>
 #include <omniscript/utils.h>
@@ -66,6 +67,108 @@ std::shared_ptr<Statement> Parser::parseForLoop() {
             span
         );
     });
+
+    // for (i in a...b)  inclusive   |   for (i in a..<b)  exclusive.
+    // Lowered at parse time to  { let __reN = b; for (let i = a; i <= __reN; i = i + 1) body }
+    // (`<` for ..<). The end is evaluated once; a descending range runs zero times. Going through ForLoop
+    // keeps `continue` hitting the increment. Detected by `Identifier in` (`in` is a plain identifier).
+    if (currentToken.getType() == TokenTypes::Identifier) {
+        // Index 0 is the current token in the Parser's lookahead convention, so `in` is at index 1; index 0
+        // is also accepted in case the lexer counts from the token after currentToken.
+        auto isInTok = [](const Token& t) {
+            return t.getType() == TokenTypes::Identifier && t.getValue() == "in";
+        };
+        if (isInTok(lexer.peekToken(1)) || isInTok(lexer.peekToken(0))) {
+            const std::string var = currentToken.getValue();
+            eat(TokenTypes::Identifier);   // loop variable
+            eat(TokenTypes::Identifier);   // 'in'
+            auto first = parseExpression();
+            if (!first) {
+                console.reportError(Console::SYNTAX_ERROR, "Failed to parse the start of the for-in range",
+                    "To resolve this:\n1. Write: for (i in 0...5) or for (i in 0..<5)", span);
+                return nullptr;
+            }
+            if (currentToken.getType() != TokenTypes::Ellipsis) {
+                // for (x in it) body  ->  { let __itN = it; while (__itN.advance()) { let x = __itN.cur; body } }
+                // `it` is any value with `advance() => bool` and a `cur` field (Iter, MapIter, Chain, List.iter()).
+                eat(TokenTypes::RightParen, [&]() {
+                    console.reportError(Console::SYNTAX_ERROR,
+                        Console::formatString("Expected ')' after for-in iterable, found '%s'",
+                            getTokenTypeName(currentToken.getType()).c_str()),
+                        "To resolve this:\n1. Close the loop header with ')'", span);
+                });
+                auto iterBody = std::dynamic_pointer_cast<BlockStatement>(parseBlock());
+                if (!iterBody) {
+                    console.reportError(Console::SYNTAX_ERROR, "Failed to parse for-in loop body",
+                        "To resolve this:\n1. Start the body with '{'", span);
+                    return nullptr;
+                }
+                span.end.line = previousToken.getLine();
+                span.end.col = previousToken.getColumn();
+                span.end.filePath = previousToken.getFilePath();
+
+                const std::string itName = "__it" + std::to_string(nextDesugarId());
+                auto declIt  = std::make_shared<AssignVariable>(itName, nullptr, first);
+                auto advance = std::make_shared<MemberAccess>(itName, "advance");
+                advance->setArguments({});
+                auto declVar = std::make_shared<AssignVariable>(var, nullptr,
+                    std::make_shared<MemberAccess>(itName, "cur"));
+                std::vector<std::shared_ptr<Statement>> innerStmts = { declVar, iterBody };
+                auto inner = std::make_shared<BlockStatement>(innerStmts);
+                auto loop  = std::make_shared<WhileStatement>(advance, inner);
+                loop->setPosition(startToken, currentToken);
+                loop->setSpan(span);
+                std::vector<std::shared_ptr<Statement>> outerStmts = { declIt, loop };
+                auto outer = std::make_shared<BlockStatement>(outerStmts);
+                outer->setPosition(startToken, currentToken);
+                outer->setSpan(span);
+                return outer;
+            }
+            const bool exclusive = (currentToken.getValue() == "..<");
+            eat(TokenTypes::Ellipsis);
+            auto last = parseExpression();
+            if (!last) {
+                console.reportError(Console::SYNTAX_ERROR, "Failed to parse the end of the for-in range",
+                    "To resolve this:\n1. Write: for (i in 0...5) or for (i in 0..<5)", span);
+                return nullptr;
+            }
+            eat(TokenTypes::RightParen, [&]() {
+                console.reportError(Console::SYNTAX_ERROR,
+                    Console::formatString("Expected ')' after for-in range, found '%s'",
+                        getTokenTypeName(currentToken.getType()).c_str()),
+                    "To resolve this:\n1. Close the loop header with ')'", span);
+            });
+            auto rangeBody = std::dynamic_pointer_cast<BlockStatement>(parseBlock());
+            if (!rangeBody) {
+                console.reportError(Console::SYNTAX_ERROR, "Failed to parse for-in loop body",
+                    "To resolve this:\n1. Start the body with '{'", span);
+                return nullptr;
+            }
+            span.end.line = previousToken.getLine();
+            span.end.col = previousToken.getColumn();
+            span.end.filePath = previousToken.getFilePath();
+
+            const std::string endName = "__re" + std::to_string(nextDesugarId());
+            auto declEnd = std::make_shared<AssignVariable>(endName, nullptr, last);
+            auto init    = std::make_shared<AssignVariable>(var, nullptr, first);
+            auto cond    = std::make_shared<ASTBinaryExpression>(
+                std::make_shared<GetVariable>(var),
+                exclusive ? TokenTypes::LessThan : TokenTypes::LessEqual,
+                std::make_shared<GetVariable>(endName));
+            auto step    = std::make_shared<AssignVariable>(var, nullptr,
+                std::make_shared<ASTBinaryExpression>(
+                    std::make_shared<GetVariable>(var), TokenTypes::Plus, std::make_shared<IntegerLiteral>(1)),
+                true);
+            auto loop = std::make_shared<ForLoop>(init, cond, step, rangeBody);
+            loop->setPosition(startToken, currentToken);
+            loop->setSpan(span);
+            std::vector<std::shared_ptr<Statement>> outerStmts = { declEnd, loop };
+            auto outer = std::make_shared<BlockStatement>(outerStmts);
+            outer->setPosition(startToken, currentToken);
+            outer->setSpan(span);
+            return outer;
+        }
+    }
 
     std::shared_ptr<Statement> initialization;
     if (currentToken.getType() == TokenTypes::Semicolon) {

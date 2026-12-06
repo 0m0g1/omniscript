@@ -2,7 +2,7 @@
 // Two command tables are supported. A command is two big-endian words: w1 (cmd<<24 | flags<<16 | arg) and w2.
 //  ABI1 (plain libultra):  01 ADPCM, 02 CLEARBUFF, 03 ENVMIXER, 04 LOADBUFF, 05 RESAMPLE, 06 SAVEBUFF, 07 SEGMENT, 08 SETBUFF, 09 SETVOL,
 //   0A DMEMMOVE, 0B LOADADPCM, 0C MIXER, 0D INTERLEAVE, 0E POLEF (not done), 0F SETLOOP.
-//  NEAD (Zelda OoT / MM): 01 ADPCM, 02 CLEARBUFF, 04 ADDMIXER, 05 RESAMPLE, 06 RESAMPLE_ZOH, 07 FILTER (skipped), 08 SETBUFF, 09 DUPLICATE,
+//  NEAD (Zelda OoT / MM): 01 ADPCM, 02 CLEARBUFF, 04 ADDMIXER, 05 RESAMPLE, 06 RESAMPLE_ZOH, 07 FILTER (port of mupen64plus alist_filter), 08 SETBUFF, 09 DUPLICATE,
 //   0A DMEMMOVE, 0B LOADADPCM, 0C MIXER, 0D INTERLEAVE, 0E HILOGAIN, 0F SETLOOP, 11 DOWNSAMPLE HALF, 12 ENVSETUP1, 13 ENVMIXER, 14 LOADBUFF (count/dmem in the command),
 //   15 SAVEBUFF (same), 16 ENVSETUP2. 10 and 17 are skipped. NEAD is switched on for good the first time a command id 0x10..0x17 shows up.
 // DMEM is a private 4 KB scratch (big-endian bytes). Unknown commands print once via n64Note(100 + id) with the id in the text and are skipped.
@@ -40,6 +40,39 @@ let AU_NRL: int = 0;             // ramp per 8 samples, left / right / wet
 let AU_NRR: int = 0;
 let AU_NRW: int = 0;
 let AU_NWETV: int = 0;           // wet volume (Q15)
+// NEAD FILTER state: coefficient table address, byte count, and the 8-sample history is kept in RDRAM at the command's state address
+let AU_FLTA: i64 = 0;
+let AU_FLTN: int = 0;
+let AU_FC: int[8];
+
+// NEAD FILTER, port of mupen64plus-rsp-hle alist_filter (the C code's odd indices are just its byte-swapped host layout; in logical order it is an
+// 8 tap FIR over the input stream: out[n] = (sum k=0..7 c[k] * x[n-k] + 0x4000) >> 15).
+// flags > 1: remember count (w1 low 16 bits) and the table address (w2): table 6 at addr, table 5 at addr + 0x10 (8 s16 each).
+// Otherwise: run on the DMEM buffer at w1 low 16 bits. The two tables are averaged and written back to RDRAM, the 8 sample history lives at w2.
+let AU_NOFILTER: bool = false;   // set true to bypass the NEAD filter (to check whether it causes a noise)
+function auFilterRun(dmem: int, count: int, addr: i64) => void {
+    if (AU_NOFILTER) { return; }
+    let nb: int = (count + 15) / 16;
+    if (nb > 250) { nb = 250; }
+    if (nb <= 0) { return; }
+    let l6: i64 = AU_FLTA;
+    let l5: i64 = AU_FLTA + 16;
+    for (let x: int = 0; x < 8; x = x + 1) {
+        let v: int = (auRam16s(l5 + ((x * 2) as i64)) + auRam16s(l6 + ((x * 2) as i64))) >> 1;
+        auPut16(l5 + ((x * 2) as i64), v);
+        auPut16(l6 + ((x * 2) as i64), v);
+        AU_FC[x] = v;
+    }
+    for (let k: int = 0; k < 8; k = k + 1) { AU_RBUF[k] = auRam16s(addr + ((k * 2) as i64)); }
+    for (let i: int = 0; i < nb * 8; i = i + 1) { AU_RBUF[8 + i] = auDrs(dmem + i * 2); }
+    let n: int = count / 2;
+    for (let i: int = 0; i < n; i = i + 1) {
+        let acc: int = 0;
+        for (let k: int = 0; k < 8; k = k + 1) { acc = acc + AU_RBUF[8 + i - k] * AU_FC[k]; }
+        auDws(dmem + i * 2, auClamp((acc + 16384) >> 15));      // clamp instead of the C code's wrap: a wrap is a sawtooth click
+    }
+    for (let k: int = 0; k < 8; k = k + 1) { auPut16(addr + ((k * 2) as i64), AU_RBUF[nb * 8 + k]); }
+}
 
 function auRam8(a: i64) => int {
     let ix: int = (a & 8388607) as int;
@@ -409,7 +442,7 @@ function auVolStep(v: int, r: int) => int {
 }
 
 // ENVMIXER (NEAD): all buffers are in the command. Volumes and ramps come from ENVSETUP1 / ENVSETUP2 and persist.
-function auEnvMixN(w1: i64, w2: i64) => void {
+function auEnvMixOld(w1: i64, w2: i64) => void {
     let dmi: int = (((w1 >> 12) & 4080) as int);
     let count: int = (((w1 >> 8) & 255) as int);
     let swap: int = (((w1 >> 4) & 1) as int);
@@ -486,6 +519,44 @@ function auEnvMixN(w1: i64, w2: i64) => void {
                 AU_DM[db] = (do & 255) as u8;
             }
         }
+    }
+}
+
+// ENVMIXER (NEAD), port of mupen64plus alist_envmix_nead: volumes are unsigned 16 bit (0xFFFF = 1.0, NOT Q15), steps wrap as uint16,
+// the 8 sample group is mixed first and the ramp advances after it. State: AU_NVL / AU_NVR (dry L/R), AU_NWETV, steps AU_NRL / AU_NRR / AU_NRW.
+function auEnvMixN(w1: i64, w2: i64) => void {
+    let dmi: int = (((w1 >> 12) & 4080) as int);
+    let count: int = (((w1 >> 8) & 255) as int);
+    let swap: int = (((w1 >> 4) & 1) as int);
+    let dl: int = (((w2 >> 20) & 4080) as int);
+    let dr: int = (((w2 >> 12) & 4080) as int);
+    let wl: int = (((w2 >> 4) & 4080) as int);
+    let wr: int = (((w2 << 4) & 4080) as int);
+    if (swap != 0) {
+        let tmp: int = wl;
+        wl = wr;
+        wr = tmp;
+    }
+    let n: int = ((count + 7) / 8) * 8;
+    for (let i: int = 0; i < n; i = i + 8) {
+        let vl: int = AU_NVL & 65535;
+        let vr: int = AU_NVR & 65535;
+        let vw: int = AU_NWETV & 65535;
+        for (let j: int = 0; j < 8; j = j + 1) {
+            let o: int = (i + j) * 2;
+            let s: int = auDrs(dmi + o);
+            let l: int = (s * vl) >> 16;
+            let r: int = (s * vr) >> 16;
+            let l2: int = (l * vw) >> 16;
+            let r2: int = (r * vw) >> 16;
+            auMixAdd(dl + o, l);
+            auMixAdd(dr + o, r);
+            auMixAdd(wl + o, l2);
+            auMixAdd(wr + o, r2);
+        }
+        AU_NVL = (AU_NVL + AU_NRL) & 65535;
+        AU_NVR = (AU_NVR + AU_NRR) & 65535;
+        AU_NWETV = (AU_NWETV + AU_NRW) & 65535;
     }
 }
 
@@ -611,7 +682,12 @@ function audioRun(data: i64, size: int) => void {
         } else if (cmd == 33) {
             auResampleZoh(lo1, lo2);
         } else if (cmd == 34) {
-            n64Note(134, "audio hle: NEAD FILTER (cmd 7) not implemented, skipped");
+            if (fl > 1) {
+                AU_FLTN = lo1;
+                AU_FLTA = w2 & 8388607;
+            } else {
+                auFilterRun(lo1, AU_FLTN, w2 & 8388607);
+            }
         } else if (cmd == 35) {
             auDuplicate(fl, lo1, hi2);
         } else if (cmd == 36) {

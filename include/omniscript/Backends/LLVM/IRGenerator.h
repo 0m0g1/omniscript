@@ -9,6 +9,7 @@
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Symboltable.h>
 #include <omniscript/EngineConfigs.h>
+#include <omniscript/Backends/LLVM/DebugInfo.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/AccessExpressions.h>
@@ -18,6 +19,7 @@
 #include <omniscript/Expressions/DeleteExpression.h>
 #include <omniscript/Expressions/NewExpression.h>
 #include <omniscript/Expressions/DeferExpression.h>
+#include <omniscript/Expressions/TryExpression.h>
 #include <omniscript/Expressions/FunctionInputExpression.h>
 #include <omniscript/Expressions/VariableAccessExpression.h>
 #include <omniscript/Backends/LLVM/LLVMExternalFunctionResolver.h>
@@ -75,6 +77,8 @@ private:
     std::unique_ptr<llvm::LLVMContext> Context;
     std::unique_ptr<llvm::IRBuilder<>> Builder;
     std::unique_ptr<llvm::Module> Module;
+    // -g: debug info builder. Declared after Context/Module so it is destroyed first. Null without -g.
+    std::unique_ptr<DebugInfo> debugInfo_;
     std::unordered_map<std::string, DynamicValue*> runtimeVariables;
     std::unordered_map<std::string, std::unique_ptr<llvm::Module>> loadedModules;
     std::unordered_map<std::string, std::unique_ptr<llvm::Module>> generatedModules;
@@ -137,6 +141,8 @@ public:
     void initialize();
     void addMainFunction();
     void finalize();
+    // -g: repairs debug locations and finishes the DIBuilder. Call after addMainFunction, before verifyModule.
+    void finalizeDebugInfo();
 
     void printIR();
     void printErrors();
@@ -199,6 +205,11 @@ public:
     static bool symbolExistsInStaticLib(const std::string& libPath, const std::string& symbolName);
 
     llvm::Value* codegen(
+        std::shared_ptr<Expression> value,
+        SymbolTableType scope
+    );
+    // The real code generator; codegen() wraps it to set the debug location (-g).
+    llvm::Value* codegenImpl(
         std::shared_ptr<Expression> value,
         SymbolTableType scope
     );
@@ -353,6 +364,24 @@ public:
         }
     }
     llvm::Value* createLoopJump(bool isBreak, const FileSpan& span);
+
+    // ---- try / throw (IRGenTry.cpp) ----
+    // No unwinder. A throw copies its payload into the module's error buffer, stores the payload's type id and
+    // sets the error flag, then leaves through the same exit path as `return` (destructors and defers run). Inside
+    // a try in the same function it branches to that try's dispatch block; otherwise the function returns and
+    // every caller checks the flag right after the call (emitErrorCheckAfterCall).
+    struct TryTarget {
+        llvm::Function*   function;
+        llvm::BasicBlock* dispatch;
+        size_t            dtorDepth;   // index of the try body's destructor scope (see dtorScopes_)
+    };
+    std::vector<TryTarget> tryTargets_;
+    bool suppressErrorChecks_ = false;   // set while emitting cleanups on the error path
+    llvm::GlobalVariable* errorGlobal(const char* name, llvm::Type* type);
+    llvm::Value* createTry(const std::shared_ptr<TryExpression>& tryExpr, SymbolTableType scope);
+    llvm::Value* createThrow(const std::shared_ptr<ThrowExpression>& throwExpr, SymbolTableType scope);
+    void emitErrorExit(llvm::Value* skip = nullptr);   // flag is (or is about to be) set: run cleanups, go to handler or return
+    void emitErrorCheckAfterCall(llvm::CallInst* call);
     llvm::Value* createNew(const std::shared_ptr<NewExpression>& nw, SymbolTableType scope);
     // `delete p;`: null-check, run `<Struct>.destructor` if the pointee has one, then free().
     llvm::Value* createDelete(const std::shared_ptr<DeleteExpression>& del, SymbolTableType scope);

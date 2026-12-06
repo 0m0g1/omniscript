@@ -7,6 +7,7 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
+#include <map>
 #include <omniscript/Core.h>
 #include <omniscript/Semantic/GenericInstantiator.h>
 #include <omniscript/utils.h>
@@ -164,6 +165,28 @@ void FunctionDeclaration::registerInScope(SymbolTableType scope) {
     std::vector<std::shared_ptr<Expression>> functionBody = {};
 
     std::string mangledName = (name == "main" ? "main" : generateMangledName());
+
+    // BUG-012: the mangled name encodes parameters only, so two declarations that differ only in return type
+    // collide. Report it instead of letting the last one silently win. Skipped for generic instances,
+    // extern and intrinsic declarations. Tracked per declaring scope.
+    if (!isExtern && !isIntrinsic && genericTypes.empty() && name != "main" && returnType) {
+        static std::map<std::pair<const void*, std::string>, std::string> declaredReturnTypes;
+        auto key = std::make_pair(static_cast<const void*>(scope.get()), mangledName);
+        const std::string retStr = returnType->toString();
+        auto prior = declaredReturnTypes.find(key);
+        if (prior == declaredReturnTypes.end()) {
+            declaredReturnTypes[key] = retStr;
+        } else if (prior->second != retStr) {
+            console.reportError(
+                Console::TYPE_ERROR,
+                Console::formatString("Function '%s' is already declared with the same parameters and return type '%s'; overloads cannot differ only by return type (this one returns '%s')",
+                                 mangledName.c_str(), prior->second.c_str(), retStr.c_str()),
+                "To resolve this:\n1. Give the functions different names\n2. Or change the parameter types so the overloads differ",
+                getSpan()
+            );
+            mangledName += "$ret:" + retStr;   // keep it distinct so its body does not overwrite the first declaration's
+        }
+    }
 
     // Build the FunctionType object from param types and return type
     DEBUG_LOG("[Function] Building the function type");

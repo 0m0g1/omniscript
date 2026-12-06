@@ -18,6 +18,7 @@
 #include <omniscript/AsmEmit.h>   // after LiteralExpressions.h
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/ControlFlowExpressions.h>
+#include <omniscript/Expressions/TryExpression.h>
 #include <omniscript/Expressions/NullableExpressions.h>
 
 namespace Omniscript { std::string canonicalTypeName(const std::string& name); }
@@ -199,7 +200,25 @@ static bool isUnsignedOmniType(const std::shared_ptr<Type>& t) {
     return uns;
 }
 
+DebugTypeHint makeDebugTypeHint(const std::shared_ptr<Type>& type);   // IRGenAssignmentsAndGetters.cpp
+
+// With -g every expression is emitted under its own source location (the line the debugger steps on);
+// the parent's location comes back afterwards so the instructions that follow a nested expression
+// (branches, the implicit return) are attributed to the enclosing statement.
 llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTableType scope) {
+    if (!debugInfo_ || !value || !Builder->GetInsertBlock()) return codegenImpl(value, scope);
+
+    struct DebugLocRestore {
+        llvm::IRBuilder<>* builder; llvm::DebugLoc saved;
+        ~DebugLocRestore() { builder->SetCurrentDebugLocation(saved); }
+    } restore{Builder.get(), Builder->getCurrentDebugLocation()};
+
+    llvm::DebugLoc location = debugInfo_->locationFor(Builder->GetInsertBlock()->getParent(), value->getSpan());
+    if (location) Builder->SetCurrentDebugLocation(location);   // no position: keep the parent's
+    return codegenImpl(value, scope);
+}
+
+llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolTableType scope) {
     DEBUG_LOG();
     if (!value) {
         console.reportError(Console::INTERNAL_ERROR, "There is no value to be codegened.", FileSpan{});
@@ -1405,6 +1424,18 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
         // Create the LLVM struct type (opaque or packed depending on your system)
         createStructType(structExpr->name, fieldTypes);
 
+        // Debug info (-g): member names and Omniscript type spellings, aligned with fieldTypes.
+        if (debugInfo_) {
+            std::vector<std::string> memberNames, memberTypes;
+            for (const auto& field : structExpr->parameters) {
+                if (auto input = std::dynamic_pointer_cast<FunctionInputExpression>(field)) {
+                    memberNames.push_back(input->name);
+                    memberTypes.push_back(makeDebugTypeHint(input->getType()).name);
+                }
+            }
+            debugInfo_->noteStruct(structExpr->name, structExpr->name, memberNames, memberTypes, structExpr->getSpan());
+        }
+
         // Instances nested in a module/struct are named qualified ("Iter.MapIter_i32_i32") but
         // referenced by their short name ("MapIter_i32_i32") in signatures and fields.
         // Register the short name too (never overriding an existing type of that name).
@@ -1509,6 +1540,16 @@ llvm::Value* IRGenerator::codegen(std::shared_ptr<Expression> value, SymbolTable
         DEBUG_LOG("Registering a deferred action");
         registerDefer(deferExpr->action, scope);   // emitted at scope exit, not here
         return nullptr;
+    }
+
+    if (auto tryExpr = std::dynamic_pointer_cast<TryExpression>(value)) {
+        DEBUG_LOG("Creating a try statement with " + std::to_string(tryExpr->clauses.size()) + " catch clause(s)");
+        return createTry(tryExpr, scope);   // IRGenTry.cpp
+    }
+
+    if (auto throwExpr = std::dynamic_pointer_cast<ThrowExpression>(value)) {
+        DEBUG_LOG("Creating a throw of type '" + throwExpr->typeName + "'");
+        return createThrow(throwExpr, scope);   // IRGenTry.cpp
     }
 
     if (std::dynamic_pointer_cast<BreakExpression>(value)) {
@@ -1673,10 +1714,12 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
     llvm::Value* off  = Builder->CreateMul(Builder->CreateZExt(slot, i64Ty), llvm::ConstantInt::get(i64Ty, kSize));
     llvm::Value* dest = Builder->CreateGEP(i8Ty, buf, { off }, "interp.buf");
 
-    // UCRT has no exported snprintf; the engine provides os_snprintf (see CLLVMFunctionResolver.cpp),
-    // which is what the extern "C" name "snprintf" is mapped to. Declare that symbol directly.
+    // UCRT has no exported snprintf; the JIT gets the engine's os_snprintf shim (see CLLVMFunctionResolver.cpp),
+    // which is what the extern "C" name "snprintf" is mapped to. An AOT executable has no such shim:
+    // it links the real snprintf from the MinGW runtime (libmingwex), like the snprintf externs do.
     llvm::FunctionCallee snprintfFn = mod->getOrInsertFunction(
-        "os_snprintf", llvm::FunctionType::get(i32Ty, { ptrTy, i64Ty, ptrTy }, /*isVarArg=*/true));
+        configs.mode == CompileMode::JIT ? "os_snprintf" : "snprintf",
+        llvm::FunctionType::get(i32Ty, { ptrTy, i64Ty, ptrTy }, /*isVarArg=*/true));
 
     std::vector<llvm::Value*> callArgs = {
         dest,

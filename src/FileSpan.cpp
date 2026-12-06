@@ -14,6 +14,11 @@ bool FileSpan::isValid() const {
     return start.line >= 0 && end.line >= 0;
 }
 
+bool FileSpan::hasPosition() const {
+    return start.line != static_cast<size_t>(-1) && start.line != 0 &&
+           end.line != static_cast<size_t>(-1);
+}
+
 void FileSpan::merge(const FileSpan& other) {
     if (!other.isValid()) return;
     if (!isValid()) {

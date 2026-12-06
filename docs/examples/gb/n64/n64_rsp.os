@@ -61,6 +61,10 @@ function spDma(toDram: bool, v: i64) => void {
     }
 }
 
+let N64_SKIPGFX: bool = false;       // set by the host (n64SetSkipGfx) when the sound queue runs low
+let RSP_LASTSKIP: bool = false;
+let RSP_NSKIP: int = 0;
+
 // Called when the CPU clears the halt bit. Runs the OSTask found at DMEM 0xFC0.
 function rspRun() => void {
     rspDumpTask();
@@ -70,8 +74,14 @@ function rspRun() => void {
     let dataSize: i64 = n64Be32(N64_DMEM, 4032 + 0x34);
     if (ttype == 1) { RSP_NGFX = RSP_NGFX + 1; } else if (ttype == 2) { RSP_NAUD = RSP_NAUD + 1; } else { RSP_NOTH = RSP_NOTH + 1; }
     if (ttype == 1) {
-        gfxDetect(ucodeData);
-        gfxRun(dataPtr);
+        if (N64_SKIPGFX && !RSP_LASTSKIP) {
+            RSP_LASTSKIP = true;                        // frame skip: finish this graphics task without drawing, never two in a row
+            RSP_NSKIP = RSP_NSKIP + 1;
+        } else {
+            RSP_LASTSKIP = false;
+            gfxDetect(ucodeData);
+            gfxRun(dataPtr);
+        }
     } else if (ttype == 2) {
         audioRun(dataPtr, dataSize as int);
     } else {

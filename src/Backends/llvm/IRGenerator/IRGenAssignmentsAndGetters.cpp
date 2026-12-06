@@ -43,6 +43,24 @@ static bool isUnsignedKind(const std::shared_ptr<Type>& t) {
     }
 }
 
+// What the LLVM type alone loses (signedness, bool/char, the Omniscript name), for the debug info (-g).
+DebugTypeHint makeDebugTypeHint(const std::shared_ptr<Type>& type) {
+    DebugTypeHint hint;
+    if (!type) return hint;
+    hint.name = type->getName();
+    // Opaque LLVM pointers lose the pointee: spell it "T*" so the debug info can type the pointer (char*, Node*, ...).
+    if (type->isPointer() || type->isReference()) {
+        if (auto pointee = type->getPointeeType()) {
+            const std::string inner = pointee->getName();
+            if (!inner.empty()) hint.name = inner + "*";
+        }
+    }
+    hint.isUnsigned = isUnsignedKind(type);
+    hint.isBool = type->isBool();
+    hint.isChar = type->isChar();
+    return hint;
+}
+
 // Looks through arithmetic: `BASE + 1` with BASE: u32 is unsigned even if the node itself is typed i32.
 static bool isUnsignedSource(const std::shared_ptr<Expression>& e) {
     if (!e) return false;
@@ -399,6 +417,7 @@ llvm::Value* IRGenerator::assignVariable(
         );
         const auto declSpan = statement->getSpan();
         globalDeclSites[gVar] = std::string(declSpan.start.filePath) + ":" + std::to_string(declSpan.start.line);
+        if (debugInfo_) debugInfo_->declareGlobal(gVar, name, makeDebugTypeHint(statement->getType()), declSpan);
         if (isVolatile) volatileStorage.insert(gVar);
         if (isUnsignedKind(statement->getType())) unsignedStorage.insert(gVar);
         if (const unsigned wanted = variableAlignment(statement->variableName)) {
@@ -757,6 +776,7 @@ llvm::Value* IRGenerator::assignVariable(
         if (fnType) activeScope->addType("*" + name, fnType);
     }
 
+    if (debugInfo_) debugInfo_->declareLocal(*Builder, alloca, name, makeDebugTypeHint(statement->getType()), statement->getSpan());
     activeScope->set(name, alloca);
     registerDtorLocal(alloca, alloca->getAllocatedType());   // struct locals with ~destructor() are destroyed at scope end
     DEBUG_LOG("Local variable '" + name + "' allocated and initialized");

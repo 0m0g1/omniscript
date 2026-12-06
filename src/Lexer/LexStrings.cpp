@@ -71,11 +71,11 @@ Token Lexer::parseStringLiteral() {
         }
 
         if (isNewline(current)) {
-            console.reportError(Console::ErrorType::SYNTAX_ERROR,
-                "Unterminated string literal",
-                "Close the string with a matching quote",
-                FileSpan{startLine, startColumn, line_, column_, sourceFilePath_});
-            return finalizeToken(TokenTypes::Invalid);
+            // strings.md: a regular string may span lines; a newline plus the following indentation becomes one space.
+            while (!isAtEnd() && (isNewline(getCurrentChar()) || isWhitespace(getCurrentChar()))) advance();
+            if (!literalValue.empty() && literalValue.back() != ' ') literalValue += ' ';
+            hasContent = true;
+            continue;
         }
 
         if (current == '\\') {
@@ -118,7 +118,7 @@ Token Lexer::parseStringLiteral() {
                 case 'x': {
                     int val = 0;
                     int digits = 0;
-                    while (!isAtEnd()) {
+                    while (!isAtEnd() && digits < 2) {
                         char c = getCurrentChar();
                         if (std::isdigit(c) || (std::tolower(c) >= 'a' && std::tolower(c) <= 'f')) {
                             val = val * 16 + (std::isdigit(c) ? (c - '0') : (std::tolower(c) - 'a' + 10));
@@ -235,7 +235,7 @@ Token Lexer::parseCharacterLiteral() {
             case 'x': {
                 int val = 0;
                 int digits = 0;
-                while (!isAtEnd()) {
+                while (!isAtEnd() && digits < 2) {
                     char c = getCurrentChar();
                     if (std::isdigit(c) || (std::tolower(c) >= 'a' && std::tolower(c) <= 'f')) {
                         val = val * 16 + (std::isdigit(c) ? (c - '0') : (std::tolower(c) - 'a' + 10));
@@ -422,6 +422,8 @@ Token Lexer::parseTemplateString(bool continuation) {
         if (isNewline(getCurrentChar())) {
             value += '\n';
             advance(); // advance() handles line/column tracking and \r\n
+            // strings.md: leading whitespace of every following line is stripped.
+            while (!isAtEnd() && (getCurrentChar() == ' ' || getCurrentChar() == '\t')) advance();
             continue;
         }
 
@@ -488,4 +490,4 @@ std::string Lexer::utf32ToUtf8(uint32_t codepoint) {
     return result;
 }
 
-} // namespace Omniscript
+} // namespace Omniscript   

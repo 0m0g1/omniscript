@@ -117,12 +117,24 @@ llvm::Value* IRGenerator::createReturn(llvm::Value* returnValue, llvm::Type* exp
     return Builder->CreateRet(returnValue);
 }
 
+// Debug info (-g): locals and locations emitted while this is alive belong to a DILexicalBlock.
+namespace {
+struct DebugBlockGuard {
+    DebugInfo* info;
+    bool open;
+    DebugBlockGuard(DebugInfo* d, llvm::Function* f, const FileSpan& span) : info(d), open(d != nullptr) { if (info) info->beginBlock(f, span); }
+    void close() { if (info && open) { info->endBlock(); open = false; } }   // idempotent; the destructor covers early returns
+    ~DebugBlockGuard() { close(); }
+};
+} // namespace
+
 llvm::Value* IRGenerator::createForLoop(
     const std::shared_ptr<ForLoopExpression>& forExpr,
     std::shared_ptr<SymbolTable<std::shared_ptr<Expression>, std::shared_ptr<Type>>> scope
 ) {
     pushScope();
     auto localScope = scope->createChildScope("forloop");
+    DebugBlockGuard debugBlock(debugInfo_.get(), Builder->GetInsertBlock() ? Builder->GetInsertBlock()->getParent() : nullptr, forExpr->getSpan());
 
     std::string loopVarName;
     llvm::Value* initialValue = nullptr;
@@ -223,6 +235,7 @@ llvm::Value* IRGenerator::createForLoop(
 
     // === Body block ===
     Builder->SetInsertPoint(bodyBlock);
+    DebugBlockGuard bodyDebugBlock(debugInfo_.get(), function, forExpr->body ? forExpr->body->getSpan() : FileSpan{});
     beginDtorScope();   // the body is its own scope: destroyed at the end of every iteration
     auto block = std::dynamic_pointer_cast<BlockExpression>(forExpr->body);
     if (block) {
@@ -233,6 +246,7 @@ llvm::Value* IRGenerator::createForLoop(
         }
     }
     endDtorScope();
+    bodyDebugBlock.close();
 
     if (!currentBlockHasTerminator()) {
         Builder->CreateBr(incrementBlock);
@@ -332,6 +346,7 @@ llvm::Value* IRGenerator::createWhileLoop(
     Builder->SetInsertPoint(bodyBlock);
 
     bool bodyHasContent = false;
+    DebugBlockGuard bodyDebugBlock(debugInfo_.get(), function, whileExpr->body ? whileExpr->body->getSpan() : FileSpan{});
     beginDtorScope();   // per-iteration scope
     if (auto block = std::dynamic_pointer_cast<BlockExpression>(whileExpr->body)) {
         if (!block->values.empty()) {
@@ -340,6 +355,7 @@ llvm::Value* IRGenerator::createWhileLoop(
         }
     }
     endDtorScope();
+    bodyDebugBlock.close();
 
     // If the loop body doesn't end in a terminator (return, break, etc.), jump to condition again
     if (!currentBlockHasTerminator()) {
@@ -848,9 +864,11 @@ llvm::Value* IRGenerator::createIfStatement(
 
         // Emit then block
         Builder->SetInsertPoint(thenBlock);
+        DebugBlockGuard branchDebugBlock(debugInfo_.get(), function, bodies[i]->getSpan());
         beginDtorScope();
         llvm::Value* thenValue = codegen(bodies[i], localScope);
         endDtorScope();
+        branchDebugBlock.close();
         DEBUG_LOG(bodies[i]->toString());
 
         bool hasTerminator = currentBlockHasTerminator();
@@ -884,9 +902,11 @@ llvm::Value* IRGenerator::createIfStatement(
 
     // Handle final else block if provided
     if (elseBody) {
+        DebugBlockGuard elseDebugBlock(debugInfo_.get(), function, elseBody->getSpan());
         beginDtorScope();
         llvm::Value* elseValue = codegen(elseBody, localScope);
         endDtorScope();
+        elseDebugBlock.close();
         if (!elseValue && !std::dynamic_pointer_cast<BlockExpression>(elseBody)) {
             std::string suggestion = "To resolve this:\n"
                                    "1. Verify else block expression is valid\n"

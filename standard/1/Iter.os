@@ -22,6 +22,7 @@ struct Iter<T extends i32 | i64 | u32 | u64 | f32 | f64> {
     data: T* = nullptr;
     len: u64 = 0;
     pos: u64 = 0;
+    cur: T;                       // last value produced by advance() (for-in protocol)
 
     transforms: [8]fn(T) => T;
     nTransforms: u64 = 0;
@@ -40,6 +41,13 @@ struct Iter<T extends i32 | i64 | u32 | u64 | f32 | f64> {
     hasNext() => bool { return this.pos < this.len; }
     count() => u64 { return this.len - this.pos; }
     reset() => void { this.pos = 0; }
+
+    // for-in protocol: `for (x in it)` lowers to  while (it.advance()) { let x = it.cur; ... }
+    advance() => bool {
+        let v: T = 0 as T;
+        if (this.next(&v)) { this.cur = v; return true; }
+        return false;
+    }
 
     // ---- internal copy of the chain (used by map/filter/take/skip) ----
     copyFrom(src: Iter<T>*) => void {
@@ -192,9 +200,16 @@ struct MapIter<T extends i32 | i64 | u32 | u64 | f32 | f64,
                U extends i32 | i64 | u32 | u64 | f32 | f64> {
     src: Iter<T>;
     transform: fn(T) => U = nullptr;
+    cur: U;
 
     hasNext() => bool { return this.src.hasNext(); }
     count() => u64 { return this.src.count(); }
+
+    advance() => bool {
+        let v: U = 0 as U;
+        if (this.next(&v)) { this.cur = v; return true; }
+        return false;
+    }
 
     next(out: U*) => bool {
         let v: T = 0 as T;
@@ -274,6 +289,13 @@ struct Chain<T extends i32 | i64 | u32 | u64 | f32 | f64> {
     a: Iter<T>;
     b: Iter<T>;
     onB: bool = false;
+    cur: T;
+
+    advance() => bool {
+        let v: T = 0 as T;
+        if (this.next(&v)) { this.cur = v; return true; }
+        return false;
+    }
 
     hasNext() => bool {
         if (!this.onB) return this.a.hasNext() || this.b.hasNext();

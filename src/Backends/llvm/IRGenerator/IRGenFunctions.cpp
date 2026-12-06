@@ -111,6 +111,24 @@ void IRGenerator::addMainFunction() {
 
     // CHANGE: Call the top-level function and return its result
     llvm::Value* topLevelResult = Builder->CreateCall(topFunc);
+    {
+        // A throw nothing caught leaves __omni_err_flag set when the top level returns: say so, exit 1.
+        llvm::Type* i32 = llvm::Type::getInt32Ty(*Context);
+        llvm::GlobalVariable* flag = errorGlobal("__omni_err_flag", Builder->getInt8Ty());
+        llvm::Value* raised = Builder->CreateICmpNE(Builder->CreateLoad(Builder->getInt8Ty(), flag), Builder->getInt8(0));
+        llvm::BasicBlock* uncaught = llvm::BasicBlock::Create(*Context, "uncaught", mainFn);
+        llvm::BasicBlock* clean = llvm::BasicBlock::Create(*Context, "clean", mainFn);
+        Builder->CreateCondBr(raised, uncaught, clean);
+        Builder->SetInsertPoint(uncaught);
+        const std::string msg = "error: uncaught exception (a throw had no matching catch)\n";
+        llvm::Value* text = Builder->CreateGlobalString(msg, "uncaught.msg");
+        llvm::FunctionCallee writeFn = Module->getOrInsertFunction(
+            configs.resolveTargetOS() == TargetOS::Windows ? "_write" : "write",
+            llvm::FunctionType::get(i32, {i32, llvm::PointerType::getUnqual(*Context), i32}, false));
+        Builder->CreateCall(writeFn, {Builder->getInt32(2), text, Builder->getInt32(static_cast<uint32_t>(msg.size()))});
+        Builder->CreateRet(Builder->getInt32(1));
+        Builder->SetInsertPoint(clean);
+    }
     Builder->CreateRet(topLevelResult);
     
     // Verify the top-level function doesn't call main
@@ -405,6 +423,7 @@ llvm::Value* IRGenerator::createCall(
         call = Builder->CreateCall(funcType, loadedFuncPtr, args);
     }
 
+    emitErrorCheckAfterCall(call);   // a callee may have thrown (see IRGenTry.cpp)
     return call;
 }
 
@@ -1216,6 +1235,8 @@ llvm::Function* IRGenerator::registerFunction(
     return function;
 }
 
+DebugTypeHint makeDebugTypeHint(const std::shared_ptr<Type>& type);   // IRGenAssignmentsAndGetters.cpp
+
 void IRGenerator::generateFunctionBody( 
     const std::string& name,
     llvm::Function* function,
@@ -1227,6 +1248,20 @@ void IRGenerator::generateFunctionBody(
     DEBUG_LOG("Function return type: " + debugType(function->getReturnType()));
 
     auto savedIP = Builder->saveIP();  // Save current insertion point
+
+    // Debug info (-g): this body's instructions belong to this function's DISubprogram. The location of the
+    // function being generated when this one was requested comes back on every exit path.
+    struct DebugLocRestore {
+        llvm::IRBuilder<>* builder; llvm::DebugLoc saved; bool active;
+        ~DebugLocRestore() { if (active) builder->SetCurrentDebugLocation(saved); }
+    } debugLocRestore{Builder.get(), Builder->getCurrentDebugLocation(), debugInfo_ != nullptr};
+    if (debugInfo_) {
+        FileSpan firstSpan;
+        for (const auto& bodyExpr : body) {
+            if (bodyExpr && bodyExpr->getSpan().hasPosition()) { firstSpan = bodyExpr->getSpan(); break; }
+        }
+        Builder->SetCurrentDebugLocation(debugInfo_->enterFunction(function, firstSpan));
+    }
 
     // Create entry block
     llvm::BasicBlock* entry = llvm::BasicBlock::Create(*Context, "entry", function);
@@ -1319,11 +1354,27 @@ void IRGenerator::generateFunctionBody(
         // reads it, so there is no reason to add a load on that hot path.
         if (argName == "this" || argName.empty()) {
             activeScope->set(argName, &arg);
+            if (debugInfo_ && argName == "this" && arg.getType()->isPointerTy()) {
+                // -g only: an SSA argument has no address, so mirror it into a stack slot just for the debugger.
+                // The type spelling comes from the method's mangled name ("Str.String.set" -> "Str.String*").
+                llvm::IRBuilder<> tmpBuilder(&function->getEntryBlock(), function->getEntryBlock().begin());
+                llvm::AllocaInst* thisSlot = tmpBuilder.CreateAlloca(arg.getType(), nullptr, "this.addr");
+                Builder->CreateStore(&arg, thisSlot);
+                DebugTypeHint thisHint;
+                const std::string fname = function->getName().str();
+                if (const size_t dot = fname.rfind('.'); dot != std::string::npos && dot > 0) thisHint.name = fname.substr(0, dot) + "*";
+                debugInfo_->declareParameter(*Builder, thisSlot, "this", static_cast<unsigned>(index) + 1, thisHint, FileSpan{});
+            }
         } else {
             llvm::IRBuilder<> tmpBuilder(&function->getEntryBlock(), function->getEntryBlock().begin());
             llvm::AllocaInst* alloca = tmpBuilder.CreateAlloca(arg.getType(), nullptr, argName + ".addr");
             Builder->CreateStore(&arg, alloca);
             activeScope->set(argName, alloca);
+            if (debugInfo_) {
+                debugInfo_->declareParameter(*Builder, alloca, argName, static_cast<unsigned>(index) + 1,
+                                             param ? makeDebugTypeHint(param->getType()) : DebugTypeHint{},
+                                             param ? param->getSpan() : FileSpan{});
+            }
 
             // A u8/u16/u32/u64 parameter must zero-extend when widened (S10, W02): mark its slot so
             // getVariable flags every load from it as unsigned.

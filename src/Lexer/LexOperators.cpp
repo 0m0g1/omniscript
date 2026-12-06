@@ -211,6 +211,14 @@ Token Lexer::getOperator(char currentChar) {
             stats_.operatorCount++;
             return TokenFactory::createOperator(TokenTypes::QuestionMark, startLine, startColumn, sourceFilePath_);
         case '.':
+            // `..<` is the exclusive range operator (`0..<n`). It reuses the Ellipsis token type, told apart from
+            // `...` (inclusive range / variadic marker) by its value. Must be lexed here: the expression parser
+            // would otherwise read the first '.' as member access.
+            if (peek() == '.' && peek(2) == '<') {
+                advance(3);
+                stats_.operatorCount++;
+                return Token(TokenTypes::Ellipsis, std::string("..<"), startLine, startColumn, sourceFilePath_);
+            }
             if (peek() == '.' && peek(2) == '.') {
                 advance(3);
                 stats_.operatorCount++;

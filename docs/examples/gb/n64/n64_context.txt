@@ -1,34 +1,30 @@
-N64 EMULATOR (OmniScript) - CONTEXT DUMP. Update at end of each session. Last update: session 3.
-Run: C:\dev\omniscript\omniscript> .\bin\Release-windows-x86_64\Osengine.exe docs/examples/gb/emu.os [--debug]   (files in docs/examples/n64/)
-Test ROM: Zelda OoT. Core API in n64_main.os (n64Boot/Frame/...). Every unfinished feature calls n64Todo(msg) (halts, prints STOP + PC) or n64Note(id,msg) (prints once, keeps running).
-Owner preference: complete file rewrites (send whole files back), direct and minimal answers. A PS1 emulator in the same project has its own handoff file PS1_DEBUG_CONTEXT.txt.
+N64 EMULATOR (OmniScript) - CONTEXT DUMP. Last update: session 4 (speed / audio / log work).
+Run: C:\dev\omniscript\omniscript> .\bin\Release-windows-x86_64\Osengine.exe docs/examples/gb/emu.os [--debug]   (core files in docs/examples/n64/, emu.os + emu_thread.os + n64.os + core_n64.os in docs/examples/gb/)
+Test ROM: Zelda OoT. Owner preference: COMPLETE file rewrites (send whole files back), direct and minimal answers. I can't run OmniScript, so changes are untested until the owner reports back. PS1 emulator in the same project has its own handoff file.
+Every unfinished feature calls n64Todo(msg) (halts, prints STOP + PC) or n64Note(id,msg) (prints once).
 
-LANGUAGE NOTES (learned): `include` = textual paste, NO hoisting: declare globals/functions BEFORE use. Avoid local arrays (use globals), avoid `continue`, avoid ternary. Casts: `x as int`. i64 >> is arithmetic (n64Srl64 for logical).
-Helpers in n64_mem.os (not seen in full): n64Be16/Be32(p,o), n64Put16/32(p,o,v), n64Sx8/16/32, n64Hex(&Str,v,digits), n64Todo/n64TodoHex/n64Note, N64_RDRAM(_SIZE), N64_DMEM/IMEM, N64_C0[], N64_GPR[], N64_M32, N64_HALT, N64_DEBUG.
-Include order: mem mi tlb cp1 rdp gfx_hle audio_hle rsp vi ai save pi si_pif bus cpu loader state main.
+LANGUAGE NOTES: `include` = textual paste, NO hoisting (declare globals/functions BEFORE use). Avoid local arrays (use globals), no `continue`, no ternary. Casts `x as int`. Types of N64_FCYC / N64_FRAMECYC / N64_CYC are unknown (in n64_mem.os, never seen): avoid typed temporaries for them. i64 >> is arithmetic. Uploaded files are read-only; write to outputs.
+Include order: mem mi tlb cp1 rdp gfx_hle audio_hle rsp vi ai save pi si_pif bus cpu loader state main. Public API = end of n64_main.os (n64Boot/Frame/SetButton/SetStick/SetDebug/SetSkipGfx...). Host side: emu_thread.os (n64Frame, n64Grab, sndPush of AI_OUT).
+NOT SEEN: n64_mem, n64_mi, n64_vi, n64_pi, n64_si_pif, n64_cp1, n64_save, n64_loader, n64_state, emu.os body (only n64 parts).
 
-FILE STATUS
- n64_cpu.os  complete-ish: MIPS III, COP0, TLB faults, interrupts, counters N64_NINT/_TIMER/_MI/_LASTMI/_LASTEPC. TODO: overflow traps, address errors, speed.
- n64_tlb.os, n64_cp1.os done. n64_mi/vi/bus.os reviewed OK.
- n64_pi.os   reviewed session 3: OK for now. Inaccuracy: PI_DRAM / PI_CART do not advance after a DMA; STATUS always 0.
- n64_si_pif.os PATCHED session 3: Controller Pak cmds 0x02/0x03 answered "no pak" (info status byte 0, read data 0, inverted data CRC -> libultra PFS_ERR_NOPACK); pifDataCrc (poly 0x85). SI STATUS bit 12 reflects ANY MI interrupt (minor inaccuracy).
- n64_rsp.os  PATCHED session 3: finished task sets sig2 TASKDONE (status 0x200) and clears YIELDED; MI_DP raised after every gfx task (RSP_DP_ON_GFX); RSPTASK lines dump first 6 OSTasks; DMA_FULL/BUSY read 0.
- n64_rdp.os  (~640 lines, session 1) NOW RUNS but output wrong (see issues). No bilinear/LOD/fog/AA; RGBA32 approximate.
- n64_gfx_hle.os (session 1) NOW RUNS, F3DEX2 path. Not done: texgen, fog, BRANCH_Z, CULLDL, MODIFYVTX.
- n64_main.os n64Diag every 60 frames up to 1200.
- NOT SEEN: n64_mem, audio_hle, ai, save, loader, state.
+CHANGES THIS SESSION (all delivered as whole files)
+- n64_main.os: logs gated by N64_DEBUG (boot line, n64Diag). IDLE-LOOP SKIP in n64Frame: CPU runs in chunks of 60 steps; if PC, store count (N64_NST), interrupt count and an XOR fingerprint of GPR1..31 are unchanged for 2 chunks AND SR&7==1 AND PC is a self-branch (b self 0x1000FFFF / j self) with nop delay slot (n64SelfLoop), the rest of the frame is skipped and COUNT advanced (only if the timer compare would not fire before frame end). Switch: N64_IDLESKIP (false = off). Earlier looser versions broke boot (skipped countdown loops) and halved game speed: do NOT loosen it. Added n64SetSkipGfx(on).
+- n64_cpu.os: cpuStep rewritten (fast kseg0/1 RDRAM instruction fetch, miPending only when IP2 unmasked); cpuRd*/cpuWr* skip n64Translate for kseg0/1; N64_NST store counter.
+- n64_rsp.os: RSPTASK dump gated by N64_DEBUG and println. GFX FRAME SKIP: if N64_SKIPGFX and last gfx task was not skipped, the gfx task finishes without gfxRun (never 2 in a row). Globals N64_SKIPGFX, RSP_LASTSKIP, RSP_NSKIP.
+- n64_rdp.os: combiner is now a lookup table (CBT[36], RDP_CBI/RDP_CBS resolved in rdpCbSlots at SET_COMBINE; rdpCbStatic on prim/env color); fill rect uses row loops with direct byte stores; triangle uses incremental edge weights; rdpTexel uses per-draw tile cache (rdpTileCache / TC_* arrays) with inline floor/clamp/mask. Old helper functions rdpCbCol/rdpCbRgb*/rdpCbAl*/rdpAxis/rdpShiftCoord are now unused leftovers.
+- n64_ai.os: debug counters printed every 60 frames with --debug ("n64 ai: ...").
+- emu_thread.os: per-frame timing log for N64 ("n64: average ms per frame", needs LOG_EMU and log on); run a frame early when kind==4 and SND_LEVEL<4096; calls N64.n64SetSkipGfx(sndOk && !mute && !fast && SND_LEVEL < 2800) before each n64Frame.
 
-HISTORY
- Session 2: Zelda stuck in idle loop 0x80000814 after 678 PI DMAs, one RSP task (type 4), no SI/AI/timer.
- Session 3: ROOT CAUSE 1: HLE task completion did not set sig2 (TASKDONE). libultra __osException SP handler tests SP_STATUS & (YIELDED|TASKDONE); without it it posts OS_EVENT_SP_BREAK, not OS_EVENT_SP, so the scheduler never saw the task end. FIXED (rsp). Then STOP on joybus cmd 0x03 (OoT Rumble Pak probe) -> answered as no pak (si_pif). FIXED.
- Now (frame 1200): title screen renders, game runs: tasks gfx/aud = 540/935, raised sp/si/ai/vi/pi/dp = 1476/4734/1189/1200/4152/1080, timer armed (CMP moves). The first type 4 OSTask: 00000004 00000000 800065C0 000003E8 00006720 00000020 00006D30 00000008 rest 0 (skipped, fine).
+CURRENT STATE (last logs)
+- Boots, title screen, game runs. Frames 17-23 ms avg (budget 16.7), gfx frames 40-75 ms, plain frames ~2 ms. tasks gfx/aud ~ 1 aud per frame, gfx 1 per 3 frames (OoT 20 fps game).
+- AI path verified clean: freq 32006, no dropped writes, no empty queue, no silence. Audio stutter/crackle came from host queue draining (frames slower than 16.7 ms) -> added gfx frame skip. Owner then reported: audio better but the VIDEO JITTERS (picture sometimes jumps one frame backward). Cause: skipped gfx tasks leave a stale framebuffer (multi-buffer). Fix options: skip only at a lower queue level (e.g. < 1500) or skip less often (1 of 3), or make skipped frames keep the VI on the last good buffer (do not swap VI_ORG), or just make rendering faster.
+- Remaining audio issue: possible HLE inaccuracies once stutter is gone: NEAD FILTER (cmd 7) not implemented (note printed once), POLEF not done, resampler/ADPCM approximations.
+- Still printed with Debug ON (expected): RSPTASK, RDPCMD, "gfx ucode detected" lines.
 
-CURRENT ISSUES (session 3, need the files listed)
- 1. NO AUDIO although audio tasks run (935) and AI interrupts are raised (ai 1189). Suspects: audio_hle stub / missing alist commands, or n64_ai.os not pushing samples to emu.os PcmOut (sample rate from AI_DACRATE, AI_LEN). Files needed: n64_audio_hle.os, n64_ai.os (+ emu.os N64 audio block).
- 2. INTRO "MOVIE" (3D Hyrule field scene) UPSIDE DOWN. Most likely viewport Y: the microcode negates Y: screenY = vtrans.y - ndcY * vscale.y (and X = vtrans.x + ndcX * vscale.x), values in 1/4 pixel (scale and trans /4). Check gfx_hle viewport transform; also check texrect flip (G_TEXRECTFLIP swaps s/t) and signed dsdx/dtdy (s16, s5.10).
- 3. TEXT / TEXTURES GARBLED (noise columns, "PRESS START" readable but speckled, logo text noise). Suspects in n64_rdp.os: (a) odd-row TMEM swizzle missing: for LOADBLOCK and for reads, on odd T lines the 32-bit words are swapped within each 64-bit word (xor address 4; for 32-bit RGBA xor 8); (b) LOADBLOCK dxt counter (T advances when the 11.11 accumulator overflows); (c) tile line (in 64-bit words) used as bytes; (d) 4-bit formats nibble order (high nibble first) and IA4/I4/IA8 decode; (e) TLUT palette load (CI4/CI8, palette at TMEM 0x800, entries 16-bit, quadrupled in hardware: index*8); (f) S/T shift and mask/mirror/clamp. Files needed: n64_rdp.os, n64_gfx_hle.os.
-
-NEXT STEPS
- 1. Owner sends n64_rdp.os, n64_gfx_hle.os, n64_audio_hle.os, n64_ai.os (and the N64 audio part of emu.os).
- 2. Fix viewport Y sign, TMEM odd-line swizzle / LOADBLOCK dxt / tile line, then audio path.
- 3. Later: bilinear, fog, texgen, overflow traps, real Controller Pak / Rumble Pak.
+OPEN ISSUES / NEXT STEPS
+1. Fix video jitter from frame skip (see above) or get frame time under 16 ms.
+2. More speed: rdpPlot/rdpWriteFB per pixel calls, rdpTexels copy of CB_TEX1, gfx_hle vertex path (n64_gfx_hle.os 485 lines, not profiled), n64Grab per-byte copy of 307k bytes per frame in core_n64.os (use bulk copy if OmniScript has one), tlbLookup 32-entry linear scan.
+3. Texture/text garbled (noise columns). Checked: swizzle xor 4 on odd lines in LOAD_BLOCK/LOAD_TILE/read is consistent, nibble order and IA/I/CI decode OK. Suspects left: LOAD_BLOCK dxt vs tile line mismatch, tline used as 64-bit words (it is), TLUT base fixed at TMEM 0x800 (loads write at tile address), RGBA32 layout.
+4. Intro movie upside down: check viewport Y sign in gfx_hle (screenY = vtrans.y - ndcY*vscale.y) and texrect flip.
+5. Audio: implement NEAD FILTER (cmd 7), POLEF; check ENVMIXER/ADPCM against reference if crackling persists.
+6. Later: bilinear, fog, texgen, overflow traps, real Controller/Rumble Pak (currently answered as "no pak"), PI_DRAM/PI_CART not advancing after DMA.

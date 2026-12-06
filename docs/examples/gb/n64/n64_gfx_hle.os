@@ -3,6 +3,9 @@
 // triangles, lights, geometry mode) differ per microcode, so we detect which one the game uploaded (GFX_UC):
 //   1 = F3D / Fast3D   (Super Mario 64, early games)      2 = F3DEX / F3DEX 1.x   3 = F3DEX2 / F3DZEX (Zelda OoT/MM, SM64 ports, later games)
 //
+// Session 6 (SPEED): gfxVtx computes clip codes + screen space position / 1/w / s/w / t/w once per vertex (cached in VB_S* / VB_CD) so a triangle only copies them;
+//   only triangles touching the near plane take the old clip path (gfxTriClip). The viewport used is the one active at G_VTX time (like the real microcode). gfxRun reads words inline and
+//   handles F3DEX2 TRI1 / TRI2 before the dispatch chain.
 // DONE: ucode detection, segment table, display list stack, RDP passthrough, matrices (MV stack + P), vertices (transform, directional lighting), triangles
 //   (near clip, viewport, cull, hand to rdpTriangle), geometry mode, texture on/scale, other modes, lights, viewport, texture rectangles. F3DEX2 is the main target;
 //   F3D / F3DEX decode paths are written from the gbi macros and are less tested.
@@ -78,6 +81,13 @@ let VB_B: double[64];
 let VB_A: double[64];
 let VB_S: double[64];
 let VB_T: double[64];
+let VB_SX: double[64];                       // screen space position / 1/w / s*(1/w) / t*(1/w), computed once per vertex in gfxVtx (viewport at load time, like the microcode)
+let VB_SY: double[64];
+let VB_SZ: double[64];
+let VB_SI: double[64];
+let VB_SS: double[64];
+let VB_ST: double[64];
+let VB_CD: int[64];                          // clip codes: bits 0..5 outside x- x+ y- y+ z- z+, bit 8 = triangle needs the (slow) near plane clip path
 let CL: double[80];                          // clip polygon: 8 vertices x 10 channels (x y z w r g b a s t)
 let CM: double[80];
 let CL_N: int = 0;
@@ -174,24 +184,67 @@ function gfxVtx(addr: i64, n: int, v0: int) => void {
     if (GFX_MPDIRTY) { gfxUpdateMP(); }
     let lit: bool = (GFX_GM & 131072) != 0;
     let b: int = GFX_MVN * 16;
+    let m0: double = GFX_MP[0]; let m1: double = GFX_MP[1]; let m2: double = GFX_MP[2]; let m3: double = GFX_MP[3];
+    let m4: double = GFX_MP[4]; let m5: double = GFX_MP[5]; let m6: double = GFX_MP[6]; let m7: double = GFX_MP[7];
+    let m8: double = GFX_MP[8]; let m9: double = GFX_MP[9]; let m10: double = GFX_MP[10]; let m11: double = GFX_MP[11];
+    let m12: double = GFX_MP[12]; let m13: double = GFX_MP[13]; let m14: double = GFX_MP[14]; let m15: double = GFX_MP[15];
+    let vs0: double = GFX_VPS[0]; let vs1: double = GFX_VPS[1]; let vs2: double = GFX_VPS[2];
+    let vt0: double = GFX_VPT[0]; let vt1: double = GFX_VPT[1]; let vt2: double = GFX_VPT[2];
     for (let i: int = 0; i < n; i = i + 1) {
         let vi: int = v0 + i;
         let o: int = (addr as int) + i * 16;
-        if (vi < 64 && o >= 0 && o + 16 <= N64_RDRAM_SIZE) {
-            let x: double = n64Sx16(n64Be16(N64_RDRAM, o)) as double;
-            let y: double = n64Sx16(n64Be16(N64_RDRAM, o + 2)) as double;
-            let z: double = n64Sx16(n64Be16(N64_RDRAM, o + 4)) as double;
-            VB_X[vi] = x * GFX_MP[0] + y * GFX_MP[4] + z * GFX_MP[8] + GFX_MP[12];
-            VB_Y[vi] = x * GFX_MP[1] + y * GFX_MP[5] + z * GFX_MP[9] + GFX_MP[13];
-            VB_Z[vi] = x * GFX_MP[2] + y * GFX_MP[6] + z * GFX_MP[10] + GFX_MP[14];
-            VB_W[vi] = x * GFX_MP[3] + y * GFX_MP[7] + z * GFX_MP[11] + GFX_MP[15];
-            VB_S[vi] = (n64Sx16(n64Be16(N64_RDRAM, o + 8)) as double) / 32.0 * GFX_TSC;
-            VB_T[vi] = (n64Sx16(n64Be16(N64_RDRAM, o + 10)) as double) / 32.0 * GFX_TTC;
+        if (vi >= 0 && vi < 64 && o >= 0 && o + 16 <= N64_RDRAM_SIZE) {
+            let xi: int = ((N64_RDRAM[o] as int) << 8) | (N64_RDRAM[o + 1] as int);
+            if (xi >= 32768) { xi = xi - 65536; }
+            let yi: int = ((N64_RDRAM[o + 2] as int) << 8) | (N64_RDRAM[o + 3] as int);
+            if (yi >= 32768) { yi = yi - 65536; }
+            let zi: int = ((N64_RDRAM[o + 4] as int) << 8) | (N64_RDRAM[o + 5] as int);
+            if (zi >= 32768) { zi = zi - 65536; }
+            let si: int = ((N64_RDRAM[o + 8] as int) << 8) | (N64_RDRAM[o + 9] as int);
+            if (si >= 32768) { si = si - 65536; }
+            let ti: int = ((N64_RDRAM[o + 10] as int) << 8) | (N64_RDRAM[o + 11] as int);
+            if (ti >= 32768) { ti = ti - 65536; }
+            let x: double = (xi as double);
+            let y: double = (yi as double);
+            let z: double = (zi as double);
+            let cx: double = x * m0 + y * m4 + z * m8 + m12;
+            let cy: double = x * m1 + y * m5 + z * m9 + m13;
+            let cz: double = x * m2 + y * m6 + z * m10 + m14;
+            let cw: double = x * m3 + y * m7 + z * m11 + m15;
+            let sv: double = (si as double) / 32.0 * GFX_TSC;
+            let tv: double = (ti as double) / 32.0 * GFX_TTC;
+            VB_X[vi] = cx; VB_Y[vi] = cy; VB_Z[vi] = cz; VB_W[vi] = cw;
+            VB_S[vi] = sv;
+            VB_T[vi] = tv;
             VB_A[vi] = N64_RDRAM[o + 15] as double;
+            let code: int = 0;
+            if (cx < 0.0 - cw) { code = code | 1; }
+            if (cx > cw) { code = code | 2; }
+            if (cy < 0.0 - cw) { code = code | 4; }
+            if (cy > cw) { code = code | 8; }
+            if (cz < 0.0 - cw) { code = code | 16; }
+            if (cz > cw) { code = code | 32; }
+            if ((code & 16) != 0 || cw < 0.0001) { code = code | 256; }
+            VB_CD[vi] = code;
+            if (cw >= 0.0001) {
+                let iw: double = 1.0 / cw;
+                VB_SX[vi] = cx * iw * vs0 + vt0;
+                VB_SY[vi] = cy * iw * vs1 + vt1;
+                VB_SZ[vi] = (cz * iw * vs2 + vt2) * 64.0;
+                VB_SI[vi] = iw;
+                VB_SS[vi] = sv * iw;
+                VB_ST[vi] = tv * iw;
+            }
             if (lit) {
-                let nx: double = n64Sx8(N64_RDRAM[o + 12] as i64) as double;
-                let ny: double = n64Sx8(N64_RDRAM[o + 13] as i64) as double;
-                let nz: double = n64Sx8(N64_RDRAM[o + 14] as i64) as double;
+                let nxi: int = (N64_RDRAM[o + 12] as int);
+                if (nxi >= 128) { nxi = nxi - 256; }
+                let nyi: int = (N64_RDRAM[o + 13] as int);
+                if (nyi >= 128) { nyi = nyi - 256; }
+                let nzi: int = (N64_RDRAM[o + 14] as int);
+                if (nzi >= 128) { nzi = nzi - 256; }
+                let nx: double = (nxi as double);
+                let ny: double = (nyi as double);
+                let nz: double = (nzi as double);
                 let tx: double = nx * GFX_MV[b] + ny * GFX_MV[b + 4] + nz * GFX_MV[b + 8];
                 let ty: double = nx * GFX_MV[b + 1] + ny * GFX_MV[b + 5] + nz * GFX_MV[b + 9];
                 let tz: double = nx * GFX_MV[b + 2] + ny * GFX_MV[b + 6] + nz * GFX_MV[b + 10];
@@ -249,7 +302,23 @@ function gfxClipNear() => void {
     CL_N = cnt;
 }
 
-// CL slots a, b, c -> cull, viewport, rasterize
+// TR_* filled -> face culling, rasterize
+function gfxDraw3() => void {
+    // face direction from the screen space area (screen y points down: negative area = counter clockwise on screen = front)
+    let area: double = (TR_X[1] - TR_X[0]) * (TR_Y[2] - TR_Y[0]) - (TR_X[2] - TR_X[0]) * (TR_Y[1] - TR_Y[0]);
+    if (area == 0.0) { return; }
+    let front: bool = false;
+    if (GFX_VPS[1] < 0.0) { front = area < 0.0; } else { front = area > 0.0; }
+    let cullF: i64 = 512;
+    let cullB: i64 = 1024;
+    if (GFX_UC != 3) { cullF = 4096; cullB = 8192; }
+    if ((GFX_GM & cullB) != 0 && !front) { return; }
+    if ((GFX_GM & cullF) != 0 && front) { return; }
+    RDP_TRI_TILE = GFX_TILE;
+    rdpTriangle();
+}
+
+// CL slots a, b, c -> project with the current viewport (clipped polygons only), cull, rasterize
 function gfxEmit(a: int, b: int, c: int) => void {
     GFX_SL[0] = a; GFX_SL[1] = b; GFX_SL[2] = c;
     for (let i: int = 0; i < 3; i = i + 1) {
@@ -267,42 +336,36 @@ function gfxEmit(a: int, b: int, c: int) => void {
         TR_R[i] = CL[o + 4]; TR_G[i] = CL[o + 5]; TR_B[i] = CL[o + 6]; TR_A[i] = CL[o + 7];
         TR_S[i] = CL[o + 8] * iw; TR_T[i] = CL[o + 9] * iw;
     }
-    // face direction from the screen space area (screen y points down: negative area = counter clockwise on screen = front)
-    let area: double = (TR_X[1] - TR_X[0]) * (TR_Y[2] - TR_Y[0]) - (TR_X[2] - TR_X[0]) * (TR_Y[1] - TR_Y[0]);
-    if (area == 0.0) { return; }
-    let front: bool = false;
-    if (GFX_VPS[1] < 0.0) { front = area < 0.0; } else { front = area > 0.0; }
-    let cullF: i64 = 512;
-    let cullB: i64 = 1024;
-    if (GFX_UC != 3) { cullF = 4096; cullB = 8192; }
-    if ((GFX_GM & cullB) != 0 && !front) { return; }
-    if ((GFX_GM & cullF) != 0 && front) { return; }
-    RDP_TRI_TILE = GFX_TILE;
-    rdpTriangle();
+    gfxDraw3();
+}
+
+// slow path: at least one vertex is behind the near plane or has w ~ 0
+function gfxTriClip(a: int, b: int, c: int) => void {
+    GFX_VI[0] = a; GFX_VI[1] = b; GFX_VI[2] = c;
+    for (let s: int = 0; s < 3; s = s + 1) { gfxLoadCL(s, GFX_VI[s]); }
+    CL_N = 3;
+    gfxClipNear();
+    for (let j: int = 1; j + 1 < CL_N; j = j + 1) { gfxEmit(0, j, j + 1); }
 }
 
 function gfxTri(a: int, b: int, c: int) => void {
     if (a >= 64 || b >= 64 || c >= 64 || a < 0 || b < 0 || c < 0) { return; }
-    GFX_VI[0] = a; GFX_VI[1] = b; GFX_VI[2] = c;
-    let andc: int = 255;
-    let needClip: bool = false;
-    for (let i: int = 0; i < 3; i = i + 1) {
-        let x: double = VB_X[GFX_VI[i]]; let y: double = VB_Y[GFX_VI[i]]; let z: double = VB_Z[GFX_VI[i]]; let w: double = VB_W[GFX_VI[i]];
-        let code: int = 0;
-        if (x < 0.0 - w) { code = code | 1; }
-        if (x > w) { code = code | 2; }
-        if (y < 0.0 - w) { code = code | 4; }
-        if (y > w) { code = code | 8; }
-        if (z < 0.0 - w) { code = code | 16; }
-        if (z > w) { code = code | 32; }
-        andc = andc & code;
-        if ((code & 16) != 0 || w < 0.0001) { needClip = true; }
-    }
-    if (andc != 0) { return; }                          // completely outside one plane
-    for (let s: int = 0; s < 3; s = s + 1) { gfxLoadCL(s, GFX_VI[s]); }
-    CL_N = 3;
-    if (needClip) { gfxClipNear(); }
-    for (let j: int = 1; j + 1 < CL_N; j = j + 1) { gfxEmit(0, j, j + 1); }
+    let ca: int = VB_CD[a];
+    let cb: int = VB_CD[b];
+    let cc: int = VB_CD[c];
+    if (((ca & cb & cc) & 63) != 0) { return; }          // completely outside one plane
+    if (((ca | cb | cc) & 256) != 0) { gfxTriClip(a, b, c); return; }
+    TR_X[0] = VB_SX[a]; TR_X[1] = VB_SX[b]; TR_X[2] = VB_SX[c];
+    TR_Y[0] = VB_SY[a]; TR_Y[1] = VB_SY[b]; TR_Y[2] = VB_SY[c];
+    TR_Z[0] = VB_SZ[a]; TR_Z[1] = VB_SZ[b]; TR_Z[2] = VB_SZ[c];
+    TR_IW[0] = VB_SI[a]; TR_IW[1] = VB_SI[b]; TR_IW[2] = VB_SI[c];
+    TR_R[0] = VB_R[a]; TR_R[1] = VB_R[b]; TR_R[2] = VB_R[c];
+    TR_G[0] = VB_G[a]; TR_G[1] = VB_G[b]; TR_G[2] = VB_G[c];
+    TR_B[0] = VB_B[a]; TR_B[1] = VB_B[b]; TR_B[2] = VB_B[c];
+    TR_A[0] = VB_A[a]; TR_A[1] = VB_A[b]; TR_A[2] = VB_A[c];
+    TR_S[0] = VB_SS[a]; TR_S[1] = VB_SS[b]; TR_S[2] = VB_SS[c];
+    TR_T[0] = VB_ST[a]; TR_T[1] = VB_ST[b]; TR_T[2] = VB_ST[c];
+    gfxDraw3();
 }
 
 function gfxViewport(a: i64) => void {
@@ -444,6 +507,7 @@ function gfxRun(dl: i64) => void {
     GFX_MPDIRTY = true;
     let pc: i64 = dl & 536870911;
     let budget: int = 2000000;                // safety stop against a runaway list
+    let uc3: bool = GFX_UC == 3;
     let go: bool = true;
     while (go && !N64_HALT) {
         budget = budget - 1;
@@ -451,11 +515,16 @@ function gfxRun(dl: i64) => void {
         let o: int = pc as int;
         if (o < 0 || o + 8 > N64_RDRAM_SIZE) { n64TodoHex("display list pointer outside RDRAM:", pc); go = false; }
         if (go) {
-            let w0: i64 = n64Be32(N64_RDRAM, o);
-            let w1: i64 = n64Be32(N64_RDRAM, o + 4);
+            let w0: i64 = (((N64_RDRAM[o] as i64) << 24) | ((N64_RDRAM[o + 1] as i64) << 16) | ((N64_RDRAM[o + 2] as i64) << 8) | (N64_RDRAM[o + 3] as i64));
+            let w1: i64 = (((N64_RDRAM[o + 4] as i64) << 24) | ((N64_RDRAM[o + 5] as i64) << 16) | ((N64_RDRAM[o + 6] as i64) << 8) | (N64_RDRAM[o + 7] as i64));
             let op: int = ((w0 >> 24) & 255) as int;
             pc = pc + 8;
-            if (op == 228 || op == 229) {                                 // TEXTURE_RECTANGLE (+FLIP): two RDPHALF words follow (s,t then dsdx,dtdy)
+            if (uc3 && op == 6) {                                         // F3DEX2 G_TRI2: the most common command, no dispatch chain
+                gfxTri((((w0 >> 16) & 255) as int) / 2, (((w0 >> 8) & 255) as int) / 2, ((w0 & 255) as int) / 2);
+                gfxTri((((w1 >> 16) & 255) as int) / 2, (((w1 >> 8) & 255) as int) / 2, ((w1 & 255) as int) / 2);
+            } else if (uc3 && op == 5) {                                  // F3DEX2 G_TRI1
+                gfxTri((((w0 >> 16) & 255) as int) / 2, (((w0 >> 8) & 255) as int) / 2, ((w0 & 255) as int) / 2);
+            } else if (op == 228 || op == 229) {                                 // TEXTURE_RECTANGLE (+FLIP): two RDPHALF words follow (s,t then dsdx,dtdy)
                 if (o + 24 <= N64_RDRAM_SIZE) {
                     let st: i64 = n64Be32(N64_RDRAM, o + 12);
                     let dd: i64 = n64Be32(N64_RDRAM, o + 20);

@@ -12,6 +12,21 @@
 module Core = import "standard/1/Core.os";
 module CMem = import "standard/1/c/mem.os";
 
+// Cursor over a List's elements, for `for (x in xs.iter())`. Snapshot of data/len: do not push/free while iterating.
+struct ListIter<T> {
+    data: T* = nullptr;
+    len: u64 = 0;
+    pos: u64 = 0;
+    cur: T;
+
+    advance() => bool {
+        if (this.pos >= this.len) return false;
+        this.cur = this.data[this.pos];
+        this.pos = this.pos + 1;
+        return true;
+    }
+}
+
 struct List<T> {
     data: T* = nullptr;
     len: u64 = 0;
@@ -34,6 +49,14 @@ struct List<T> {
         this.data = nullptr;
         this.len = 0;
         this.cap = 0;
+    }
+
+    iter() => ListIter<T> {
+        let it: ListIter<T>;
+        it.data = this.data;
+        it.len = this.len;
+        it.pos = 0;
+        return it;
     }
 
     length() => u64 { return this.len; }

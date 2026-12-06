@@ -245,6 +245,15 @@ Engine::ArgumentParser::argHandlers = {
     }},
     {"--debug", handleDebugArgs},
     {"-d", handleDebugArgs},
+    // -g: debug info (line tables, variables) for lldb / VS Code. Not --debug, which is compiler logging.
+    {"-g", [](Config& config, std::span<char*>&) {
+        config.debugInfo = true;
+        return ParseResult::Success;
+    }},
+    {"--debug-info", [](Config& config, std::span<char*>&) {
+        config.debugInfo = true;
+        return ParseResult::Success;
+    }},
     // Handlers in this table receive `args` starting at the token AFTER the option, so args[0] is the
     // option's value. (The old handleTargetArgs/handleOptimizationArgs/... functions compared args[0]
     // against the option name with `==` on a char*, which compares pointers and is always false, so
@@ -897,6 +906,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             config.optimization.level = 0;
     }
 
+    // A debug build steps line by line: -O 0 unless -O was given explicitly.
+    if (config.debugInfo && !hasFlag(argc, argv, "-O") && !hasFlag(argc, argv, "--optimization-level"))
+        config.optimization.level = 0;
+
     resolveTargetConfiguration(config);
     if ((config.outputPath.empty() || config.outputPath == "a.out") && config.isAOTMode()) {
         setDefaultOutputPath(config);   // sphere.os -> sphere.exe (Windows), sphere (Linux), ...
@@ -1249,6 +1262,7 @@ std::vector<std::string> cacheSettings(const Config& config) {
         std::to_string(config.security.enableAddressSanitizer),
         std::to_string(config.security.enablePositionIndependentCode),
         std::to_string(config.diagnostics.debugMode),
+        std::to_string(config.debugInfo),                      // a -g object has debug info, a plain one does not
         std::to_string(static_cast<int>(config.mode)),
         latestEdition(toolchainRoot()),                        // a new std edition => rebuild
         config.cpuFeatures,
@@ -1689,7 +1703,8 @@ void Engine::printUsage() noexcept {
     console.log("  --profiler <type>        Enable profiling (gprof, perf)");
     console.log("  --error-log <file>       Log errors to file");
     console.log("  --max-errors <n>         Set maximum error count");
-    console.log("  --debug, -d              Enable debug mode");
+    console.log("  --debug, -d              Enable debug mode (compiler logging)");
+    console.log("  -g, --debug-info         Emit debug info (line tables, variables) for lldb / VS Code; implies -O 0 unless -O is given");
     console.log("  --watch                  Rebuild and re-run whenever a source file changes");
     console.log("  --watch-inproc           With --watch: re-run inside this process (only for programs that exit)");
     console.log("  --watch-interval <ms>    Poll interval for --watch (default 500, min 50)");

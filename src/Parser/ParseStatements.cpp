@@ -10,6 +10,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/DeleteStatement.h>
 #include <omniscript/Statements/DeferStatement.h>
+#include <omniscript/Statements/TryStatement.h>
 #include <omniscript/FunctionAttributes.h>
 
 namespace Omniscript {
@@ -63,7 +64,7 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             break;
         case TokenTypes::Identifier: {
             const std::string w = currentToken.getValue();
-            simpleStatement = !(w == "do" || w == "switch" || w == "defer" || w == "arena" ||
+            simpleStatement = !(w == "do" || w == "switch" || w == "defer" || w == "arena" || w == "try" ||
                                 w == "naked" || w == "interrupt" || w == "packed");
             break;
         }
@@ -161,6 +162,20 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
                 const TokenTypes next = lexer.peekToken(1).getType();
                 if (next == TokenTypes::Identifier || next == TokenTypes::LeftBrace || next == TokenTypes::Delete) {
                     statement = parseDefer();
+                    break;
+                }
+            }
+            // `try { } catch (e: T) { }` and `throw <expr>;`: contextual keywords, only in those shapes, so
+            // `throw = 1`, `throw[i]` and `throw++` stay ordinary uses of the name.
+            if (word == "try" && lexer.peekToken(1).getType() == TokenTypes::LeftBrace) {
+                statement = parseTry();
+                break;
+            }
+            if (word == "throw") {
+                const TokenTypes next = lexer.peekToken(1).getType();
+                if (next != TokenTypes::Assign && next != TokenTypes::LeftBracket &&
+                    next != TokenTypes::Increment && next != TokenTypes::Decrement) {
+                    statement = parseThrow();
                     break;
                 }
             }
@@ -310,9 +325,11 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
     span.end.col = previousToken.getColumn();
     span.end.filePath = previousToken.getFilePath();
 
-    // if (statement && !statement->span) {
-    //     statement->setSpan(span);
-    // }
+    // Give the statement its source span (first token .. last token) unless its own parser already set one.
+    // express() copies it to the Expression, which is what error locations and debug info (-g) read.
+    if (statement && !statement->getSpan().hasPosition()) {
+        statement->setSpan(span);
+    }
 
     if (statement) {
         statementRanges_.push_back({static_cast<int>(span.start.line), static_cast<int>(span.start.col),

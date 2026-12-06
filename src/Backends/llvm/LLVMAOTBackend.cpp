@@ -362,6 +362,8 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
 
     irGen->printErrors();
 
+    irGen->finalizeDebugInfo();   // -g: after addMainFunction, so the location repair sees every function
+
     if (auto* vm = irGen->getCurrentModule(); vm && llvm::verifyModule(*vm, &llvm::errs())) {
         throw CompilationFailed("Module verification failed; no output was written");
     }

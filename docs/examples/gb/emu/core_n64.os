@@ -8,12 +8,22 @@ function isN64Path(path: char*) => bool {
 }
 
 // Copies the core's picture for the window thread. Call from the thread that holds ctx.em (and ctx.fm).
+// Unrolled 16 bytes per loop turn (the copy runs every frame, 307200 bytes at 320x240).
 function n64Grab() => void {
     PSW = N64.n64Width();
     PSH = N64.n64Height();
     let p: u8* = N64.n64Pixels();
     let n: int = PSW * PSH * 4;
-    for (let i: int = 0; i < n; i = i + 1) { PSSHOW[i] = p[i]; }
+    let i: int = 0;
+    let n16: int = n - 15;
+    while (i < n16) {
+        PSSHOW[i] = p[i]; PSSHOW[i + 1] = p[i + 1]; PSSHOW[i + 2] = p[i + 2]; PSSHOW[i + 3] = p[i + 3];
+        PSSHOW[i + 4] = p[i + 4]; PSSHOW[i + 5] = p[i + 5]; PSSHOW[i + 6] = p[i + 6]; PSSHOW[i + 7] = p[i + 7];
+        PSSHOW[i + 8] = p[i + 8]; PSSHOW[i + 9] = p[i + 9]; PSSHOW[i + 10] = p[i + 10]; PSSHOW[i + 11] = p[i + 11];
+        PSSHOW[i + 12] = p[i + 12]; PSSHOW[i + 13] = p[i + 13]; PSSHOW[i + 14] = p[i + 14]; PSSHOW[i + 15] = p[i + 15];
+        i = i + 16;
+    }
+    while (i < n) { PSSHOW[i] = p[i]; i = i + 1; }
 }
 
 function n64Start(path: char*) => bool {

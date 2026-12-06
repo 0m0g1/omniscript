@@ -1,6 +1,6 @@
 2|70|1796295930|0|a31a83ce00e67f5d|C:\Users\Davis\Downloads\Final Fantasy VII (Disc 1)\Final Fantasy VII (Disc 1).bin
 1|498|1796296287|0|57a6eceef54c5918|C:\Users\Davis\Downloads\Legend of Legaia (USA)\Legend of Legaia (USA)\Legend of Legaia (USA).bin
-4|683|1796312176|0|d9ed871ef01bbfcb|C:\Users\Davis\Downloads\Tekken 3 (USA)\Tekken 3 (USA)\Tekken 3 (USA) (Track 1).bin
+5|708|1796489423|0|d9ed871ef01bbfcb|C:\Users\Davis\Downloads\Tekken 3 (USA)\Tekken 3 (USA)\Tekken 3 (USA) (Track 1).bin
 0|0|0|0|4ddaf52f1d97ee56|C:\dev\omniscript\omniscript\docs\examples\gb\roms/dmg-acid2.gb
 0|0|0|0|7d6b15f8e753b55e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/games/2048.gb
 0|0|0|0|1911caaa900791d3|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/cgb_sound.gb
@@ -61,7 +61,7 @@
 0|0|0|0|229f39597bc9f8d4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/6-timing_no_bug.gb
 0|0|0|0|23214fc217ebce10|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/7-timing_effect.gb
 0|0|0|0|eb05e4c277c6d93b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/oam_bug/rom_singles/8-instr_effect.gb
-0|0|0|0|f538621c64d2ab0b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Grand Theft Auto Advance/Grand Theft Auto Advance (USA).gba
+1|37|1796489513|0|f538621c64d2ab0b|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Grand Theft Auto Advance/Grand Theft Auto Advance (USA).gba
 0|0|0|0|7d6b15f8e753b55e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/hhdb/entries/2048gb/2048.gb
 1|22|1796312250|0|90109861f3b514a4|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Legend of Zelda, The - Oracle of Ages (USA, Australia).gbc
 1|26|1796312219|0|84b41503d26fa1d7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Legend of Zelda, The_ The Minish Cap/Legend of Zelda, The - The Minish Cap (USA).gba
@@ -140,7 +140,7 @@
 0|0|0|0|8286dbccdb3fa2e7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/peterlemon/PSX-master/SPU/PlaySong/PlaySong.exe
 0|0|0|0|578589bf6ab49f27|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc
 0|0|0|0|cf31a2d098190c36|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon Trading Card Game (USA, Australia) (SGB Enhanced) (GB Compatible).gbc
-1|43|1796312279|0|bee89e9a1865270e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon_ FireRed Version/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba
+2|63|1796489471|0|bee89e9a1865270e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Pokemon_ FireRed Version/Pokemon - FireRed Version (USA, Europe) (Rev 1).gba
 0|0|0|0|08c29fcb94b33831|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/cdrom/disc-swap/disc-swap.exe
 0|0|0|0|0fcd3ec20dee8f56|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/cdrom/getloc/getloc.exe
 0|0|0|0|9fb004053c4a0f39|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/cdrom/terminal/terminal.exe
@@ -189,6 +189,6 @@
 0|0|0|0|33de4b9a2d98a4d7|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/spu/toolbox/toolbox.exe
 0|0|0|0|36d02cc4c2625cd2|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/timer-dump/timer-dump.exe
 0|0|0|0|84af706d86071fed|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/timers/timers.exe
-1|27|1796312144|0|58bb17b811f8e34f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Summon Night_ Swordcraft Story/Summon Night - Swordcraft Story (USA).gba
-1|60|1796312077|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\docs\examples\gb\roms/tobutobugirl/tobutobugirl/tobu.gb
-37|1864|1796466805|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64
+2|47|1796489552|0|58bb17b811f8e34f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Summon Night_ Swordcraft Story/Summon Night - Swordcraft Story (USA).gba
+2|74|1796489451|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\docs\examples\gb\roms/tobutobugirl/tobutobugirl/tobu.gb
+55|2600|1796489577|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64

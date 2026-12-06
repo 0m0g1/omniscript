@@ -1,6 +1,7 @@
-# OmniScript syntax guide (v1, compact; language still evolving, not stable)
+<!-- OMNISCRIPT_SYNTAX_GUIDE.md -->
+# OmniScript syntax guide (v0, compact; language still evolving, not stable)
 
-Status: compiler patches 1-22 verified; patch 23 untested. History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Everything here needs an engine rebuilt with the latest patches.
+Status: compiler patches 1-22 verified; patch 23 (BUG-011) verified by probe (`let a: A; let b: B;` both keep field defaults). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Everything here needs an engine rebuilt with the latest patches.
 
 ## 0. What OmniScript is
 
@@ -21,8 +22,10 @@ Not production-stable: silent narrowing (§4), classes (§7) and several gaps be
 
 - Writing your first script: §2, §5, §10.
 - Writing a server: §2 (`--watch`), §5, §12 (HttpServer).
+- Windows, drawing, GUI, terminal UI: `OMNISCRIPT_UI_CANVAS_GUIDE.md` (Canvas, Ui, TitleBar, TUI).
 - Wrapping a C library: §11 (header form first).
 - Targeting bare metal: §14.
+- Editor setup, formatting, debugging in VS Code: §17.
 - You are an AI: §1, §13, then the section for the task.
 
 ## 1. Rules for the AI
@@ -124,7 +127,18 @@ Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *=
 > **Differs from C:** bitwise operators bind tighter than comparisons (as in Rust): `x & m == 0` is `(x & m) == 0`. Otherwise the same as C.
 
 Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while switch/case/default break continue return`. `return` inside loops works.
-- **Unsupported**: `for (n in list)`, ranges `0..3`, `match`, `try/catch` (compile error; use `bool` returns and `db.error()`).
+- **Unsupported**: `for (n in list)`, ranges `0..3`, `match`.
+- **`try` / `catch` / `throw`** [test, experimental]:
+  ```
+  try { throw "boom"; } catch (e: char*) { Console.println(e); }
+  try { f(); } catch (e: int) { } catch (e: Err) { } catch { }     // clauses are tried in order; `catch { }` last
+  ```
+  - `throw <expr>;` throws any value. A catch clause matches when its declared type is **exactly** the thrown value's type; there is no base-catches-derived matching (inheritance is not built, BUG-010). `catch { }` catches anything and must be the last clause.
+  - A throw may come from any depth of calls. With no matching clause the error goes to the next enclosing `try`, in the same function or in a caller.
+  - A throw inside a catch block goes to the next `try` out. `defer` actions and destructors of the scopes it leaves run, in order (LIFO), on the way out. A thrown local is moved into the error, so its destructor does not run.
+  - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
+  - **Limits** [test unless marked]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is [?] because int literals are retyped by context. A string literal matches `catch (e: char*)`; other string types are [?]. An uncaught throw ends the top-level script silently with no message [?: exit code not checked]. The error state is one global, so it is not thread-safe. Every call to a non-intrinsic function now checks the error flag afterwards (small cost).
+  - Test script: `docs/examples/try_test.os` (15 cases; expected output is in its comments).
 - `switch` works on `int`, `i64`, `u8`, enum values, `(o as int)`, and `char*` with string labels; const and hex labels work; bare enum labels (`case Run:`) work; stacked empty labels work; **no fall-through**.
 - `defer stmt;` runs at scope exit, LIFO.
 - Keywords are lowercase and case-sensitive (`FN`, `FZ` are valid names).
@@ -180,7 +194,7 @@ let arr: Res* = new Res[2]("z");  delete[] arr;
 - **Struct vs class [author]**: only `class` has inheritance and access modifiers (`public private protected static const constexpr mutable thread_local extern virtual override final inline noexcept explicit = default` parse [parser]). A `struct` is a simple class with all-public members; `struct D : Base` and a modifier on a struct member are errors on purpose. `class` members default private; enforcement of `private` and `const` is unknown.
 - Class constructors, `new C()` and class literals `C { n: 1 }` work. Write `this.n` inside a class constructor (a bare field name is `not declared in scope`). `constructor() = default;` and `destructor() = default;` parse; `= delete` is a syntax error.
 - **[bug] BUG-010** A class does not inherit its base's members (`d.n` gives `Type 'D' has no member 'n'`). Inherited methods unverified.
-- **[bug] BUG-011** `let x: T;` skips field defaults for a class or a struct with a constructor (`b.n` is 0; patch 23 untested). Workaround: assign fields after declaring, or set them in a constructor. Struct constructors DO apply defaults; a plain struct's `let s: S;` works.
+- BUG-011 (fixed, patch 23 [test]): `let x: T;` now applies field defaults for a class and for a struct with a constructor.
 - Not working yet: `static` members and virtual dispatch. Traits are untested. Not planned yet: smart pointer library types.
 
 **Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`.
@@ -373,11 +387,40 @@ let w: u64 = asm { code: "mov $0, cr3"; out r: u64; };
 Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-004/005: out-of-range literals and implicit narrowing wrap silently (literal error planned).
 - BUG-007: int literal into `char` keeps only the first UTF-8 byte (undecided).
-- BUG-010: classes do not inherit base members. BUG-011: `let x: T;` skips defaults (patch 23 untested). BUG-012: return-only overloads accepted.
+- BUG-010: classes do not inherit base members.  BUG-012: return-only overloads accepted.
 
-Unverified: HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; nested-function capture (waiting on closures, §6); backtick string type.
+Unverified: `throw 42;` with a bare literal, `catch (e: string)`, uncaught-throw exit code, `try` inside threads, `throw` across an `extern` callback; HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; nested-function capture (waiting on closures, §6); backtick string type.
 Bare-metal [untested]: `interrupt`/`naked` IR (check with `--emit-ir -O 2`), `isr as u64`, `Serial.os` on QEMU, interrupt/naked on overloads, methods and generics.
 Closed: `--target-os` is listed in `--help` (§2); equivalence with `--target` not probed.
-Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 013, 015.
+Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, smart pointer library types, `for-in`, ranges, `try/catch`, `static`, virtual dispatch, closures.
+**Not yet built**: traits, smart pointer library types, `for-in`, ranges, `static`, virtual dispatch, closures. `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads, no message for an uncaught throw.
+
+## 17. Editor tooling (VS Code extension: language server, formatter, debugger)
+
+One extension (plain JavaScript, `package.json` v0.6.0), language id `omniscript`, files `.os`. It drives the engine; it does not replace it. Install: `npx @vscode/vsce package`, then `code --install-extension x.vsix --force`, then Developer: Reload Window.
+
+**Engine lookup**: setting `omniscript.enginePath`, else walk up from the workspace for `bin/Release-*/Osengine(.exe)`, else PATH. Other settings: `engineRoot`, `stdlibRoot`, `lint` (`onSave`|`off`), `autoEntry`, `engineArgs`.
+
+**Language server** [author: tested in VS Code, works]
+- Diagnostics: instant local checks (unterminated strings/comments, bracket matching, `for-in`) on every change; engine diagnostics on save via `os --dry -o <tmp> ...` (first error per line kept).
+- Hover (signature + `///` docs), signature help, completion (keywords, types, snippets, `Alias.` and `var.` members from the stdlib index and from source), go to definition, find references, rename (refused for stdlib/`standard/` targets and clashing names), document highlight, outline, workspace symbols (Ctrl+T), semantic tokens, ctrl+click on `import`/`include` paths.
+- Include fragments: a file that only works inside an entry file (e.g. `uefi.os` in `main.os`) is linted by compiling the single sibling `.os` that `include`s it. Override with `// @entry <path>` in the fragment; pass flags with `// @lint-args --target uefi` in the entry file (first 40 lines).
+- Code lenses above `function main(`: Run, Run with --debug, Check (`--dry`), Debug; above `efi_main`: Build UEFI and boot / Build only. Setting `omniscript.codeLens`.
+- Known limits: member lookup on an unknown receiver type can over-match on rename; references do not see files that merely include the current file.
+
+**Formatter** [author: built and in daily use for a long time, no breakage reported]
+```
+os --format <files|dirs|-> [--check] [--write] [--no-parser] [--generics keep|leading|trailing] [--semicolons keep|add]
+os --format-all <root.os>
+```
+- `-` reads stdin, writes stdout. `--check` reports only; `--write` rewrites files.
+- Token-based: comments are kept verbatim, line breaks are never moved by themselves. With the parser (default) it joins line breaks inside ONE statement; any parse error means nothing is joined (layout-only). `--semicolons add` appends a missing `;` to simple statements only; there is no `remove`.
+- In VS Code: Format Document (whole file, no range formatting). Settings `omniscript.formatGenerics`, `formatUseParser` (default true), `formatSemicolons` (default keep).
+
+**Debugger** [author: verified in VS Code on `docs/examples/gb/emu.os`]
+- F5, the Debug code lens, or commands `omniscript.debugAot` / `debugJit` / `lensDebug`. Debug type `omniscript`. It builds `os ... -g --make -o %TEMP%\omniscript-debug\<name>.<ts>.exe`, then runs it under `lldb-dap` (shipped in `dependencies\toolchain\llvm-mingw\bin`; override with `omniscript.debuggerPath`). The temp exe is deleted when the session ends.
+- Works: breakpoints (also in `include`d files), step in/out/over, call stack, locals, `this`, globals, typed pointers, expandable structs, `Str.String` shown as text, Watch expressions, editing integer values.
+- "Debug (JIT)" is the same native `-g` build as AOT; there is no in-process JIT debugging.
+- Launch options: `program` (a path not ending in `.os` is debugged as a ready exe), `args`, `cwd`, `console`, `stopOnEntry`, `env`, `sourceMap`, `toolchain`, `engineArgs`, `summaries` (default true).
+- Known limits: a `let` shows garbage until its line has run (hoisted allocas); hidden class fields (vtable/parent) appear as `fieldN`; global names containing a dot cannot be used in Watch (use the Globals panel or `` `target variable N64.X ``); Watch uses C rules (`this->x`, not `this.x`); generic instance names are mangled; no UEFI or Android debugging.

@@ -400,6 +400,31 @@ std::shared_ptr<Expression> IntegerLiteral::express(SymbolTableType scope) {
         }
     }();
 
+    // An integer literal that does not fit its 8/16/32-bit target is truncated by the casts below (BUG-004/005).
+    // Warn instead of wrapping silently. 64-bit and wider targets always fit (a u64 literal arrives as the
+    // reinterpreted int64). For signed targets `hi + 1` is allowed quietly: it is the magnitude of `-128`,
+    // `-32768` and `-2147483648`, which may reach here before the unary minus is applied.
+    {
+        const int bits = type->isInteger(8) ? 8 : type->isInteger(16) ? 16 : type->isInteger(32) ? 32 : 0;
+        if (bits) {
+            const int64_t modulus = int64_t(1) << bits;
+            const int64_t lo = wantUnsigned ? 0 : -(modulus / 2);
+            const int64_t hi = wantUnsigned ? modulus - 1 : modulus / 2 - 1;
+            const bool fits = value >= lo && value <= (wantUnsigned ? hi : hi + 1);
+            if (!fits) {
+                uint64_t w = static_cast<uint64_t>(value) & static_cast<uint64_t>(modulus - 1);
+                int64_t wrapped = static_cast<int64_t>(w);
+                if (!wantUnsigned && (w >> (bits - 1)) & 1) wrapped -= modulus;
+                console.reportWarning(
+                    Console::formatString("Integer literal %lld does not fit in '%s' (range %lld to %lld); it wraps to %lld",
+                                          static_cast<long long>(value), type->toString().c_str(),
+                                          static_cast<long long>(lo), static_cast<long long>(hi),
+                                          static_cast<long long>(wrapped)),
+                    getSpan());
+            }
+        }
+    }
+
     if (type->isInteger(8)) {
         DEBUG_LOG("Creating an 8-bit integer");
         if (wantUnsigned) result = std::make_shared<Integer<uint8_t>>(static_cast<uint8_t>(value));

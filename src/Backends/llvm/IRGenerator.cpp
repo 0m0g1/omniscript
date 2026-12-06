@@ -36,6 +36,17 @@ IRGenerator::IRGenerator(const Config& configs) {
     Module = std::make_unique<llvm::Module>(configs.filePath, *Context);
     Builder = std::make_unique<llvm::IRBuilder<>>(*Context);
     initialize();
+    // -g: from here on every function, local and statement gets debug info (DebugInfo.cpp).
+    if (configs.debugInfo) {
+        debugInfo_ = std::make_unique<DebugInfo>(
+            *Module, configs.mainSourceFile.empty() ? configs.filePath : configs.mainSourceFile,
+            configs.optimization.level > 0);
+    }
+}
+
+// Call after ALL code is generated (also addMainFunction) and right before verifyModule.
+void IRGenerator::finalizeDebugInfo() {
+    if (debugInfo_) debugInfo_->finalize();
 }
 
 void IRGenerator::setupModuleMetadata() {
@@ -175,6 +186,8 @@ void IRGenerator::compileAllFunctionBodies(SymbolTableType scope) {
             console.reportError(Console::SEMANTIC_ERROR, "Function not found in module during body generation: " + func->mangledName, FileSpan{});
             continue;
         }
+
+        if (debugInfo_) debugInfo_->noteFunction(func->mangledName, func->name, func->getSpan());
 
         generateFunctionBody(
             func->mangledName,

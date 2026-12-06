@@ -68,6 +68,8 @@ function emuThread(arg: void*) => u32 {
             }
             // sound queue nearly dry: run a frame now instead of waiting for the clock (the core is faster than real time)
             if (kind == 3 && todo == 0 && !paused && !fast && c.sndOk && !mute && SND_LEVEL < 2048) { todo = 1; }
+            // N64: game frames cost very different amounts (about every 3rd one rasterizes), so run ahead whenever the sound queue is below its target
+            if (kind == 4 && todo == 0 && !paused && !fast && c.sndOk && !mute && SND_LEVEL < 4096) { todo = 1; }
             if ((kind == 3 || kind == 4) && todo > 1 && !fast) { todo = 1; }     // never pile up slow PS1 frames while holding the lock
             let t0: u64 = Time.monotonicNs();
             c.em.lock();
@@ -109,6 +111,7 @@ function emuThread(arg: void*) => u32 {
                 let ffN: int = 0;
                 for (let k: int = 0; k < todo; k = k + 1) {
                     if (kind == 4) {
+                        N64.n64SetSkipGfx(c.sndOk && !mute && !fast && SND_LEVEL < 1200);   // emergency only: skip drawing when the sound queue is nearly empty (a higher limit caused video jitter)
                         let q0: u64 = Time.monotonicNs();
                         N64.n64Frame();
                         c.fm.lock();

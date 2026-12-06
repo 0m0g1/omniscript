@@ -29,6 +29,47 @@ std::string canonicalTypeName(const std::string& name);   // defined elsewhere (
 // declaration here as it parses it; GetVariable / AssignVariable use the list to tell "declared further
 // down" apart from "never declared".
 namespace {
+// ---- implicit narrowing warning (BUG-004/005) ---------------------------------------------------------
+int integerBitsOf(const std::shared_ptr<Type>& t) {
+    if (!t || !t->isInteger()) return 0;
+    for (int w : {8, 16, 32, 64, 128}) if (t->isInteger(w)) return w;
+    return t->getKind() == Kind::Size_t ? 64 : 0;
+}
+int floatBitsOf(const std::shared_ptr<Type>& t) {
+    if (!t) return 0;
+    switch (t->getKind()) {
+        case Kind::Half: return 16;
+        case Kind::Float: return 32;
+        case Kind::Double: return 64;
+        default: return 0;
+    }
+}
+// Warns when `value` is converted implicitly to a type that cannot hold all of `from`: a narrower integer, a
+// narrower float, or a float stored into an integer. Literals (they are retyped to the target) and explicit
+// `as` casts are not reported.
+// The type an initializer really has. A declared-type `let c: i32 = big;` pre-sets the declared type on the
+// variable read, so the expression reports i32; the variable's own type sits on VariableAccessExpression::value.
+std::shared_ptr<Type> naturalTypeOf(const std::shared_ptr<Expression>& e) {
+    if (!e) return nullptr;
+    if (auto va = std::dynamic_pointer_cast<VariableAccessExpression>(e)) {
+        if (va->value && va->value->getType()) return va->value->getType();
+    }
+    return e->getType();
+}
+void warnIfNarrowing(const std::shared_ptr<Statement>& value, const std::shared_ptr<Type>& from,
+                     const std::shared_ptr<Type>& to, const std::string& name, const FileSpan& span) {
+    if (!value || !from || !to) return;
+    if (std::dynamic_pointer_cast<Literal>(value) || std::dynamic_pointer_cast<ASTCast>(value)) return;
+    const int fi = integerBitsOf(from), ti = integerBitsOf(to);
+    const int ff = floatBitsOf(from), tf = floatBitsOf(to);
+    const bool narrowing = (fi && ti && fi > ti) || (ff && tf && ff > tf) || (ff && ti);
+    if (!narrowing) return;
+    console.reportWarning(
+        "Implicit narrowing of '" + name + "' from '" + from->toString() + "' to '" + to->toString() +
+        "' may lose data; write `as " + to->toString() + "` if this is intended",
+        span);
+}
+
 struct DeclarationSite { std::string filePath; size_t line; size_t col; };
 std::unordered_map<std::string, std::vector<DeclarationSite>>& declarationSites() {
     static std::unordered_map<std::string, std::vector<DeclarationSite>> sites;
@@ -748,6 +789,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             (prevType->isInteger() || prevType->isFloat()) &&
             (result->getType()->isInteger() || result->getType()->isFloat()) &&
             prevType->toString() != result->getType()->toString()) {
+            warnIfNarrowing(value, naturalTypeOf(result), prevType, variable, getSpan());
             auto cast = std::make_shared<CastExpression>(result, prevType);
             cast->setSpan(this->getSpan());
             result = cast;
@@ -759,6 +801,10 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     // arithmetic wrapped silently, or an Int32 operand was rejected as "not compatible with UInt8".
     // Wrap the initializer in a cast to the declared scalar type so the variable carries the declared type.
     // Module-level variables keep their own path below (the IR generator converts constant initializers).
+    if (type && !isReassign && !isGlobal && !isConstant && !isExtern && result && result->getType() &&
+        (type->isInteger() || type->isFloat())) {
+        warnIfNarrowing(value, naturalTypeOf(result), type, variable, getSpan());
+    }
     if (type && !isReassign && !isGlobal && !isConstant && !isExtern && result && result->getType() &&
         (type->isInteger() || type->isFloat()) &&
         (result->getType()->isInteger() || result->getType()->isFloat()) &&

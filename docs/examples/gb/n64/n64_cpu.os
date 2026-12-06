@@ -55,40 +55,54 @@ function cpuBranch(taken: bool, target: i64, likely: bool) => void {
     else { N64_NEXTDELAY = true; }
 }
 
+let N64_NST: i64 = 0;                 // number of stores executed (idle-loop detection in n64Frame)
+
 function cpuRd8(v: i64) => i64 {
-    let p: i64 = n64Translate(v, false);
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, false); }
     if (p < 0) { return 0; }
     return busRead8(p);
 }
 function cpuRd16(v: i64) => i64 {
-    let p: i64 = n64Translate(v, false);
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, false); }
     if (p < 0) { return 0; }
     return busRead16(p);
 }
 function cpuRd32(v: i64) => i64 {
-    let p: i64 = n64Translate(v, false);
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, false); }
     if (p < 0) { return 0; }
     return busRead32(p);
 }
 function cpuRd64(v: i64) => i64 {
-    let p: i64 = n64Translate(v, false);
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, false); }
     if (p < 0) { return 0; }
     return busRead64(p);
 }
 function cpuWr8(v: i64, d: i64) => void {
-    let p: i64 = n64Translate(v, true);
+    N64_NST = N64_NST + 1;
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, true); }
     if (p >= 0) { busWrite8(p, d); }
 }
 function cpuWr16(v: i64, d: i64) => void {
-    let p: i64 = n64Translate(v, true);
+    N64_NST = N64_NST + 1;
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, true); }
     if (p >= 0) { busWrite16(p, d); }
 }
 function cpuWr32(v: i64, d: i64) => void {
-    let p: i64 = n64Translate(v, true);
+    N64_NST = N64_NST + 1;
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, true); }
     if (p >= 0) { busWrite32(p, d); }
 }
 function cpuWr64(v: i64, d: i64) => void {
-    let p: i64 = n64Translate(v, true);
+    N64_NST = N64_NST + 1;
+    let p: i64 = v & 536870911;
+    if (v < -2147483648 || v >= -1073741824) { p = n64Translate(v, true); }
     if (p >= 0) { busWrite64(p, d); }
 }
 
