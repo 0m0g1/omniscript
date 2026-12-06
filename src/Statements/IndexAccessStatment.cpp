@@ -4,6 +4,7 @@
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
+#include <omniscript/Statements/LiteralStatements.h>
 
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/StructExpression.h>
@@ -363,6 +364,20 @@ std::shared_ptr<Expression> IndexAccess::processAssignment(SymbolTableType scope
         constructor->setInstanceName(getName());
     }
     
+    // Give an untyped numeric literal the element type BEFORE expressing it, as `let x: u8 = 300;` does.
+    // Otherwise `arr[1] = 300;` on a u8[] is expressed as an Int32 and wraps to 44 without the "does not fit" warning.
+    if (type && (type->isInteger() || type->isFloat())) {
+        if (auto lit = std::dynamic_pointer_cast<Literal>(assignmentValue)) {
+            if (auto typedValue = std::dynamic_pointer_cast<TypedStatement>(assignmentValue)) {
+                if (!typedValue->getType() || typedValue->getType()->isInvalid()) {
+                    typedValue->setType(type);
+                    typedValue->setRootType(type);
+                }
+            }
+            (void)lit;
+        }
+    }
+
     auto assignmentExpr = assignmentValue->express(scope);
     if (!assignmentExpr) {
         std::string suggestion = "To resolve assignment:\n"

@@ -11,6 +11,8 @@
 #include <omniscript/Statements/DeleteStatement.h>
 #include <omniscript/Statements/DeferStatement.h>
 #include <omniscript/Statements/TryStatement.h>
+#include <omniscript/Statements/ControlFlowStatements.h>
+#include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/FunctionAttributes.h>
 
 namespace Omniscript {
@@ -64,7 +66,7 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             break;
         case TokenTypes::Identifier: {
             const std::string w = currentToken.getValue();
-            simpleStatement = !(w == "do" || w == "switch" || w == "defer" || w == "arena" || w == "try" ||
+            simpleStatement = !(w == "do" || w == "switch" || w == "match" || w == "defer" || w == "arena" || w == "try" ||
                                 w == "naked" || w == "interrupt" || w == "packed");
             break;
         }
@@ -93,7 +95,7 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             break;
         case TokenTypes::Volatile:
             eat(TokenTypes::Volatile, [&]() {
-                SYNTAX_ERROR_F("Expected 'volatile' keyword, found '%s'", 
+                SYNTAX_ERROR_AT_TOKEN_F("Expected 'volatile' keyword, found '%s'", 
                               getTokenTypeName(currentToken.getType()).c_str());
             });
             statement = parseAssignment();
@@ -124,6 +126,10 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             }
             if (word == "switch" && lexer.peekToken(1).getType() == TokenTypes::LeftParen) {
                 statement = parseSwitch();
+                break;
+            }
+            if (word == "match" && lexer.peekToken(1).getType() == TokenTypes::LeftParen) {
+                statement = parseMatch();
                 break;
             }
             // `naked function f() { }` / `interrupt function isr(frame: void*) { }` (several may be stacked):
@@ -278,15 +284,32 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
                           currentToken.getType() == TokenTypes::Const) {
                     statement = parseAssignment(paramTypes);
                 } else {
-                    SYNTAX_ERROR_F("Expected 'fn', 'let', or 'const' after type parameters, found '%s'", 
+                    SYNTAX_ERROR_AT_TOKEN_F("Expected 'fn', 'let', or 'const' after type parameters, found '%s'", 
                                   getTokenTypeName(currentToken.getType()).c_str());
                     statement = nullptr;
                 }
             } else {
-                SYNTAX_ERROR_F("Expected identifier after '<' for type parameters, found '%s'", 
+                SYNTAX_ERROR_AT_TOKEN_F("Expected identifier after '<' for type parameters, found '%s'", 
                               getTokenTypeName(lexer.peekToken(1).getType()).c_str());
                 statement = nullptr;
             }
+            break;
+        }
+        case TokenTypes::LeftBrace: {
+            // A bare `{ ... }` statement is a real scope: lowered to `if (true) { ... }`, the same path an
+            // if-body takes, so its locals shadow, and `defer` / destructors run at the closing brace.
+            const Token blockStart = currentToken;
+            auto inner = parseBlock();
+            auto innerBlock = std::dynamic_pointer_cast<BlockStatement>(inner);
+            if (!innerBlock) {
+                statement = inner;
+                break;
+            }
+            std::vector<std::shared_ptr<Statement>> conds = {std::make_shared<BoolLiteral>(true)};
+            std::vector<std::shared_ptr<BlockStatement>> bodies = {innerBlock};
+            auto scoped = std::make_shared<IfStatement>(conds, bodies, nullptr);
+            scoped->setPosition(blockStart, previousToken);
+            statement = scoped;
             break;
         }
         case TokenTypes::RightBrace:
@@ -303,13 +326,40 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             statement = nullptr;
             break;
         default:
-            // Enhanced error with source location
-            SYNTAX_ERROR_F("Unexpected token '%s' with value '%s' in statement", 
-                          getTokenTypeName(currentToken.getType()).c_str(), 
-                          currentToken.getValue().c_str());
+            {
+                std::string hint = "To resolve this:\n1. Check the line for a missing operator, ';' or closing bracket\n2. Check that the statement starts with a keyword, name or expression";
+                const TokenTypes badType = currentToken.getType();
+                if (badType == TokenTypes::TemplateHead || badType == TokenTypes::TemplateMiddle || badType == TokenTypes::TemplateTail) {
+                    hint += "\n3. A template string (`...`) cannot follow another expression without an operator; "
+                            "string prefixes such as r`...` are not supported (raw strings are r\"...\")";
+                }
+                console.reportError(
+                    Console::SYNTAX_ERROR,
+                    Console::formatString("Unexpected token '%s' with value '%s' in statement",
+                        getTokenTypeName(badType).c_str(),
+                        currentToken.getValue().c_str()),
+                    hint,
+                    errorSpanAtCurrentToken());
+            }
             
-            // CRITICAL: Always advance the token to prevent infinite loops
-            eat(currentToken.getType());
+            // Skip the rest of the broken statement, always consuming at least the bad token (no infinite loops).
+            // Braces are balanced: eating only a stray '{' left its '}' to close the ENCLOSING block early, which
+            // is what turned one error inside a `try` body into five. A ';', newline or an unmatched '}' (the end
+            // of the enclosing block) at depth 0 stops the skip WITHOUT being consumed: the caller deals with it.
+            {
+                int depth = 0;
+                bool first = true;
+                while (currentToken.getType() != TokenTypes::EOI) {
+                    const TokenTypes t = currentToken.getType();
+                    if (!first && depth == 0 &&
+                        (t == TokenTypes::RightBrace || t == TokenTypes::Newline || t == TokenTypes::Semicolon)) break;
+                    if (t == TokenTypes::LeftBrace) ++depth;
+                    else if (t == TokenTypes::RightBrace && depth > 0) --depth;
+                    eat(t);
+                    first = false;
+                    if (depth == 0 && t == TokenTypes::RightBrace) break;   // a balanced { ... } group is finished
+                }
+            }
             statement = nullptr;
             break;
     }
@@ -361,7 +411,7 @@ std::shared_ptr<Statement> Parser::parseDelete() {
         case TokenTypes::Newline:
         case TokenTypes::RightBrace:
         case TokenTypes::EOI:
-            SYNTAX_ERROR_F("Expected an expression after 'delete', found '%s'",
+            SYNTAX_ERROR_AT_TOKEN_F("Expected an expression after 'delete', found '%s'",
                            getTokenTypeName(currentToken.getType()).c_str());
             return nullptr;
         default:
@@ -370,7 +420,7 @@ std::shared_ptr<Statement> Parser::parseDelete() {
 
     auto operand = parseExpression();
     if (!operand) {
-        SYNTAX_ERROR_F("Expected an expression after 'delete', found '%s'",
+        SYNTAX_ERROR_AT_TOKEN_F("Expected an expression after 'delete', found '%s'",
                        getTokenTypeName(currentToken.getType()).c_str());
         return nullptr;
     }
@@ -396,7 +446,7 @@ std::shared_ptr<Statement> Parser::parseDefer() {
     }
 
     if (!action) {
-        SYNTAX_ERROR_F("Expected a statement or block after 'defer', found '%s'",
+        SYNTAX_ERROR_AT_TOKEN_F("Expected a statement or block after 'defer', found '%s'",
                        getTokenTypeName(currentToken.getType()).c_str());
         return nullptr;
     }
@@ -421,7 +471,7 @@ std::shared_ptr<Statement> Parser::parseArena() {
 
     auto body = parseBlock();
     if (!body) {
-        SYNTAX_ERROR_F("Expected a block after 'arena %s', found '%s'",
+        SYNTAX_ERROR_AT_TOKEN_F("Expected a block after 'arena %s', found '%s'",
                        name.c_str(), getTokenTypeName(currentToken.getType()).c_str());
         return nullptr;
     }

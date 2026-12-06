@@ -1,5 +1,6 @@
 // ParseFunctions.cpp
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -22,6 +23,13 @@
 #include <cctype>
 
 namespace Omniscript {
+
+// Expression-bodied short lambda `(x: int) => x + 1`. The typed `let` sets the hint to the declared function type
+// (ParseAssignments.cpp); checkIfLambdaExpression sets g_lambdaExprForm when it decides the lambda has no block;
+// parseFunctionDeclaration consumes both.
+std::shared_ptr<FunctionType> g_lambdaExprHint;
+bool g_lambdaExprForm = false;
+bool g_lambdaExprBuilt = false;   // set when an expression-bodied lambda was just parsed (the typed let must not retype its body)
 
 static std::string spellConstraintForName(const std::vector<std::string>& parts); // defined below
 
@@ -597,6 +605,11 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
         types = paramTypes;
     }
     
+    const bool exprLambda = g_lambdaExprForm && g_lambdaExprHint;
+    std::shared_ptr<FunctionType> exprHint = exprLambda ? g_lambdaExprHint : nullptr;
+    g_lambdaExprForm = false;
+    g_lambdaExprHint = nullptr;
+
     std::vector<std::shared_ptr<Statement>> parameters = parseParameters();
 
     if (type) {
@@ -608,7 +621,23 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
 
     std::shared_ptr<Type> returnType = nullptr;
     std::vector<std::string> returnDataType;
-    if (currentToken.getType() != TokenTypes::LeftBrace) {
+    std::shared_ptr<BlockStatement> exprBody;
+    if (exprLambda && currentToken.getType() == TokenTypes::Arrow) {
+        // `(x: int) => x + 1`: the return type comes from the declared target type, the body is `return <expr>;`.
+        eat(TokenTypes::Arrow);
+        returnType = exprHint->returnType ? exprHint->returnType : resolveType({"void"});
+        std::shared_ptr<Statement> value = parseExpression();
+        if (!value) {
+            console.reportError(Console::SYNTAX_ERROR, "Failed to parse lambda expression body",
+                "To resolve this:\n1. Write an expression after '=>'\n2. Or use the block form `(x: int) => int { return ...; }`",
+                span);
+            return nullptr;
+        }
+        std::vector<std::shared_ptr<Statement>> stmts;
+        stmts.push_back(std::make_shared<ReturnStatement>(value));
+        exprBody = std::make_shared<BlockStatement>(stmts);
+        g_lambdaExprBuilt = true;
+    } else if (currentToken.getType() != TokenTypes::LeftBrace) {
         eat(TokenTypes::Arrow, [&]() {
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"
@@ -633,7 +662,9 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
 
     std::shared_ptr<BlockStatement> body;
 
-    if (currentToken.getType() == TokenTypes::LeftBrace) {
+    if (exprBody) {
+        body = exprBody;
+    } else if (currentToken.getType() == TokenTypes::LeftBrace) {
         body = std::dynamic_pointer_cast<BlockStatement>(parseBlock());
         if (!body) {
             console.reportError(

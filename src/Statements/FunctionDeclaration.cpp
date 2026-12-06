@@ -142,6 +142,9 @@ void FunctionDeclaration::registerInScope(SymbolTableType scope) {
             return;
         }
         if (auto paramStmt = std::dynamic_pointer_cast<ParameterStatement>(param)) {
+            // Record the parameter as declared in the function's scope: `let n` over parameter `n` is a redeclaration.
+            void noteParameterDeclaration(const void* scope, const std::string& name);   // AssignmentsAndGetterStatements.cpp
+            noteParameterDeclaration(static_cast<const void*>(localScope.get()), paramStmt->getName());
             if (paramStmt->isVariadic) {
                 isVarArg = true;
                 DEBUG_LOG("The function is variadic");

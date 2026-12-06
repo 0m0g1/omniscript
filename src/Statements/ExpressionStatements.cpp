@@ -413,7 +413,7 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
     if (type && type->isPointer() && (op.getType() == TokenTypes::Plus || op.getType() == TokenTypes::Minus) &&
         leftType && leftType->isPointer() && !std::dynamic_pointer_cast<Literal>(left)) {
         auto indexType = Type::createPrimitiveType(Kind::Int64);
-        if (std::dynamic_pointer_cast<Literal>(right)) {
+        if (std::dynamic_pointer_cast<Literal>(right) && !std::dynamic_pointer_cast<StringLiteral>(right)) {
             rightType = indexType;
             if (rightTyped) rightTyped->setType(indexType);
             skipRightCheck = true;
@@ -704,7 +704,14 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                             : Type::createPrimitiveType(Kind::Double);
                 } else if (std::dynamic_pointer_cast<IntegerLiteral>(left) &&
                            std::dynamic_pointer_cast<IntegerLiteral>(right)) {
-                    litType = Type::createPrimitiveType(Kind::Int32);
+                    // Int32 by default, but a literal that does not fit 32 bits (e.g. 3217031168 + 512) must not be
+                    // narrowed: it wrapped to a negative value that then sign-extended when widened to i64.
+                    auto li = std::dynamic_pointer_cast<IntegerLiteral>(left);
+                    auto ri = std::dynamic_pointer_cast<IntegerLiteral>(right);
+                    auto fits32 = [](int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; };
+                    litType = Type::createPrimitiveType(
+                        (fits32(static_cast<int64_t>(li->value)) && fits32(static_cast<int64_t>(ri->value)))
+                            ? Kind::Int32 : Kind::Int64);
                 } else {
                     litType = leftType;
                 }

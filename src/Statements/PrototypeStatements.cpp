@@ -27,6 +27,24 @@
 
 namespace Omniscript {
 
+// A `closure(T) => R` value is a { code, env } pair whose env points into the creator's stack frame, so it
+// cannot be stored in a field that outlives that frame. `fn(T) => R` fields (plain function pointers) are fine.
+static bool rejectClosureField(const std::shared_ptr<Expression>& fieldExpr, const std::string& owner,
+                               const std::string& fieldName, const FileSpan& span) {
+    if (!fieldExpr || !fieldExpr->getType()) return false;
+    auto ft = std::dynamic_pointer_cast<FunctionType>(fieldExpr->getType());
+    if (!ft || !ft->isClosure) return false;
+    console.reportError(
+        Console::TYPE_ERROR,
+        "Field '" + fieldName + "' of '" + owner + "' cannot have a closure type",
+        "A closure holds a pointer into the stack frame that created it, so it cannot be stored in a field.\n"
+        "To resolve this:\n"
+        "1. Declare the field as a plain function type: fn(...) => ...\n"
+        "2. Or pass the closure as a function argument instead of storing it",
+        span);
+    return true;
+}
+
 std::shared_ptr<Expression> ParameterStatement::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
     DEBUG_LOG("[Parameter] Creating parameter '" + name + "' of kind " + (type ? type->toString() : "undefined"));
@@ -304,6 +322,7 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
                     return nullptr;
                 }
     
+                if (rejectClosureField(fieldExpr, name, fieldName, paramDecl->getSpan())) return nullptr;
                 fields.push_back(fieldExpr);
                 fieldDefaultExprs.push_back(paramDecl->getDefaultValue() ? paramDecl->getDefaultValue()->express(localScope) : nullptr);
                 fieldExpr->getType()->parameterName = fieldName;
@@ -505,6 +524,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
             );
             return nullptr;
         }
+        if (rejectClosureField(fieldExpr, name, fieldName, param->getSpan())) return nullptr;
         fields.push_back(fieldExpr);
         fieldDefaultExprs.push_back(member->getDefaultValue() ? member->getDefaultValue()->express(localScope) : nullptr);
         fieldExpr->getType()->parameterName = fieldName;

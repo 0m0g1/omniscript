@@ -103,6 +103,27 @@ private:
 
     std::vector<std::shared_ptr<FunctionExpression>> userDefinedFunctions;
 
+    // ---- Closures (v1: capture by reference, no heap) ----
+    // Functions whose bodies are being generated right now (innermost last).
+    std::vector<llvm::Function*> bodyStack_;
+    // A nested function that uses variables of an enclosing function gets a hidden first parameter `ptr env`
+    // (an array of pointers to the creator's allocas). Calls to it pass `env`; it must not escape its creator.
+    struct ClosureInfo {
+        llvm::AllocaInst* env = nullptr;      // env array, in the creator's entry block
+        llvm::Function*   creator = nullptr;  // function that owns the captured variables
+        std::string       name;               // for diagnostics
+        FileSpan          span;               // where the nested function is declared
+    };
+    std::unordered_map<llvm::Function*, ClosureInfo> closureInfo_;
+    // Generates a nested function's body at its creation point; turns it into a closure if it captures.
+    void generateNestedFunction(const std::shared_ptr<FunctionExpression>& func, SymbolTableType scope);
+    void finishClosure(llvm::Function* lambda, const std::string& name);
+    void checkClosureEscapes(llvm::Function* creator);
+    // closure(T) => R values: { code, env } (llvm struct "omni.closure")
+    llvm::StructType* closureStructType();
+    llvm::Function* getClosureThunk(llvm::Function* fn);   // (ptr env, params...) => fn(params...)
+    llvm::Value* makeClosureValue(llvm::Function* fn);     // pair from a plain fn (thunk) or a capturing local function
+
     // Helper methods for external function resolution
     void initializeTargetFromConfig();
     void setupModuleMetadata();

@@ -525,8 +525,8 @@ std::shared_ptr<Statement> Parser::parseIdentifier() {
             continue;
         }
         
-        else if (currentToken.getType() == TokenTypes::Arrow) {
-            // Arrow access (pointer dereference)
+        else if (currentToken.getType() == TokenTypes::Arrow && !inMatchPattern_) {
+            // Arrow access (pointer dereference). Not inside a match pattern: there '=>' ends the pattern.
             eat(TokenTypes::Arrow, [&]() {
                 std::string suggestion = Console::formatString(
                     "To resolve this:\n"

@@ -357,6 +357,7 @@ public:
     std::shared_ptr<Type> returnType;
     bool isVarArg = false;
     bool isGeneric = false;
+    bool isClosure = false;   // closure(T) => R: {code, env} pair (see IRGenerator::resolveLLVMType)
     std::vector<std::string> genericParameters;
 
     FunctionType(
@@ -405,7 +406,7 @@ public:
     }
 
     std::string toString() const override {
-        std::string result = "fn";
+        std::string result = isClosure ? "closure" : "fn";
         if (!functionName.empty()) {
             result += " " + functionName;
         }
@@ -442,6 +443,7 @@ public:
         }
         cloned->parameterNames = parameterNames;
         cloned->isGeneric = isGeneric;
+        cloned->isClosure = isClosure;
         cloned->genericParameters = genericParameters;
         
         return cloned;

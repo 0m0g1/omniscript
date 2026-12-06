@@ -7,6 +7,7 @@ example.txt
 /bin/*
 /omniscript-language-server
 .VSCodeCounter
+.omniscript
 omniscript_errors.log
 Makefile
 Osengine.make

@@ -275,6 +275,15 @@ void LLVMJITBackend::registerRuntimeSymbols(const Config& config) {
     DEBUG_LOG("Registered runtime symbols");
 }
 
+// Exit status of the last user main run by executeFunction (0 = nothing to report).
+static int g_scriptExitCode = 0;
+
+static void exitWithScriptStatus() {
+    if (g_scriptExitCode == 0) return;
+    std::fflush(nullptr);
+    std::exit(g_scriptExitCode);
+}
+
 void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& statements, const Config& config) try {
     compilationStartTime = std::chrono::system_clock::now();
     initializeProfiler(config);
@@ -543,6 +552,7 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
     executeFunction(entryPoint, config);
     executePluginCallbacks(config, "post-execute");
     finalizeProfiler(config);
+    exitWithScriptStatus();
 } catch (...) {
     failCompilation();
 }
@@ -571,6 +581,7 @@ bool LLVMJITBackend::executeCached(const CachedBuild& build, const Config& confi
     executeFunction(build.entry, config);
     executePluginCallbacks(config, "post-execute");
     finalizeProfiler(config);
+    exitWithScriptStatus();
     return true;
 } catch (...) {
     // The cached path is only an optimisation: any failure falls back to a normal build, which reports it.
@@ -738,6 +749,8 @@ void LLVMJITBackend::executeFunction(const std::string& functionName, const Conf
     if (config.diagnostics.verbose) {
         DEBUG_LOG("Function returned: " + std::to_string(result));
     }
+    // A real main (main / __main) returns i32 (void mains are wrapped to return 0): use it as the process status.
+    g_scriptExitCode = (functionName == "main" || functionName == "__main") ? result : 0;
 }
 
 llvm::Expected<llvm::orc::ExecutorAddr> LLVMJITBackend::lookupFunction(const std::string& name) {

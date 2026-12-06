@@ -27,8 +27,9 @@ function cpuExceptionV(code: int, off: int) => void {
     cause = (cause & (~124)) | ((code as i64) << 2);
     N64_C0[C0_CAUSE] = cause;
     N64_C0[C0_STATUS] = st | 2;                               // EXL
+    const KSEG1_BASE: i64 = 3217031168;      // 0xBFC00000
     let vec: i64 = 2147483648 + (off as i64);                 // 0x80000000 + 0x000 (TLB refill) / 0x180 (general)
-    if ((st & 4194304) != 0) { vec = 3217031168 + 512 + (off as i64); }      // BEV: 0xBFC00200 + off
+    if ((st & 4194304) != 0) { vec = KSEG1_BASE + 512 + (off as i64); }
     N64_PC = n64Sx32(vec);
     N64_NPC = N64_PC + 4;
     N64_NEXTDELAY = false;

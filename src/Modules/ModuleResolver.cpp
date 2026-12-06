@@ -240,6 +240,53 @@ private:
     std::optional<Lockfile> lock_;
 };
 
+// One module per standard-library file. The same file can be reached under different spellings (`Fs.os` /
+// `fs.os`) and from different copies of the library (the repo's standard/ via a cwd-relative import, the
+// toolchain's via std/ or standard/ imports). Each gets the id `std/<edition>/<path under the edition>`, and a
+// file that is already known (same file on disk) keeps the id it was first given, so it is loaded only once.
+std::optional<ModuleId> stdIdentityFromPath(const fs::path& file) {
+    std::vector<std::string> parts;
+    for (const auto& c : file.lexically_normal()) {
+        const std::string part = c.generic_string();
+        if (!part.empty() && part != "/" && part != "\\") parts.push_back(part);
+    }
+    for (size_t i = 0; i + 2 < parts.size(); ++i) {
+        if (toLower(parts[i]) != "standard") continue;
+        const std::string& ed = parts[i + 1];
+        if (ed.empty() || !std::all_of(ed.begin(), ed.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) continue;
+        size_t j = i + 2;
+        if (toLower(parts[j]) == "platform" && j + 2 < parts.size()) j += 2;   // platform/<folder>/ overlay
+        std::string rest;
+        for (; j < parts.size(); ++j) {
+            std::string seg = parts[j];
+            if (j + 1 == parts.size()) {
+                seg = stripOsExtension(seg);
+                if (seg == "mod" && !rest.empty()) break;   // dir/mod.os is the module `dir`
+            }
+            if (!rest.empty()) rest += "/";
+            rest += seg;
+        }
+        if (rest.empty()) continue;
+        return ModuleId{"std", ed, rest};
+    }
+    return std::nullopt;
+}
+
+void unifyStdIdentity(ResolvedModule& m) {
+    static std::mutex mu;
+    static std::vector<std::pair<fs::path, ModuleId>> known;
+    const auto derived = stdIdentityFromPath(fs::path(m.displayPath));
+    if (!derived) return;
+    std::lock_guard<std::mutex> lock(mu);
+    std::error_code ec;
+    for (const auto& [path, id] : known) {
+        if (fs::equivalent(path, fs::path(m.displayPath), ec)) { m.id = id; return; }
+        ec.clear();
+    }
+    m.id = *derived;
+    known.emplace_back(fs::path(m.displayPath), *derived);
+}
+
 std::unique_ptr<ModuleResolver>& globalSlot() {
     static std::unique_ptr<ModuleResolver> instance;
     return instance;
@@ -315,6 +362,7 @@ ResolveResult ModuleResolver::resolve(const ModuleRequest& req) {
     for (auto& src : sources_) {
         result.tried.push_back("[" + src->describe() + "]");
         if (auto m = src->resolve(req, result.tried)) {
+            unifyStdIdentity(*m);
             recordWatchDependency(m->displayPath);
             result.module = std::move(m);
             return result;

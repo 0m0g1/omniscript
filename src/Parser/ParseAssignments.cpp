@@ -23,7 +23,14 @@
 
 namespace Omniscript { extern bool g_errorAlreadyReported; }   // defined in Parser.cpp
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace Omniscript {
+
+extern std::shared_ptr<FunctionType> g_lambdaExprHint;   // defined in ParseFunctions.cpp
+extern bool g_lambdaExprForm;
+extern bool g_lambdaExprBuilt;
 
 // Defined in AssignmentsAndGetterStatements.cpp: records where a variable is declared so a use that comes
 // before the declaration can be reported as "declare it first" instead of "not declared".
@@ -400,7 +407,18 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
 
                 if (currentToken.getType() == TokenTypes::Assign) {
                     eat(TokenTypes::Assign);
+                    // Declared function/closure type: lets `(x: int) => x + 1` take its return type from it.
+                    {
+                        std::shared_ptr<Type> hintType = currentType;
+                        for (int depth = 0; hintType && depth < 4 && !std::dynamic_pointer_cast<FunctionType>(hintType); ++depth)
+                            hintType = hintType->getPointeeType();
+                        g_lambdaExprHint = std::dynamic_pointer_cast<FunctionType>(hintType);
+                    }
                     currentValue = parseExpression();
+                    g_lambdaExprHint = nullptr;
+                    g_lambdaExprForm = false;
+                    const bool exprLambdaBuilt = g_lambdaExprBuilt;
+                    g_lambdaExprBuilt = false;
                     if (!currentValue) {
                         std::string suggestion = Console::formatString(
                             "To resolve this:\n"
@@ -418,6 +436,9 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                         );
                         return nullptr;
                     }
+                    // A lambda initializer keeps its own types: stamping the declared function type on it would retype the
+                    // expressions inside its body.
+                    if (!exprLambdaBuilt && !std::dynamic_pointer_cast<FunctionDeclaration>(currentValue))
                     if (auto typed = std::dynamic_pointer_cast<TypedStatement>(currentValue)) {
                         typed->setType(currentType);
                         typed->setRootType(currentType);

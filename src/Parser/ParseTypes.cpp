@@ -365,11 +365,15 @@ std::vector<std::string> Parser::parseType() {
         return grouped;
     }
 
-    if (currentToken.getType() == TokenTypes::Function) {
+    // `closure(T) => R`: a soft keyword (an identifier named `closure` directly followed by '(').
+    const bool isClosureTypeStart = currentToken.getType() == TokenTypes::Identifier &&
+                                    currentToken.getValue() == "closure" &&
+                                    lexer.peekToken(1).getType() == TokenTypes::LeftParen;
+    if (currentToken.getType() == TokenTypes::Function || isClosureTypeStart) {
 
-        dataTypes.push_back("fn");
+        dataTypes.push_back(isClosureTypeStart ? "closure" : "fn");
         prevColumn = currentToken.getColumn();
-        eat(TokenTypes::Function, [&]() {
+        eat(isClosureTypeStart ? TokenTypes::Identifier : TokenTypes::Function, [&]() {
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"
                 "1. Use 'fn' for function type\n"

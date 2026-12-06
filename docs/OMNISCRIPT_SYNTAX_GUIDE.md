@@ -88,11 +88,11 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 
 ## 4. Types
 
-> **Literal and narrowing conversions are not yet safe.** Silent truncation, no error or warning [test; BUG-004/005/007, literal errors planned]. Do not rely on wrapping. Until strict narrowing lands, declare narrow types with in-range values and cast explicitly when narrowing.
-> - Out-of-range literals wrap in every context (variable, const, parameter, return, field, array element, ternary, hex, folded sum): `i8` 200 gives -56, `u8` 300 gives 44, `i16` 40000 gives -25536, `u32` 5000000000 gives 705032704, `let x: i8 = 100 + 100` gives -56.
-> - Implicit narrowing of variables compiles and truncates: `double` to `float`, `i64` to `int`, `u32` to `int`, float variable to `int` (3.7 gives 3), `int` 300 to `u8` gives 44.
+> **Literal and narrowing conversions still wrap, but now warn** [test; BUG-004/005/007]. The value is truncated exactly as before; the compiler prints a warning with file, line and a caret. Do not rely on wrapping. Declare narrow types with in-range values and cast explicitly when narrowing.
+> - Out-of-range literals wrap in every context (variable, const, parameter, return, field, array element, ternary, hex, folded sum): `i8` 200 gives -56, `u8` 300 gives 44, `i16` 40000 gives -25536, `u32` 5000000000 gives 705032704, `let x: i8 = 100 + 100` gives -56. Warning text [test]: `Integer literal 300 does not fit in 'UInt8' (range 0 to 255); it wraps to 44`. [?] Whether every context above warns was not re-probed; only `let x: u8 = 300` and `let c: i8 = 200` are confirmed to warn.
+> - Implicit narrowing of variables compiles, warns and truncates [test for `i64` to `i32`]: `Implicit narrowing of 'n' from 'Int64' to 'Int32' may lose data; write 'as Int32' if this is intended`. Also truncating, warning text not recorded [?]: `double` to `float`, `u32` to `int`, float variable to `int` (3.7 gives 3), `int` 300 to `u8` gives 44.
 > - Only a float LITERAL into an `int` is an error (`The specified type is 'Int32' but value is a float`).
-> - `char` from an int LITERAL is treated as a code point and only the first UTF-8 byte is kept (`char = 200` gives -61). From an int variable it truncates to 8 bits. Keep `char` literals in 0..127 (BUG-007, undecided).
+> - `char` from an int LITERAL is treated as a code point and only the first UTF-8 byte is kept (`char = 200` gives -61). From an int variable it truncates to 8 bits. Keep `char` literals in 0..127 (BUG-007, undecided; `let c: char = 233` gives -61 [test]; `'A'` gives 65 and `let e: u8 = 233` gives 233).
 
 - Ints: `int`=`i32`, `i8 i16 i64 i128 i256 i512 i1024`, `bigint`; unsigned `uint`=`u32`, `u8 u16 u64 u128..u1024`, `usize`=`size_t`.
 - Floats: `half f16`, `float f32`, `double f64`, `f80`, `f128`. Other: `bool void char char16 char32`.
@@ -102,8 +102,8 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - Generics: `List<i64>`, `Map<string, List<i64*>>`; `int`≡`i32` (`List<int>` is `List<i32>`). `unique_ptr/shared_ptr/weak_ptr` parse only.
 - `nullptr` is for any pointer/ref/fnptr; `null` only for `T?` (`let p: T* = null` is an error). `T?` has `.value`, `.valueOr(d)`, `== null`.
 - Implicit conversions: int to wider int, int to float, float to wider float, `char` as small int, `T[N]` to `T*`, `T` to `T?`. **Narrowing is also accepted silently** (see the callout above).
-- Literals: `0xFF`, `"a\nb"`, `r"raw"`, `'&'`. Bare int is `int`, bare float is `double`. An int literal starts as `i8` and is retyped by context (`let x: i8 = 200` is -56; use `int`), while `let y = 200;` infers `int`.
-- Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate; `"n=" + 5` is a compile error. `"a" + "b"` concatenates and `==` compares contents.
+- Literals: `0xFF`, `"a\nb"`, `r"raw"`, `'&'`. Bare int is `int`, bare float is `double`. An int literal starts as `i8` and is retyped by context (`let x: i8 = 200` is -56; use `int`), while `let y = 200;` infers `int`. **Two untyped literals in one expression**: if either is outside the `int` range the expression is `i64` [test: `3217031168 + 512` prints 3217031680; earlier builds forced both to `i32` and wrapped to a negative]. Safest form for a large constant: `const K: i64 = 3217031168;` then `K + 512` [test, no warning]; `let b: i64 = ...` and `let c: u32 = ...` also compile without warning [test].
+- Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate; `"n=" + 5` is a compile error. `"a" + "b"` concatenates literals and `==` compares contents [test: `s == "ab"` true, `("a" + "b") == "ab"` true, `s == "ac"` false]. `+` on non-literal strings is NOT concatenation [test, earlier session]: use a backtick template (it writes into one of 8 rotating 512-byte buffers, so copy the result if you keep it past several more templates) or `Str.String`. A backtick string works inferred and as `char*` [test: `let t: char* = `n = ${n}`;` prints `n = 7`]. `let x: string = "Bo"` fails [test, earlier session]; use `char*`.
 - Casts `x as T`, `sizeof(T)`. No heterogeneous arrays.
 - Globals: zero-initialised; initialisers widen (`let G: i64 = BASE + 4;`), may call functions, run in file order. Arrays are zero-initialised and out-of-bounds access is unguarded (no corruption of neighbouring globals; informational only, not a bounds check).
 - Pointer arithmetic: `p + n`, `p - n`, `n + p` scale by element size; `q - p` is an element count; `p[i]`, `*p`, `&B[3]` work.
@@ -127,7 +127,18 @@ Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *=
 > **Differs from C:** bitwise operators bind tighter than comparisons (as in Rust): `x & m == 0` is `(x & m) == 0`. Otherwise the same as C.
 
 Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while switch/case/default break continue return`. `return` inside loops works.
-- **Unsupported**: `for (n in list)`, ranges `0..3`, `match`.
+- **Unsupported**: `for (n in list)` (collections) [test], `match` as an expression (statement form only), closures.
+- **Range loops** [test]: `for (i in a...b)` is inclusive, `for (i in a..<b)` exclusive; bounds may be expressions; empty ranges, nesting, `break` and `continue` work. Desugared in the parser to a counted `for` with a hidden `__reN` end variable. `0..3` (two dots) is not valid.
+- **`match` (statement form)** [test, probes/match_test.os]:
+  ```
+  match (n) {
+      1 => Console.println("one"),            // arms end with ',' or a line break
+      2, 3 => Console.println("two or three")  // ',' before => lists alternatives ('|' is bitwise or)
+      4...9 => { Console.println("4-9") }      // inclusive range; 10..<20 is exclusive
+      _ => Console.println("other")            // default; must be last
+  }
+  ```
+  `match` is a contextual keyword (only before `(`). The value is evaluated once. Lowered in the parser to a block holding `let __mN = x;` and an `if / else if / else` chain, so unlike `switch` a `break` or `continue` in an arm acts on the enclosing loop [test]. An arm is one statement or a `{ }` block; `break` and `continue` are allowed as arms. Errors: an arm after `_`, `_` mixed with other patterns, an empty match. A value matching no arm with no `_` does nothing (no exhaustiveness check). [?] Identifier patterns (`Red => ...`, enum members) may be read as a lambda by the expression parser: use literals until probed.
 - **`try` / `catch` / `throw`** [test, experimental]:
   ```
   try { throw "boom"; } catch (e: char*) { Console.println(e); }
@@ -137,11 +148,15 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
   - A throw may come from any depth of calls. With no matching clause the error goes to the next enclosing `try`, in the same function or in a caller.
   - A throw inside a catch block goes to the next `try` out. `defer` actions and destructors of the scopes it leaves run, in order (LIFO), on the way out. A thrown local is moved into the error, so its destructor does not run.
   - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
-  - **Limits** [test unless marked]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is [?] because int literals are retyped by context. A string literal matches `catch (e: char*)`; other string types are [?]. An uncaught throw ends the top-level script silently with no message [?: exit code not checked]. The error state is one global, so it is not thread-safe. Every call to a non-intrinsic function now checks the error flag afterwards (small cost).
+  - **Limits** [test unless marked]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is caught as `int` [test]. A string literal matches `catch (e: char*)`; `catch (e: string)` does NOT match a thrown string literal [test] (it falls to the catch-all): write `char*`. `catch (e)` with no type is a parse error [test]; use `catch { }`. Probe coverage [test, 9 cases pass]: string, struct and int payloads, clause order (exact type), catch-all, propagation through an unmatched inner `try`, a throw inside a catch, `defer` order on unwind. **Uncaught throw**: builds before the `main` wrapper in `IRGenFunctions.cpp` end the script silently with exit code 0 [test, p8]. With the wrapper, a user `main` that lets a throw escape prints `error: uncaught exception (a throw had no matching catch)` to stderr [test], but the process exit code is STILL 0 [test, p8: `$LASTEXITCODE` 0]: the engine does not pass `main`'s return value on as the exit code at all [test, p12: `return 7;` from `main` gives exit code 0]. Do not use the exit code to detect an uncaught throw; read stderr. The error state is one global, so it is not thread-safe. Every call to a non-intrinsic function now checks the error flag afterwards (small cost).
   - Test script: `docs/examples/try_test.os` (15 cases; expected output is in its comments).
 - `switch` works on `int`, `i64`, `u8`, enum values, `(o as int)`, and `char*` with string labels; const and hex labels work; bare enum labels (`case Run:`) work; stacked empty labels work; **no fall-through**.
 - `defer stmt;` runs at scope exit, LIFO.
+- **Bare blocks** `{ ... }` as a statement scope like an `if` body [test]. The parser lowers them to `if (true) { ... }`: block locals are not visible after the block (`Symbol 'y' could not be resolved`), an inner `let x` shadows the outer `x` (prints 2 then 1), and `defer` and destructors run at the closing brace (`in, dtor, d1, after`: LIFO). Builds before that lowering put a bare block in the function's scope.
+- **Redeclaration is an error** [test]: `let x = 1; let x = 2;` in one scope gives `Variable 'x' is already declared in this scope` with the `let` underlined. Shadowing in an inner scope, the same name in sibling scopes, repeated `for` loop variables and repeated `catch (e: T)` variables are all legal [test]. Parameters are not checked: `let n` redeclaring a parameter is not an error [?].
 - Keywords are lowercase and case-sensitive (`FN`, `FZ` are valid names).
+- **Parse errors** name file, line and column with a caret [test]. After a syntax error the parser recovers and keeps going, so one mistake gives one error, not a cascade [test: a stray `) { ... }` inside a `try` body gives exactly 1 error]. Recovery layers: `parseProgram` (top level), `parseBlock` (per statement in a block), and the default case of `parseStatement` (skips a brace-balanced chunk without eating the newline, `;` or an unmatched `}`). Nothing is compiled or run when any parse error was found.
+- `switch` lowers to `{ let __swN = x; while (true) { if / else-if chain; break; } }`: a `break` in a case leaves the switch, `continue` directly in a case is a compile error [parser]. A statement-level `{` is never an object literal (object literals only appear in expressions).
 
 ## 6. Functions
 
@@ -165,6 +180,7 @@ intrinsic fn rsqrt(x: f32) => f32 { }
 - **Overloads** pick by param types: exact (`int`≡`i32`) beats compatible (widening, decay, nullptr, `T` to `T?`) beats coerced. Ties go to the caller's module, then first-registered. A typed variable matches exactly; a bare literal `show(5)` ties `int` and `i64` and picks `int`. Ranking is skipped with named args.
   - **[bug] BUG-012** Return-type-only overloads are accepted: the LAST declared wins and the target type is ignored. Do not write them.
 - Function pointers: pass by name (the target `fn` type picks the overload); call via `arr[i](v)`, `p.fn(v)`, `(*fp)(v)`. Tables work as global, local, struct field and paren form. Module-qualified functions work as values (`apply(M.twice, 4)`). [?] As an HTTP handler (re-run needed) or with an overloaded name: use a local wrapper.
+- **Lambdas** [test]: `let add = function(x: int) => int { return x + 1; };` works and `add(2)` prints 3. The form needs the `function` (or `fn`) keyword, an explicit `=> R` return type and a `{ }` block body. These short forms do NOT exist [test]: `(x: int) => x + 1` is a syntax error (the parser reads `(x` as a parenthesised expression), and `fn(x: int) => x + 1` is read as the function TYPE `fn(x: int) => x` followed by `+ 1` ("The specified type is 'x' but '1' is an integer"). A lambda does not capture enclosing locals [test]: `function(x: int) => int { return x + k; }` with `k` declared outside fails with `runtime error: Variable 'k' not found in scope`. Use parameters until closures (below) are built.
 - Varargs: only `extern "C"`. User-defined variadics are a compile error; pass a `List<T>`.
 - `T&` params: `f(b)` and `f(&b)` both work, writes go through; `T*` params work.
 
@@ -212,7 +228,7 @@ module Str = import "standard/1/String.os";   let s: Str.String;
 s.append("abc"); s.appendChar(c); s.appendInt(n); s.appendString(&o); s.appendN(p, len);
 s.cstr(); s.len; s.set("x"); s.clear(); s.truncate(n); s.startsWith(..); s.endsWith(..); s.equalsC(..); s.free();
 ```
-`s += "x"`, `s == "x"`, `s[i]` work. `StrView` (`standard/1/StrView.os`, no alloc): `SV.view(cstr)`, `.slice(a,b)`, `.trim()`, `.indexOf(..)`, `==`, `[]`. `res.html/text/json(char*)` copy their argument: pass `s.cstr()`, then free your own String. The type of a backtick string is [?].
+`s += "x"`, `s == "x"`, `s[i]` work. `StrView` (`standard/1/StrView.os`, no alloc): `SV.view(cstr)`, `.slice(a,b)`, `.trim()`, `.indexOf(..)`, `==`, `[]`. `res.html/text/json(char*)` copy their argument: pass `s.cstr()`, then free your own String. A backtick string is usable as `char*` [test]; its exact type name is not documented.
 
 ## 10. Console (`module Console = import "standard/1/Console.os"`)
 
@@ -385,16 +401,16 @@ let w: u64 = asm { code: "mov $0, cr3"; out r: u64; };
 ## 16. Open items
 
 Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
-- BUG-004/005: out-of-range literals and implicit narrowing wrap silently (literal error planned).
+- BUG-004/005: out-of-range literals and implicit narrowing now WARN but still wrap (error planned).
 - BUG-007: int literal into `char` keeps only the first UTF-8 byte (undecided).
 - BUG-010: classes do not inherit base members.  BUG-012: return-only overloads accepted.
 
-Unverified: `throw 42;` with a bare literal, `catch (e: string)`, uncaught-throw exit code, `try` inside threads, `throw` across an `extern` callback; HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; nested-function capture (waiting on closures, §6); backtick string type.
+Unverified: `match` with identifier or enum patterns, `try` inside threads, `throw` across an `extern` callback; HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; nested-function capture (waiting on closures, §6); backtick string type.
 Bare-metal [untested]: `interrupt`/`naked` IR (check with `--emit-ir -O 2`), `isr as u64`, `Serial.os` on QEMU, interrupt/naked on overloads, methods and generics.
 Closed: `--target-os` is listed in `--help` (§2); equivalence with `--target` not probed.
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, smart pointer library types, `for-in`, ranges, `static`, virtual dispatch, closures. `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads, no message for an uncaught throw.
+**Not yet built**: traits, smart pointer library types, `for-in` over collections, `match` as an expression, `static`, virtual dispatch, closures. Ranges (`a...b`, `a..<b`) and statement `match` are built (§5). `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads.
 
 ## 17. Editor tooling (VS Code extension: language server, formatter, debugger)
 

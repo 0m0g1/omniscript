@@ -61,7 +61,11 @@ public:
     ASTBinaryExpression(std::shared_ptr<Statement> left = std::shared_ptr<Statement>{}, Token op = Token(), std::shared_ptr<Statement> right = std::shared_ptr<Statement>{})
         : left(left), op(op), right(right) {}
 
-    
+    // Accessors (used by the constant-folding warning in AssignVariable)
+    std::shared_ptr<Statement> getLeft() const { return left; }
+    std::shared_ptr<Statement> getRight() const { return right; }
+    Token getOperator() const { return op; }
+
     // Method to evaluate the binary expression
     std::shared_ptr<Statement> evaluate(SymbolTableType scope) override { return nullptr; }
     std::shared_ptr<Expression> express(SymbolTableType scope) override;

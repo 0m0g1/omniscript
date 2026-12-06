@@ -43,6 +43,7 @@ class Parser {
         bool formatMode_ = false;
         bool executeStatements = true;
         bool debugMode = false;
+        bool inMatchPattern_ = false;   // true while parseMatch reads a pattern: '=>' is the arm arrow there, not '->' access
         int switchNesting_ = 0;   // >0 while parsing the cases of a switch (continue is not allowed there)
         Lexer& lexer;
         Token currentToken;
@@ -113,6 +114,9 @@ class Parser {
         std::shared_ptr<Statement> parseWhileStatement();      
         std::shared_ptr<Statement> parseDoWhile();             // do { } while (cond);  (contextual keyword)
         std::shared_ptr<Statement> parseSwitch();              // switch (x) { case v: ... default: ... }
+        bool isMatchExpressionAhead();                          // `match (x) {` in expression position (not a call named match)
+        std::shared_ptr<Statement> parseMatchExpression();      // let v = match (x) { 1 => a, 2, 3 => b, 4...9 => c, _ => d }
+        std::shared_ptr<Statement> parseMatch();               // match (x) { 1 => stmt, 2, 3 => { }, 4...9 => stmt, _ => stmt }  (contextual keyword)
         std::shared_ptr<Statement> parseReturnStatement();
         std::shared_ptr<Statement> parseDelete();               // delete p;  
         std::shared_ptr<Statement> parseDefer();                // defer <statement>;  /  defer { }  (contextual keyword)
@@ -213,3 +217,8 @@ bool parseStatementRanges(const std::string& source, const std::string& filePath
                           std::vector<Parser::StatementRange>& out);
 
 } // namespace Omniscript
+
+// Parse errors that point at the token the parser is looking at. SYNTAX_ERROR_F passes no span, so its diagnostic
+// named only the compiler's own source line and never said where in the user's file the problem is.
+// Use inside Parser member functions (and lambdas that capture `this`).
+#define SYNTAX_ERROR_AT_TOKEN_F(format, ...) console.reportError(Console::ErrorType::SYNTAX_ERROR, Console::formatString("%s (in %s at %s:%d)", Console::formatString(format, __VA_ARGS__).c_str(), __func__, __FILE__, __LINE__), errorSpanAtCurrentToken())

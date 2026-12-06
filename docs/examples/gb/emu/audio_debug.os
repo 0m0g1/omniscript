@@ -48,6 +48,18 @@ let SND_ERRS: int = 0;
 let SND_PLAYS: int = 0;       // debug: alSourcePlay calls
 let SND_LEVEL: int = 0;       // frames queued in the PcmOut after the last push (audio-driven pacing for the PS1)
 
+// extended push log (needs ctx.log on, i.e. --debug / F9). Lines start with "snd ".
+let SND_XLOG: bool = true;
+let SND_XN: int = 0;           // pushes logged
+let SND_WN: int = 0;           // pushes in the current statistics window
+let SND_WNMIN: int = 1000000;  // frames per push, min / max in the window
+let SND_WNMAX: int = 0;
+let SND_WQMIN: int = 1000000;  // queue level before each push, min / max in the window
+let SND_WQMAX: int = 0;
+let SND_WEMPTY: int = 0;       // pushes that found an empty queue
+let SND_WPART: int = 0;        // pushes that were only partly accepted
+let SND_WZERO: int = 0;        // pushes with 0 frames
+
 function sndFlush(c: EmuCtx*) => void {
     if (!c.sndOk) { return; }
     SND_FLUSHES = SND_FLUSHES + 1;
@@ -78,6 +90,45 @@ function sndPush(c: EmuCtx*, p: i16*, n: int) => void {
     SND_OFFERED = SND_OFFERED + n;
     SND_ACCEPTED = SND_ACCEPTED + got;
     if (q == 0) { SND_EMPTY = SND_EMPTY + 1; }
+    if (SND_XLOG && c.log.load() != 0) {
+        SND_XN = SND_XN + 1;
+        SND_WN = SND_WN + 1;
+        if (n < SND_WNMIN) { SND_WNMIN = n; }
+        if (n > SND_WNMAX) { SND_WNMAX = n; }
+        if (q < SND_WQMIN) { SND_WQMIN = q; }
+        if (q > SND_WQMAX) { SND_WQMAX = q; }
+        if (q == 0) { SND_WEMPTY = SND_WEMPTY + 1; }
+        if (got < n) { SND_WPART = SND_WPART + 1; }
+        if (n == 0) { SND_WZERO = SND_WZERO + 1; }
+        if (SND_XN <= 200) {
+            Console.print("snd push #"); Console.print(SND_XN);
+            Console.print(": offered="); Console.print(n);
+            Console.print(" accepted="); Console.print(got);
+            Console.print(" queue before="); Console.print(q);
+            Console.print(" after="); Console.print(SND_LEVEL);
+            Console.print(" alState="); Console.println(SND_STATE);
+        }
+        if (SND_WN >= 60) {
+            Console.print("snd stats (last 60 pushes): frames/push min="); Console.print(SND_WNMIN);
+            Console.print(" max="); Console.print(SND_WNMAX);
+            Console.print(" | queue before min="); Console.print(SND_WQMIN);
+            Console.print(" max="); Console.print(SND_WQMAX);
+            Console.print(" | empty-queue pushes="); Console.print(SND_WEMPTY);
+            Console.print(" partial pushes="); Console.print(SND_WPART);
+            Console.print(" zero-length pushes="); Console.print(SND_WZERO);
+            Console.print(" | level now="); Console.print(SND_LEVEL);
+            Console.print(" plays="); Console.print(SND_PLAYS);
+            Console.print(" alErrN="); Console.println(SND_ERRN);
+            SND_WN = 0;
+            SND_WNMIN = 1000000;
+            SND_WNMAX = 0;
+            SND_WQMIN = 1000000;
+            SND_WQMAX = 0;
+            SND_WEMPTY = 0;
+            SND_WPART = 0;
+            SND_WZERO = 0;
+        }
+    }
     if (c.log.load() != 0) {
         if (q == 0) { Console.println("emu: audio underrun (nothing was queued)"); }
         if (got < n) { Console.print("emu: audio overflow, dropped "); Console.print(n - got); Console.println(" frames"); }

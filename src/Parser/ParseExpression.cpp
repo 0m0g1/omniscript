@@ -42,6 +42,159 @@ std::shared_ptr<Statement> Parser::parseExpression() {
     return parseTernaryExpression();
 }
 
+// True at `match ( ... ) {` (a newline may sit before the brace). A call to a function that is merely named
+// `match` (`match(3)`, `if (match(x)) {`) is not followed by '{' right after its own ')', so it stays a call.
+bool Parser::isMatchExpressionAhead() {
+    if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "match") return false;
+    if (lexer.peekToken(1).getType() != TokenTypes::LeftParen) return false;
+    int depth = 0;
+    int i = 1;
+    for (;; i++) {
+        const TokenTypes t = lexer.peekToken(i).getType();
+        if (t == TokenTypes::EOI) return false;
+        if (t == TokenTypes::LeftParen) depth++;
+        else if (t == TokenTypes::RightParen && --depth == 0) break;
+    }
+    i++;
+    while (lexer.peekToken(i).getType() == TokenTypes::Newline) i++;
+    return lexer.peekToken(i).getType() == TokenTypes::LeftBrace;
+}
+
+// Value-producing match, lowered to a chain of ternaries: `c1 ? v1 : c2 ? v2 : default`. Patterns are the same as
+// the statement form (`p`, `p, q`, `a...b`, `a..<b`, `_`). A ternary cannot declare a temporary, so the value being
+// matched is re-read by every condition: it must be a variable or a field access (no calls, no side effects).
+// The `_` arm is required (a value has to exist for every input).
+std::shared_ptr<Statement> Parser::parseMatchExpression() {
+    const Token startToken = currentToken;
+    const FileSpan span(startToken.getLine(), startToken.getColumn(), startToken.getLine(),
+                        startToken.getColumn() + 5, startToken.getFilePath());
+
+    eat(TokenTypes::Identifier);   // 'match'
+    eat(TokenTypes::LeftParen, "Expected '(' after 'match'.");
+    auto disc = parseExpression();
+    if (!disc) {
+        console.reportError(Console::SYNTAX_ERROR, "Failed to parse match expression",
+            "To resolve this:\n1. Provide the value to match on", span);
+        return nullptr;
+    }
+    eat(TokenTypes::RightParen, "Expected ')' after the match value.");
+    while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+    eat(TokenTypes::LeftBrace, "Expected '{' to open the match body.");
+
+    if (!std::dynamic_pointer_cast<GetVariable>(disc) && !std::dynamic_pointer_cast<MemberAccess>(disc)) {
+        console.reportError(Console::SYNTAX_ERROR,
+            "The value of a match expression must be a variable or a field",
+            "To resolve this:\n1. Store the value first: let v = f(x); then match (v) { ... }\n"
+            "2. A match expression re-reads its value in every arm test, so a call would run more than once", span);
+        return nullptr;
+    }
+
+    auto skipBlank = [&]() {
+        while (currentToken.getType() == TokenTypes::Newline ||
+               currentToken.getType() == TokenTypes::Semicolon ||
+               currentToken.getType() == TokenTypes::Comma)
+            eat(currentToken.getType());
+    };
+    auto isWildcard = [&]() {
+        if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "_") return false;
+        const TokenTypes next = lexer.peekToken(1).getType();
+        return next == TokenTypes::Arrow || next == TokenTypes::Comma;
+    };
+
+    std::vector<std::pair<std::shared_ptr<Statement>, std::shared_ptr<Statement>>> arms;   // condition, value
+    std::shared_ptr<Statement> defaultValue;
+
+    skipBlank();
+    while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
+        if (defaultValue) {
+            console.reportError(Console::SYNTAX_ERROR,
+                "This match arm can never run: it follows the default arm '_'",
+                "To resolve this:\n1. Put '_ => ...' last", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+
+        std::shared_ptr<Statement> cond;
+        bool isDefault = false;
+        for (;;) {
+            std::shared_ptr<Statement> one;
+            if (isWildcard()) {
+                eat(TokenTypes::Identifier);
+                isDefault = true;
+            } else {
+                inMatchPattern_ = true;
+                auto lo = parseExpression();
+                inMatchPattern_ = false;
+                if (!lo) {
+                    console.reportError(Console::SYNTAX_ERROR, "Failed to parse a match pattern",
+                        "To resolve this:\n1. Write: 1 => ..., 2, 3 => ..., 4...9 => ..., _ => ...",
+                        errorSpanAtCurrentToken());
+                    return nullptr;
+                }
+                if (currentToken.getType() == TokenTypes::Ellipsis) {
+                    const bool exclusive = (currentToken.getValue() == "..<");
+                    eat(TokenTypes::Ellipsis);
+                    inMatchPattern_ = true;
+                    auto hi = parseExpression();
+                    inMatchPattern_ = false;
+                    if (!hi) {
+                        console.reportError(Console::SYNTAX_ERROR, "Failed to parse the end of a match range pattern",
+                            "To resolve this:\n1. Write: 1...5 => ... or 1..<5 => ...", errorSpanAtCurrentToken());
+                        return nullptr;
+                    }
+                    auto geLo = std::make_shared<ASTBinaryExpression>(disc, TokenTypes::GreaterEqual, lo);
+                    auto leHi = std::make_shared<ASTBinaryExpression>(
+                        disc, exclusive ? TokenTypes::LessThan : TokenTypes::LessEqual, hi);
+                    one = std::make_shared<ASTBinaryExpression>(geLo, TokenTypes::LogicalAnd, leHi);
+                } else {
+                    one = std::make_shared<ASTBinaryExpression>(disc, TokenTypes::Equals, lo);
+                }
+            }
+            if (one) {
+                cond = cond ? std::make_shared<ASTBinaryExpression>(cond, TokenTypes::LogicalOr, one) : one;
+            }
+            if (currentToken.getType() == TokenTypes::Comma) {
+                eat(TokenTypes::Comma);
+                while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+                continue;
+            }
+            break;
+        }
+        if (isDefault && cond) {
+            console.reportError(Console::SYNTAX_ERROR, "'_' cannot be combined with other patterns in one arm",
+                "To resolve this:\n1. Give '_' its own arm, last", span);
+            return nullptr;
+        }
+
+        eat(TokenTypes::Arrow, "Expected '=>' after the match pattern.");
+        while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+
+        auto value = parseExpression();
+        if (!value) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected a value after '=>' in a match expression",
+                "To resolve this:\n1. Write: pattern => value", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+        if (isDefault) defaultValue = value;
+        else arms.emplace_back(cond, value);
+        skipBlank();
+    }
+    eat(TokenTypes::RightBrace, "Expected '}' to close the match body.");
+
+    if (!defaultValue) {
+        console.reportError(Console::SYNTAX_ERROR, "A match expression needs a default arm",
+            "To resolve this:\n1. Add a last arm: _ => value", span);
+        return nullptr;
+    }
+
+    std::shared_ptr<Statement> result = defaultValue;
+    for (auto it = arms.rbegin(); it != arms.rend(); ++it) {
+        auto ternary = std::make_shared<ASTTernaryExpression>(it->first, it->second, result);
+        ternary->setSpan(span);
+        result = ternary;
+    }
+    return result;
+}
+
 std::shared_ptr<Statement> Parser::parseTernaryExpression() {
     std::shared_ptr<Statement> condition = logicalOrExpression(); // Fixed: should start with lowest precedence
 
@@ -439,6 +592,11 @@ std::shared_ptr<Statement> Parser::factor() {
         auto newStmt = std::make_shared<NewStatement>(typeName, newArgs, newCount);
         newStmt->allocator = newAllocator;
         left = newStmt;
+    }
+
+    // `match (x) { pattern => value, ..., _ => value }` used as a value (statement form is handled in parseStatement).
+    else if (isMatchExpressionAhead()) {
+        left = parseMatchExpression();
     }
 
     else if (currentToken.getType() == TokenTypes::Identifier) {

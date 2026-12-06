@@ -104,14 +104,23 @@ void Parser::parseProgram() {
         stmtSpan.start.col = currentToken.getColumn();
         stmtSpan.start.filePath = currentToken.getFilePath();
 
+        const int errorsBefore = console.getErrorCount();
         auto stmt = parseStatement();
         if (!stmt) {
             stmtSpan.end.line = previousToken.getLine();
             stmtSpan.end.col = previousToken.getColumn();
             stmtSpan.end.filePath = previousToken.getFilePath();
+            // No token was consumed (previousToken is before the failure): never let the span end before it starts.
+            if (stmtSpan.end.line < stmtSpan.start.line ||
+                (stmtSpan.end.line == stmtSpan.start.line && stmtSpan.end.col < stmtSpan.start.col)) {
+                stmtSpan.end.line = stmtSpan.start.line;
+                stmtSpan.end.col = stmtSpan.start.col;
+                stmtSpan.end.filePath = stmtSpan.start.filePath;
+            }
 
             // Enhanced error reporting with source location (skipped when a specific error was already reported)
-            if (g_errorAlreadyReported) {
+            // (a parse routine that reported its own error did not necessarily set the flag, so also compare the count)
+            if (g_errorAlreadyReported || console.getErrorCount() > errorsBefore) {
                 g_errorAlreadyReported = false;
             } else {
                 REPORT_ERROR_WITH_SPAN_AND_SUGGESTION(
@@ -122,9 +131,19 @@ void Parser::parseProgram() {
                 );
             }
             
-            // Try to recover by consuming the current token
-            if (currentToken.getType() != TokenTypes::EOI) {
-                eat(currentToken.getType());
+            // Recover by skipping the rest of the broken statement. Resuming after a single token made every
+            // remaining token of the line start a "statement" of its own: one mistake produced a chain of errors.
+            // Stop after the next newline or ';' outside braces, or after a '}' that closes an enclosing block.
+            {
+                int depth = 0;
+                while (currentToken.getType() != TokenTypes::EOI) {
+                    const TokenTypes t = currentToken.getType();
+                    if (t == TokenTypes::RightBrace && depth == 0) { eat(t); break; }
+                    if ((t == TokenTypes::Newline || t == TokenTypes::Semicolon) && depth == 0) { eat(t); break; }
+                    if (t == TokenTypes::LeftBrace) ++depth;
+                    else if (t == TokenTypes::RightBrace) --depth;
+                    eat(t);   // always consumes a token, so the loop makes progress
+                }
             }
             continue; // Continue to avoid crashing, but report error
         }
@@ -213,20 +232,20 @@ void Parser::expectSemicolonOrNewLine() {
 
     if (currentToken.getType() == TokenTypes::Semicolon) {
         eat(TokenTypes::Semicolon, [&]() {
-            SYNTAX_ERROR_F("Expected ';' to end statement, found '%s'", 
+            SYNTAX_ERROR_AT_TOKEN_F("Expected ';' to end statement, found '%s'", 
                           getTokenTypeName(currentToken.getType()).c_str());
         });
         
         // Optional newline after semicolon
         if (currentToken.getType() == TokenTypes::Newline) {
             eat(TokenTypes::Newline, [&]() {
-                SYNTAX_ERROR_F("Expected newline after semicolon, found '%s'", 
+                SYNTAX_ERROR_AT_TOKEN_F("Expected newline after semicolon, found '%s'", 
                               getTokenTypeName(currentToken.getType()).c_str());
             });
         }
     } else if (currentToken.getType() == TokenTypes::Newline) {
         eat(TokenTypes::Newline, [&]() {
-            SYNTAX_ERROR_F("Expected newline to end statement, found '%s'", 
+            SYNTAX_ERROR_AT_TOKEN_F("Expected newline to end statement, found '%s'", 
                           getTokenTypeName(currentToken.getType()).c_str());
         });
     }

@@ -1141,4 +1141,205 @@ std::shared_ptr<Statement> Parser::parseSwitch() {
     return outer;
 }
 
+// match (x) { 1 => stmt, 2, 3 => { ... }, 4...9 => stmt, 10..<20 => stmt, _ => stmt }
+// `match` is a contextual keyword (only before `(`). Lowered here, like switch, but WITHOUT the one-pass while, so
+// `break` and `continue` inside an arm act on the enclosing loop:
+//     { let __mN = x; if (__mN == p1) {...} else if (__mN == p2 || __mN == p3) {...} else {...} }
+// Arms are separated by `,` or a line break. `,` before `=>` lists alternatives (`|` is bitwise or). A range
+// pattern `a...b` is inclusive, `a..<b` exclusive. `_` is the default arm and must be last.
+std::shared_ptr<Statement> Parser::parseMatch() {
+    Token startToken = currentToken;
+    FileSpan span;
+    span.start.line = startToken.getLine();
+    span.start.col = startToken.getColumn();
+    span.start.filePath = startToken.getFilePath();
+
+    DEBUG_LOG("Parsing match statement");
+    eat(TokenTypes::Identifier);   // 'match'
+    eat(TokenTypes::LeftParen, [&]() {
+        console.reportError(Console::SYNTAX_ERROR,
+            Console::formatString("Expected '(' after 'match', found '%s'",
+                getTokenTypeName(currentToken.getType()).c_str()),
+            "To resolve this:\n1. Write: match (value) { 1 => ..., _ => ... }", span);
+    });
+    auto discriminant = parseExpression();
+    if (!discriminant) {
+        console.reportError(Console::SYNTAX_ERROR, "Failed to parse match expression",
+            "To resolve this:\n1. Provide the value to match on", span);
+        return nullptr;
+    }
+    eat(TokenTypes::RightParen, [&]() {
+        console.reportError(Console::SYNTAX_ERROR,
+            Console::formatString("Expected ')' after match expression, found '%s'",
+                getTokenTypeName(currentToken.getType()).c_str()),
+            "To resolve this:\n1. Close the expression with ')'", span);
+    });
+    while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+    eat(TokenTypes::LeftBrace, [&]() {
+        console.reportError(Console::SYNTAX_ERROR,
+            Console::formatString("Expected '{' to open the match body, found '%s'",
+                getTokenTypeName(currentToken.getType()).c_str()),
+            "To resolve this:\n1. Write: match (value) { 1 => ..., _ => ... }", span);
+    });
+
+    const std::string tmp = "__m" + std::to_string(nextDesugarId());
+    auto skipBlank = [&]() {
+        while (currentToken.getType() == TokenTypes::Newline ||
+               currentToken.getType() == TokenTypes::Semicolon ||
+               currentToken.getType() == TokenTypes::Comma)
+            eat(currentToken.getType());
+    };
+    auto isWildcard = [&]() {
+        if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "_") return false;
+        const TokenTypes next = lexer.peekToken(1).getType();
+        return next == TokenTypes::Arrow || next == TokenTypes::Comma;
+    };
+
+    std::vector<std::shared_ptr<Statement>> conditions;
+    std::vector<std::shared_ptr<BlockStatement>> bodies;
+    std::shared_ptr<BlockStatement> defaultBody;
+
+    skipBlank();
+    while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
+        if (defaultBody) {
+            console.reportError(Console::SYNTAX_ERROR,
+                "This match arm can never run: it follows the default arm '_'",
+                "To resolve this:\n1. Put '_ => ...' last", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+
+        // Patterns: `p`, `p, q, r`, `a...b`, or `_`.
+        std::shared_ptr<Statement> cond;
+        bool isDefault = false;
+        for (;;) {
+            std::shared_ptr<Statement> one;
+            if (isWildcard()) {
+                eat(TokenTypes::Identifier);
+                isDefault = true;
+            } else {
+                inMatchPattern_ = true;
+                auto lo = parseExpression();
+                inMatchPattern_ = false;
+                if (!lo) {
+                    console.reportError(Console::SYNTAX_ERROR, "Failed to parse a match pattern",
+                        "To resolve this:\n1. Write: 1 => ..., 2, 3 => ..., 4...9 => ..., _ => ...",
+                        errorSpanAtCurrentToken());
+                    return nullptr;
+                }
+                if (currentToken.getType() == TokenTypes::Ellipsis) {
+                    const bool exclusive = (currentToken.getValue() == "..<");
+                    eat(TokenTypes::Ellipsis);
+                    inMatchPattern_ = true;
+                    auto hi = parseExpression();
+                    inMatchPattern_ = false;
+                    if (!hi) {
+                        console.reportError(Console::SYNTAX_ERROR, "Failed to parse the end of a match range pattern",
+                            "To resolve this:\n1. Write: 1...5 => ... or 1..<5 => ...", errorSpanAtCurrentToken());
+                        return nullptr;
+                    }
+                    auto geLo = std::make_shared<ASTBinaryExpression>(
+                        std::make_shared<GetVariable>(tmp), TokenTypes::GreaterEqual, lo);
+                    auto leHi = std::make_shared<ASTBinaryExpression>(
+                        std::make_shared<GetVariable>(tmp),
+                        exclusive ? TokenTypes::LessThan : TokenTypes::LessEqual, hi);
+                    one = std::make_shared<ASTBinaryExpression>(geLo, TokenTypes::LogicalAnd, leHi);
+                } else {
+                    one = std::make_shared<ASTBinaryExpression>(
+                        std::make_shared<GetVariable>(tmp), TokenTypes::Equals, lo);
+                }
+            }
+            if (one) {
+                cond = cond ? std::make_shared<ASTBinaryExpression>(cond, TokenTypes::LogicalOr, one) : one;
+            }
+            if (currentToken.getType() == TokenTypes::Comma) {
+                eat(TokenTypes::Comma);
+                while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+                continue;
+            }
+            break;
+        }
+        if (isDefault && cond) {
+            console.reportError(Console::SYNTAX_ERROR, "'_' cannot be combined with other patterns in one arm",
+                "To resolve this:\n1. Give '_' its own arm, last", span);
+            return nullptr;
+        }
+
+        eat(TokenTypes::Arrow, [&]() {
+            console.reportError(Console::SYNTAX_ERROR,
+                Console::formatString("Expected '=>' after the match pattern, found '%s'",
+                    getTokenTypeName(currentToken.getType()).c_str()),
+                "To resolve this:\n1. Write: pattern => statement", errorSpanAtCurrentToken());
+        });
+        while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
+
+        std::shared_ptr<BlockStatement> armBody;
+        if (currentToken.getType() == TokenTypes::LeftBrace) {
+            armBody = std::dynamic_pointer_cast<BlockStatement>(parseBlock());
+        } else {
+            // `break` / `continue` as an arm: parseBreak / parseContinue insist on their own ';' or newline, which
+            // would break `2 => continue,` and `4 => break }`; the arm separator is handled by skipBlank instead.
+            std::shared_ptr<Statement> st;
+            const Token armToken = currentToken;
+            if (armToken.getType() == TokenTypes::Break) {
+                eat(TokenTypes::Break);
+                st = std::make_shared<BreakStatement>();
+                st->setPosition(armToken, previousToken);
+            } else if (armToken.getType() == TokenTypes::Continue) {
+                eat(TokenTypes::Continue);
+                st = std::make_shared<ContinueStatement>();
+                st->setPosition(armToken, previousToken);
+            } else {
+                st = parseStatement(false);
+            }
+            if (st) {
+                std::vector<std::shared_ptr<Statement>> one = { st };
+                armBody = std::make_shared<BlockStatement>(one);
+            }
+        }
+        if (!armBody) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected a statement or block after '=>'",
+                "To resolve this:\n1. Write: pattern => statement   or   pattern => { ... }",
+                errorSpanAtCurrentToken());
+            return nullptr;
+        }
+
+        if (isDefault) defaultBody = armBody;
+        else { conditions.push_back(cond); bodies.push_back(armBody); }
+        skipBlank();
+    }
+    eat(TokenTypes::RightBrace, [&]() {
+        console.reportError(Console::SYNTAX_ERROR, "Expected '}' to close the match",
+            "To resolve this:\n1. Check for balanced braces", span);
+    });
+
+    if (conditions.empty() && !defaultBody) {
+        console.reportError(Console::SYNTAX_ERROR, "A match needs at least one arm",
+            "To resolve this:\n1. Write: match (x) { 1 => ..., _ => ... }", span);
+        return nullptr;
+    }
+
+    span.end.line = previousToken.getLine();
+    span.end.col = previousToken.getColumn();
+    span.end.filePath = previousToken.getFilePath();
+
+    std::shared_ptr<Statement> chain;
+    if (!conditions.empty()) {
+        chain = std::make_shared<IfStatement>(conditions, bodies, defaultBody);
+    } else {
+        std::vector<std::shared_ptr<Statement>> alwaysCond = { std::make_shared<BoolLiteral>(true) };
+        std::vector<std::shared_ptr<BlockStatement>> alwaysBody = { defaultBody };
+        chain = std::make_shared<IfStatement>(alwaysCond, alwaysBody, nullptr);
+    }
+    chain->setPosition(startToken, currentToken);
+    chain->setSpan(span);
+
+    auto declare = std::make_shared<AssignVariable>(tmp, nullptr, discriminant);
+    std::vector<std::shared_ptr<Statement>> outerStmts = { declare, chain };
+    auto outer = std::make_shared<BlockStatement>(outerStmts);
+    outer->setPosition(startToken, currentToken);
+    outer->setSpan(span);
+    DEBUG_LOG("Completed parsing match statement");
+    return outer;
+}
+
 } // namespace Omniscript

@@ -96,6 +96,13 @@ llvm::Value* IRGenerator::assignVariable(
         type = Builder->getPtrTy();
     }
 
+    if (type && type == closureStructType() && statement->isGlobal) {
+        console.reportError(Console::SEMANTIC_ERROR,
+            "Global '" + name + "' cannot hold a closure: a closure points at its creator's stack frame and cannot escape it",
+            FileSpan{});
+        return nullptr;
+    }
+
     bool isGlobal = statement->isGlobal;
     bool isConstant = statement->isConstant;
     bool isVolatile = statement->isVolatile;
@@ -275,6 +282,13 @@ llvm::Value* IRGenerator::assignVariable(
         if (statement->getValue() && !isConstant) {
             llvm::Value* newValue = codegen(statement->getValue(), scope);
             if (!newValue) return nullptr; // error already reported
+            // closure(T) => R variable: a function name becomes { code, env }
+            if (type == closureStructType()) {
+                if (auto* fn = llvm::dyn_cast<llvm::Function>(newValue)) {
+                    newValue = makeClosureValue(fn);
+                    if (!newValue) return nullptr;
+                }
+            }
             if (newValue->getType() != type && !llvm::isa<llvm::AllocaInst>(newValue)) {
                 newValue = generateCast(newValue, type, isUnsignedSource(statement->getValue()));
                 if (!newValue) {
@@ -371,7 +385,10 @@ llvm::Value* IRGenerator::assignVariable(
         auto* st = llvm::cast<llvm::StructType>(type);
         auto udt = std::dynamic_pointer_cast<UserDefinedType>(statement->getType());
         std::vector<std::shared_ptr<Statement>> noArgs;
-        auto callExpr = std::dynamic_pointer_cast<CallExpression>(std::make_shared<Call>(udt->name, noArgs)->express(scope));
+        // Generated call: give it the declaration's position so an error from it points at the `let`.
+        auto generatedCall = std::make_shared<Call>(udt->name, noArgs);
+        generatedCall->setSpan(statement->getSpan());
+        auto callExpr = std::dynamic_pointer_cast<CallExpression>(generatedCall->express(scope));
         if (std::getenv("OS_TRACE_DEFAULTS"))
             fprintf(stderr, "[defaults] call=%d members=%zu elems=%u\n", callExpr ? 1 : 0, callExpr ? callExpr->members.size() : (size_t)0, st->getNumElements());
         if (!callExpr || callExpr->members.size() != st->getNumElements()) return false;
@@ -682,7 +699,7 @@ llvm::Value* IRGenerator::assignVariable(
     if (std::getenv("OS_TRACE_DEFAULTS")) fprintf(stderr, "[defaults] local '%s' value=%s nullInit=%d type=%s\n", name.c_str(), statement->getValue() ? typeid(*statement->getValue()).name() : "none", (int)implicitNullInit, statement->getType() ? statement->getType()->toString().c_str() : "?");
     // Patch 23: `let x: T;` arrives with an implicit null value; when field defaults apply, take the no-initializer
     // branch below (zero fill + stores of the defaults) instead of codegen of the null placeholder.
-    const bool takeDefaultsBranch = implicitNullInit && structDefaultsApply();
+    const bool takeDefaultsBranch = implicitNullInit && (structDefaultsApply() || type == closureStructType());
     if (statement->getValue() && !takeDefaultsBranch) {
         if (type->isArrayTy()) {
             if (auto arrayLit = std::dynamic_pointer_cast<FixedArrayExpression>(statement->getValue())) {
@@ -706,6 +723,14 @@ llvm::Value* IRGenerator::assignVariable(
         } else {
             llvm::Value* initValue = codegen(statement->getValue(), scope);
             if (!initValue) return nullptr; // error already reported
+
+            // `let c: closure(T) => R = f;`: a function name (plain or capturing local function) becomes { code, env }
+            if (type == closureStructType()) {
+                if (auto* fn = llvm::dyn_cast<llvm::Function>(initValue)) {
+                    initValue = makeClosureValue(fn);
+                    if (!initValue) return nullptr;
+                }
+            }
 
             if (initValue->getType() != type && !llvm::isa<llvm::AllocaInst>(initValue)) {
                 initValue = generateCast(initValue, type, isUnsignedSource(statement->getValue()));

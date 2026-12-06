@@ -99,6 +99,17 @@ llvm::Type* IRGenerator::resolveLLVMType(std::shared_ptr<Type> type) {
 
     if (auto funcType = std::dynamic_pointer_cast<FunctionType>(type)) {
         DEBUG_LOG("Resolving function type: " + funcType->toString());
+
+        // closure(T) => R is a two-pointer value { code, env }; the signature lives in the Omni type
+        // (callers look it up through "*<name>" and pass env as the first argument).
+        if (funcType->isClosure) {
+            llvm::StructType* closureTy = llvm::StructType::getTypeByName(context, "omni.closure");
+            if (!closureTy) {
+                closureTy = llvm::StructType::create(context, {llvm::PointerType::get(context, 0),
+                                                               llvm::PointerType::get(context, 0)}, "omni.closure");
+            }
+            return closureTy;
+        }
         
         llvm::Type* returnType = resolveLLVMType(funcType->returnType);
         if (!returnType) {

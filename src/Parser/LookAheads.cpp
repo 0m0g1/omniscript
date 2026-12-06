@@ -15,11 +15,18 @@
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/LibraryPaths.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace Omniscript {
+
+extern std::shared_ptr<FunctionType> g_lambdaExprHint;   // defined in ParseFunctions.cpp
+extern bool g_lambdaExprForm;
 
 // Add these functions to your LookAheads.cpp file
 bool Parser::checkIfLambdaExpression() {
     int i = 0;
+    bool parenForm = false;
 
     // Optional name (for `fn foo(...)` form, currentToken is 'fn')
     if (currentToken.getType() == TokenTypes::Function) {
@@ -28,12 +35,21 @@ bool Parser::checkIfLambdaExpression() {
         i++;
     } else if (currentToken.getType() == TokenTypes::Identifier) {
         i++;
+    } else if (currentToken.getType() == TokenTypes::LeftParen) {
+        // Short lambda `(x: int) => int { ... }`: no `fn`, no name. Only the typed-parameter shape counts, so a
+        // parenthesised expression and a match pattern `(a) => value` are never taken for one.
+        if (inMatchPattern_) return false;
+        const TokenTypes first = lexer.peekToken(1).getType();
+        const bool emptyOrTyped = first == TokenTypes::RightParen ||
+            (first == TokenTypes::Identifier && lexer.peekToken(2).getType() == TokenTypes::Colon);
+        if (!emptyOrTyped) return false;
+        parenForm = true;
     } else {
         return false;
     }
 
-    // Must have '('
-    if (lexer.peekToken(i).getType() != TokenTypes::LeftParen) return false;
+    // Must have '('. In the short form '(' is the current token (peekToken(0) is not it), so scanning starts at 1.
+    if (!parenForm && lexer.peekToken(i).getType() != TokenTypes::LeftParen) return false;
 
     // Find matching ')' — this walks through any nested parens (e.g. `fn(int) => int` as a param type)
     int parenDepth = 1;
@@ -54,6 +70,40 @@ bool Parser::checkIfLambdaExpression() {
         i += 2;
     } else {
         return false;
+    }
+
+    // Short form: the tokens between '=>' and '{' must all be part of a return type. Anything else (an operator,
+    // a literal expression, a ')' that closes an enclosing call, ';') means there is no block body.
+    if (parenForm) {
+      auto scanBlock = [&]() -> bool {
+        int angle = 0, paren = 0, bracket = 0;
+        for (;; i++) {
+            const TokenTypes t = lexer.peekToken(i).getType();
+            switch (t) {
+                case TokenTypes::Identifier: case TokenTypes::Dot: case TokenTypes::Multiply:
+                case TokenTypes::BitwiseAnd: case TokenTypes::QuestionMark: case TokenTypes::IntegerLiteral:
+                case TokenTypes::Function: case TokenTypes::Arrow: case TokenTypes::Colon:
+                    continue;
+                case TokenTypes::Newline: continue;
+                case TokenTypes::LessThan: angle++; continue;
+                case TokenTypes::GreaterThan: if (angle == 0) return false; angle--; continue;
+                case TokenTypes::ShiftRight: if (angle < 2) return false; angle -= 2; continue;
+                case TokenTypes::LeftBracket: bracket++; continue;
+                case TokenTypes::RightBracket: if (bracket == 0) return false; bracket--; continue;
+                case TokenTypes::LeftParen: paren++; continue;
+                case TokenTypes::RightParen: if (paren == 0) return false; paren--; continue;
+                case TokenTypes::Comma: if (angle == 0 && paren == 0) return false; continue;
+                case TokenTypes::LeftBrace: return angle == 0 && paren == 0 && bracket == 0;
+                default: return false;
+            }
+        }
+      };
+      const bool block = scanBlock();
+      g_lambdaExprForm = false;
+      if (block) return true;
+      // No block body. With a declared function type as the target, `(x: int) => x + 1` is an expression lambda.
+      if (g_lambdaExprHint) { g_lambdaExprForm = true; return true; }
+      return false;
     }
 
     // After '=>', scan for '{'. Track nesting of () and [] so that return types like
@@ -162,9 +212,12 @@ int Parser::parseOptionalReturnTypeLookahead(int startIndex) {
 int Parser::parseTypeLookahead(int startIndex) {
     int i = startIndex;
     
-    // Handle function types
-    if (lexer.peekToken(i).getType() == TokenTypes::Function) {
-        i++; // consume 'fn'
+    // Handle function types (`fn(...) => R` and the soft keyword `closure(...) => R`)
+    if (lexer.peekToken(i).getType() == TokenTypes::Function ||
+        (lexer.peekToken(i).getType() == TokenTypes::Identifier &&
+         lexer.peekToken(i).getValue() == "closure" &&
+         lexer.peekToken(i + 1).getType() == TokenTypes::LeftParen)) {
+        i++; // consume 'fn' / 'closure'
         
         // Skip function signature for lookahead
         if (lexer.peekToken(i).getType() == TokenTypes::LeftParen) {

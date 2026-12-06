@@ -18,6 +18,7 @@
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/DynamicLibraryLLVMResolver.h>
 
 #include <algorithm>
+#include <functional>
 #include <cctype>
 #include <filesystem>
 #include <string>
@@ -337,6 +338,14 @@ llvm::Value* IRGenerator::createCall(
         return nullptr;
     }
 
+    // Closures: a nested function that captures variables takes the creator's env as a hidden first argument.
+    if (auto* calleeFn = llvm::dyn_cast<llvm::Function>(funcValue)) {
+        auto ci = closureInfo_.find(calleeFn);
+        if (ci != closureInfo_.end()) {
+            args.insert(args.begin(), ci->second.env);
+        }
+    }
+
     // 3. Validate arguments
     bool isVarArg = funcType->isVarArg();
     size_t fixedParams = funcType->getNumParams();
@@ -348,6 +357,13 @@ llvm::Value* IRGenerator::createCall(
 
     // 4. Cast arguments if needed
     for (size_t i = 0; i < std::min(args.size(), fixedParams); ++i) {
+        // closure(T) => R parameter: a function name (plain fn or capturing local function) becomes { code, env }.
+        if (funcType->getParamType(i) == closureStructType()) {
+            if (auto* argFn = llvm::dyn_cast<llvm::Function>(args[i])) {
+                args[i] = makeClosureValue(argFn);
+                if (!args[i]) return nullptr;
+            }
+        }
         // A struct passed by value that has a destructor must not be copied bit by bit (two owners of one
         // resource). The argument arrives either as the object's address (aggregates evaluate to their
         // address) or as a value loaded from a variable's slot (getVariable loads); both name the source.
@@ -411,6 +427,17 @@ llvm::Value* IRGenerator::createCall(
                 globalVar
             );
         } else if (auto* localVar = llvm::dyn_cast<llvm::AllocaInst>(funcValue)) {
+            if (localVar->getAllocatedType() == closureStructType()) {
+                // closure(T) => R: load { code, env }, call code(env, args...)
+                llvm::Value* pair = Builder->CreateLoad(closureStructType(), localVar, "closure.val");
+                loadedFuncPtr = Builder->CreateExtractValue(pair, {0}, "closure.code");
+                llvm::Value* env = Builder->CreateExtractValue(pair, {1}, "closure.env");
+                std::vector<llvm::Type*> withEnv;
+                withEnv.push_back(llvm::PointerType::getUnqual(Module->getContext()));
+                for (llvm::Type* pt : funcType->params()) withEnv.push_back(pt);
+                funcType = llvm::FunctionType::get(funcType->getReturnType(), withEnv, funcType->isVarArg());
+                args.insert(args.begin(), env);
+            } else
             // Function pointer stored in a local variable
             loadedFuncPtr = Builder->CreateLoad(
                 llvm::PointerType::getUnqual(Module->getContext()), 
@@ -1149,6 +1176,13 @@ llvm::Function* IRGenerator::registerFunction(
     }
 
     DEBUG_LOG("Resolved return type LLVM: " + debugType(returnType));
+
+    if (returnType == closureStructType()) {
+        console.reportError(Console::SEMANTIC_ERROR,
+            "Function '" + name + "' cannot return a closure: a closure points at its creator's stack frame and cannot escape it",
+            FileSpan{});
+        return nullptr;
+    }
     
     llvm::FunctionType* funcType = llvm::FunctionType::get(
         returnType,
@@ -1237,6 +1271,254 @@ llvm::Function* IRGenerator::registerFunction(
 
 DebugTypeHint makeDebugTypeHint(const std::shared_ptr<Type>& type);   // IRGenAssignmentsAndGetters.cpp
 
+// ---------------------------------------------------------------------------------------------------------
+// Closures v1 (capture by reference, no heap).
+// A function declared inside a user function is generated at its creation point (see codegen of
+// FunctionExpression). If its body touches allocas of an enclosing function, it is rebuilt with a hidden
+// first parameter `ptr env`; env points to an array of the captured allocas' addresses, built in the creator.
+// ---------------------------------------------------------------------------------------------------------
+void IRGenerator::generateNestedFunction(const std::shared_ptr<FunctionExpression>& func, SymbolTableType scope) {
+    llvm::Function* llvmFunc = Module->getFunction(func->mangledName);
+    if (currentModule) {
+        if (auto* f2 = currentModule->getFunction(func->mangledName)) llvmFunc = f2;
+    }
+    if (!llvmFunc) {
+        console.reportError(Console::SEMANTIC_ERROR,
+            "Function not found in module during body generation: " + func->mangledName, FileSpan{});
+        return;
+    }
+    if (debugInfo_) debugInfo_->noteFunction(func->mangledName, func->name, func->getSpan());
+
+    generateFunctionBody(func->mangledName, llvmFunc, func->parameters, func->body, scope);
+
+    // generateFunctionBody may have erased/emptied it on an error path
+    llvm::Function* generated = Module->getFunction(func->mangledName);
+    if (currentModule) {
+        if (auto* f2 = currentModule->getFunction(func->mangledName)) generated = f2;
+    }
+    if (!generated || generated->isDeclaration()) return;
+    finishClosure(generated, func->name);
+    auto declared = closureInfo_.find(generated);
+    if (declared != closureInfo_.end()) declared->second.span = func->getSpan();
+}
+
+void IRGenerator::finishClosure(llvm::Function* lambda, const std::string& name) {
+    // 1. Find the captures: allocas / arguments that belong to another function but are used here.
+    std::vector<llvm::Value*> captures;
+    std::unordered_set<llvm::Value*> seen;
+    bool foreignThis = false;
+    for (llvm::BasicBlock& bb : *lambda) {
+        for (llvm::Instruction& inst : bb) {
+            for (llvm::Value* op : inst.operands()) {
+                llvm::Function* owner = nullptr;
+                if (auto* a = llvm::dyn_cast<llvm::AllocaInst>(op)) owner = a->getFunction();
+                else if (auto* arg = llvm::dyn_cast<llvm::Argument>(op)) {
+                    owner = arg->getParent();
+                    if (owner && owner != lambda && arg->getName() == "this") foreignThis = true;
+                }
+                if (owner && owner != lambda && seen.insert(op).second) captures.push_back(op);
+            }
+        }
+    }
+    if (captures.empty()) return;   // captures nothing: stays a plain function
+
+    if (foreignThis) {
+        console.reportError(Console::SEMANTIC_ERROR,
+            "Function '" + name + "' captures 'this' of the enclosing method; closures cannot capture 'this' yet", FileSpan{});
+        return;
+    }
+
+    llvm::Function* creator = Builder->GetInsertBlock() ? Builder->GetInsertBlock()->getParent() : nullptr;
+    if (!creator) {
+        console.reportError(Console::SEMANTIC_ERROR, "Closure '" + name + "' has no enclosing function", FileSpan{});
+        return;
+    }
+
+    llvm::LLVMContext& ctx = *Context;
+    llvm::Type* ptrTy = llvm::PointerType::getUnqual(ctx);
+
+    // 2. New function type: (ptr env, original params...)
+    llvm::FunctionType* oldFT = lambda->getFunctionType();
+    std::vector<llvm::Type*> params;
+    params.push_back(ptrTy);
+    for (llvm::Type* p : oldFT->params()) params.push_back(p);
+    llvm::FunctionType* newFT = llvm::FunctionType::get(oldFT->getReturnType(), params, oldFT->isVarArg());
+
+    const std::string oldName = lambda->getName().str();
+    llvm::Function* nf = llvm::Function::Create(newFT, lambda->getLinkage(), "", lambda->getParent());
+    nf->setCallingConv(lambda->getCallingConv());
+    nf->setAttributes(llvm::AttributeList::get(ctx, lambda->getAttributes().getFnAttrs(),
+                                               lambda->getAttributes().getRetAttrs(),
+                                               llvm::ArrayRef<llvm::AttributeSet>()));
+    if (lambda->hasPersonalityFn()) nf->setPersonalityFn(lambda->getPersonalityFn());
+    if (lambda->hasGC()) nf->setGC(lambda->getGC());
+    if (auto* sp = lambda->getSubprogram()) { nf->setSubprogram(sp); lambda->setSubprogram(nullptr); }
+
+    // 3. Move the body and rewire the arguments
+    nf->splice(nf->begin(), lambda);
+    nf->getArg(0)->setName("env");
+    for (unsigned i = 0; i < lambda->arg_size(); ++i) {
+        llvm::Argument* oa = lambda->getArg(i);
+        llvm::Argument* na = nf->getArg(i + 1);
+        na->setName(oa->getName());
+        oa->replaceAllUsesWith(na);
+    }
+
+    // 4. Uses of the old function: recursive calls inside the body get the env; anything else is an escape.
+    {
+        std::vector<llvm::CallInst*> selfCalls;
+        bool badUse = false;
+        for (llvm::Use& u : lambda->uses()) {
+            auto* ci = llvm::dyn_cast<llvm::CallInst>(u.getUser());
+            if (ci && ci->getCalledOperand() == lambda && ci->getFunction() == nf) selfCalls.push_back(ci);
+            else badUse = true;
+        }
+        for (llvm::CallInst* ci : selfCalls) {
+            std::vector<llvm::Value*> a;
+            a.push_back(nf->getArg(0));
+            for (llvm::Value* v : ci->args()) a.push_back(v);
+            llvm::IRBuilder<> rb(ci);
+            llvm::CallInst* nc = rb.CreateCall(nf, a);
+            nc->setDebugLoc(ci->getDebugLoc());
+            ci->replaceAllUsesWith(nc);
+            ci->eraseFromParent();
+        }
+        if (badUse) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "Closure '" + name + "' cannot escape the function that creates it", FileSpan{});
+        }
+    }
+    lambda->replaceAllUsesWith(llvm::UndefValue::get(lambda->getType()));
+    lambda->eraseFromParent();
+    nf->setName(oldName);
+    // registerFunction put the OLD function into the scope under this name; it was just erased, so a later
+    // use of the name as a value (let g = f; apply(f)) would read a dangling pointer. Point it at the new one.
+    activeScope->set(oldName, nf);
+
+    // 5. Inside the closure: each captured alloca is read from env
+    {
+        llvm::BasicBlock& entry = nf->getEntryBlock();
+        llvm::IRBuilder<> eb(&entry, entry.begin());
+        llvm::ArrayType* envTy = llvm::ArrayType::get(ptrTy, captures.size());
+        for (size_t i = 0; i < captures.size(); ++i) {
+            llvm::Value* slot = eb.CreateConstInBoundsGEP2_32(envTy, nf->getArg(0), 0, static_cast<unsigned>(i));
+            llvm::Value* cap = eb.CreateLoad(ptrTy, slot, "cap." + std::to_string(i));
+            captures[i]->replaceUsesWithIf(cap, [nf, cap](llvm::Use& u) {
+                auto* user = llvm::dyn_cast<llvm::Instruction>(u.getUser());
+                return user && user->getFunction() == nf && user != cap;
+            });
+        }
+    }
+
+    // 6. In the creator: build the env on its stack, holding the addresses of the captured variables
+    llvm::ArrayType* envTy = llvm::ArrayType::get(ptrTy, captures.size());
+    llvm::IRBuilder<> cb(&creator->getEntryBlock(), creator->getEntryBlock().begin());
+    llvm::AllocaInst* env = cb.CreateAlloca(envTy, nullptr, name + ".env");
+    for (size_t i = 0; i < captures.size(); ++i) {
+        llvm::Value* slot = Builder->CreateConstInBoundsGEP2_32(envTy, env, 0, static_cast<unsigned>(i));
+        Builder->CreateStore(captures[i], slot);
+    }
+
+    ClosureInfo info;
+    info.env = env;
+    info.creator = creator;
+    info.name = name;
+    closureInfo_[nf] = info;
+}
+
+llvm::StructType* IRGenerator::closureStructType() {
+    llvm::StructType* t = llvm::StructType::getTypeByName(*Context, "omni.closure");
+    if (!t) {
+        llvm::Type* p = llvm::PointerType::get(*Context, 0);
+        t = llvm::StructType::create(*Context, {p, p}, "omni.closure");
+    }
+    return t;
+}
+
+// (ptr env, params...) => fn(params...): lets a plain function be called through the closure calling convention.
+llvm::Function* IRGenerator::getClosureThunk(llvm::Function* fn) {
+    const std::string name = fn->getName().str() + ".cthunk";
+    if (auto* existing = fn->getParent()->getFunction(name)) return existing;
+
+    std::vector<llvm::Type*> params;
+    params.push_back(llvm::PointerType::get(*Context, 0));
+    for (llvm::Type* p : fn->getFunctionType()->params()) params.push_back(p);
+    llvm::FunctionType* ft = llvm::FunctionType::get(fn->getReturnType(), params, false);
+    llvm::Function* thunk = llvm::Function::Create(ft, llvm::Function::InternalLinkage, name, fn->getParent());
+    thunk->getArg(0)->setName("env");
+
+    llvm::IRBuilder<> tb(*Context);
+    tb.SetInsertPoint(llvm::BasicBlock::Create(*Context, "entry", thunk));
+    std::vector<llvm::Value*> fwd;
+    for (unsigned i = 1; i < thunk->arg_size(); ++i) fwd.push_back(thunk->getArg(i));
+    llvm::CallInst* call = tb.CreateCall(fn, fwd);
+    if (fn->getReturnType()->isVoidTy()) tb.CreateRetVoid(); else tb.CreateRet(call);
+    return thunk;
+}
+
+llvm::Value* IRGenerator::makeClosureValue(llvm::Function* fn) {
+    if (fn->isVarArg()) {
+        console.reportError(Console::SEMANTIC_ERROR,
+            "A variadic function cannot be converted to a closure: '" + fn->getName().str() + "'", FileSpan{});
+        return nullptr;
+    }
+    llvm::Value* code = nullptr;
+    llvm::Value* env = nullptr;
+    auto ci = closureInfo_.find(fn);
+    if (ci != closureInfo_.end()) {          // capturing local function: its own code + the creator's env
+        code = fn;
+        env = ci->second.env;
+    } else {                                  // plain fn: thunk that ignores env
+        code = getClosureThunk(fn);
+        env = llvm::ConstantPointerNull::get(llvm::PointerType::get(*Context, 0));
+    }
+    llvm::Value* v = llvm::UndefValue::get(closureStructType());
+    v = Builder->CreateInsertValue(v, code, {0}, "closure.code");
+    v = Builder->CreateInsertValue(v, env, {1}, "closure");
+    return v;
+}
+
+// Called when the creator's body is complete. A capturing function may be called by name, or converted
+// to a closure(T) => R call argument ({code, env} built right at the call). Anything else lets it escape.
+void IRGenerator::checkClosureEscapes(llvm::Function* creator) {
+    std::function<bool(llvm::Value*)> flowsOnlyToCallArgs = [&](llvm::Value* v) -> bool {
+        for (llvm::Use& u : v->uses()) {
+            llvm::User* user = u.getUser();
+            if (auto* iv = llvm::dyn_cast<llvm::InsertValueInst>(user)) {
+                if (!flowsOnlyToCallArgs(iv)) return false;
+            } else if (llvm::isa<llvm::Constant>(user)) {
+                // IRBuilder folds insertvalue(undef, fn, 0) into a ConstantStruct; follow it to its real users
+                if (!flowsOnlyToCallArgs(user)) return false;
+            } else if (auto* call = llvm::dyn_cast<llvm::CallInst>(user)) {
+                if (call->getCalledOperand() == v) return false;   // a pair is never the callee
+            } else if (auto* st = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                // stored into a closure-typed local (`let c: closure(T) => R = f;`): it stays in the creator's frame
+                auto* dst = llvm::dyn_cast<llvm::AllocaInst>(st->getPointerOperand());
+                if (st->getValueOperand() != v || !dst || dst->getAllocatedType() != closureStructType()) return false;
+            } else {
+                return false;                                       // returned, stored elsewhere, ...
+            }
+        }
+        return true;
+    };
+
+    for (auto it = closureInfo_.begin(); it != closureInfo_.end(); ++it) {
+        if (it->second.creator != creator) continue;
+        llvm::Function* cl = it->first;
+        for (llvm::Use& u : cl->uses()) {
+            auto* ci = llvm::dyn_cast<llvm::CallInst>(u.getUser());
+            if (ci && ci->getCalledOperand() == cl) continue;
+            if (llvm::isa<llvm::InsertValueInst>(u.getUser()) || llvm::isa<llvm::Constant>(u.getUser())) {
+                if (flowsOnlyToCallArgs(u.getUser())) continue;
+            }
+            console.reportError(Console::SEMANTIC_ERROR,
+                "Closure '" + it->second.name + "' captures variables of '" + creator->getName().str() +
+                "' and cannot escape it (returned, stored, or passed as a value)", it->second.span);
+            break;
+        }
+    }
+}
+
 void IRGenerator::generateFunctionBody( 
     const std::string& name,
     llvm::Function* function,
@@ -1248,6 +1530,13 @@ void IRGenerator::generateFunctionBody(
     DEBUG_LOG("Function return type: " + debugType(function->getReturnType()));
 
     auto savedIP = Builder->saveIP();  // Save current insertion point
+
+    // Closures: remember which bodies are in progress (a nested function is generated at its creation point).
+    struct BodyStackGuard {
+        IRGenerator* g;
+        BodyStackGuard(IRGenerator* gen, llvm::Function* fn) : g(gen) { g->bodyStack_.push_back(fn); }
+        ~BodyStackGuard() { g->bodyStack_.pop_back(); }
+    } bodyStackGuard{this, function};
 
     // Debug info (-g): this body's instructions belong to this function's DISubprogram. The location of the
     // function being generated when this one was requested comes back on every exit path.
@@ -1573,7 +1862,61 @@ void IRGenerator::generateFunctionBody(
     popScope();  // Parameters + function body scope
     DEBUG_LOG("Popped function scope");
 
+    checkClosureEscapes(function);   // closures created in this body must only be called, not used as values
+
     Builder->restoreIP(savedIP); 
+
+    // A user-defined main (JIT: "__main"): a throw that nothing caught leaves __omni_err_flag set when it returns.
+    // addMainFunction only covers the generated main, so wrap the user's: the real body is renamed and a function
+    // with the original name calls it, then reports the uncaught exception on stderr and exits non-zero.
+    if ((name == "main" || name == "__main") && !function->empty() && !function->isDeclaration()) {
+        llvm::FunctionType* fnType = function->getFunctionType();
+        const std::string originalName = function->getName().str();
+        const llvm::GlobalValue::LinkageTypes originalLinkage = function->getLinkage();
+        function->setName("__user_" + originalName);
+        function->setLinkage(llvm::Function::InternalLinkage);
+
+        // A void main gets an i32 wrapper (returns 0), so the host can always use the result as the exit code.
+        llvm::FunctionType* wrapperType = fnType->getReturnType()->isVoidTy()
+            ? llvm::FunctionType::get(llvm::Type::getInt32Ty(*Context), fnType->params(), false)
+            : fnType;
+        llvm::Function* wrapper = llvm::Function::Create(wrapperType, originalLinkage, originalName, Module.get());
+        llvm::IRBuilder<> wb(*Context);   // separate builder: the generator's own insertion state stays untouched
+        llvm::BasicBlock* wEntry = llvm::BasicBlock::Create(*Context, "entry", wrapper);
+        wb.SetInsertPoint(wEntry);
+
+        std::vector<llvm::Value*> forwarded;
+        for (auto& a : wrapper->args()) forwarded.push_back(&a);
+        llvm::Value* userResult = wb.CreateCall(function, forwarded);
+
+        llvm::Type* i32 = llvm::Type::getInt32Ty(*Context);
+        llvm::GlobalVariable* flag = errorGlobal("__omni_err_flag", wb.getInt8Ty());
+        llvm::Value* raised = wb.CreateICmpNE(wb.CreateLoad(wb.getInt8Ty(), flag), wb.getInt8(0));
+        llvm::BasicBlock* uncaught = llvm::BasicBlock::Create(*Context, "uncaught", wrapper);
+        llvm::BasicBlock* clean = llvm::BasicBlock::Create(*Context, "clean", wrapper);
+        wb.CreateCondBr(raised, uncaught, clean);
+
+        wb.SetInsertPoint(uncaught);
+        const std::string msg = "error: uncaught exception (a throw had no matching catch)\n";
+        llvm::Value* text = wb.CreateGlobalString(msg, "uncaught.msg");
+        llvm::FunctionCallee writeFn = Module->getOrInsertFunction(
+            configs.resolveTargetOS() == TargetOS::Windows ? "_write" : "write",
+            llvm::FunctionType::get(i32, {i32, llvm::PointerType::getUnqual(*Context), i32}, false));
+        wb.CreateCall(writeFn, {wb.getInt32(2), text, wb.getInt32(static_cast<uint32_t>(msg.size()))});
+        if (wrapperType->getReturnType()->isIntegerTy(32)) {
+            wb.CreateRet(wb.getInt32(1));
+        } else {
+            // Other return types have no exit code to return: leave through exit(1) so the status is still non-zero.
+            llvm::FunctionCallee exitFn = Module->getOrInsertFunction(
+                "exit", llvm::FunctionType::get(llvm::Type::getVoidTy(*Context), {i32}, false));
+            wb.CreateCall(exitFn, {wb.getInt32(1)});
+            wb.CreateUnreachable();
+        }
+
+        wb.SetInsertPoint(clean);
+        if (fnType->getReturnType()->isVoidTy()) wb.CreateRet(wb.getInt32(0));
+        else wb.CreateRet(userResult);
+    }
 }
 
 } // namespace Omniscript

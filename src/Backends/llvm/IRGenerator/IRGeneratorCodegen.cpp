@@ -912,7 +912,16 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
             scope,
             func->isVarArg
         );
-        userDefinedFunctions.push_back(func);
+        // A function declared inside a user function body is generated right here, while the creator's
+        // variables are in scope, so it can capture them (closures). File-level functions stay deferred.
+        const bool insideUserBody = !bodyStack_.empty() && Builder->GetInsertBlock() &&
+                                    bodyStack_.back()->getName() != "__top_level__" &&
+                                    !func->isVarArg;
+        if (insideUserBody) {
+            generateNestedFunction(func, scope);
+        } else {
+            userDefinedFunctions.push_back(func);
+        }
     }
 
     if (auto ret = std::dynamic_pointer_cast<ReturnExpression>(value)) {
@@ -1675,10 +1684,25 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
             fmt += "%g";
             fmtArgs.push_back(Builder->CreateFPCast(v, f64Ty));
         } else if (t->isPointerTy()) {
-            auto et = part.expr->getType();
-            auto pointee = (et && et->isPointer()) ? et->getPointeeType() : nullptr;
-            if (pointee && (pointee->isChar(8) || pointee->isString(8))) {
-                // char*: never hand NULL to %s
+            // Same notion of "string-like" as the ==/!= code: unwrap `String?`, then accept a String/Utf8
+            // value, or a pointer to char / String / Utf8 (a string literal is `* String`; isString(8) alone
+            // does not cover plain Kind::String, which made `${who}` fall through to %p and print an address).
+            std::shared_ptr<Type> et = part.expr->getType();
+            if (et && et->isNullable()) {
+                if (auto n = std::dynamic_pointer_cast<NullableType>(et)) et = n->innerType;
+            }
+            bool isText = false;
+            if (et) {
+                if (et->isPointer()) {
+                    auto p = et->getPointeeType();
+                    isText = p && (p->isChar(8) || p->isString(8) ||
+                                   p->getKind() == Kind::String || p->getKind() == Kind::Utf8);
+                } else {
+                    isText = et->getKind() == Kind::String || et->getKind() == Kind::Utf8;
+                }
+            }
+            if (isText) {
+                // text: never hand NULL to %s
                 llvm::Value* isNull = Builder->CreateICmpEQ(v, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(t)));
                 fmt += "%s";
                 fmtArgs.push_back(Builder->CreateSelect(isNull,

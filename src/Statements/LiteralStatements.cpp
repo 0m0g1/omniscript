@@ -492,6 +492,7 @@ std::shared_ptr<Literal> IntegerLiteral::castTo(std::shared_ptr<Type> targetType
     case Kind::Int64: {
         auto val = std::make_shared<IntegerLiteral>(static_cast<int64_t>(value));
         val->setType(targetType);
+        val->setSpan(this->getSpan());
         return val;
     }
 
@@ -536,6 +537,7 @@ std::shared_ptr<Literal> IntegerLiteral::castTo(std::shared_ptr<Type> targetType
         if (targetType->isInteger()) {
             auto val = std::make_shared<IntegerLiteral>(static_cast<int64_t>(value));
             val->setType(targetType);
+            val->setSpan(this->getSpan());
             return val;
         }
         std::string suggestion = Console::formatString(
@@ -699,6 +701,7 @@ std::shared_ptr<Literal> FloatLiteral::castTo(std::shared_ptr<Type> targetType) 
     case Kind::Int64: {
         auto val = std::make_shared<IntegerLiteral>(static_cast<int64_t>(value));
         val->setType(targetType);
+        val->setSpan(this->getSpan());
         return val;
     }
 
@@ -819,7 +822,7 @@ std::shared_ptr<Literal> BoolLiteral::castTo(std::shared_ptr<Type> targetType) c
     case Kind::Int16:
     case Kind::Int32:
     case Kind::Int64:
-        return std::make_shared<IntegerLiteral>(value ? 1 : 0);
+        { auto bl = std::make_shared<IntegerLiteral>(value ? 1 : 0); bl->setSpan(this->getSpan()); return bl; }
     case Kind::Half: {
         auto lit = std::make_shared<FloatLiteral>(static_cast<_Float16>(value ? 1.0f : 0.0f));
         lit->isFloat16 = true;
@@ -965,6 +968,7 @@ std::shared_ptr<Literal> CharacterLiteral::castTo(std::shared_ptr<Type> targetTy
     case Kind::Int64: {
         auto val = std::make_shared<IntegerLiteral>(static_cast<int64_t>(value));
         val->setType(targetType);
+        val->setSpan(this->getSpan());
         result = val;
         break;
     }

@@ -31,7 +31,9 @@ bool Type::isString(int bitwidth) const {
         return kind == Kind::String || kind == Kind::Utf8 || kind == Kind::Utf16 || kind == Kind::Utf32;
     }
     switch (bitwidth) {
-        case 8: return kind == Kind::Utf8;
+        // Plain `String` is 8-bit text too (its literals are UTF-8). Without it, a `* String` pointee failed every
+        // `isString(8)` check: `${who}` printed an address and `"x" + who` said "Cannot use a string literal as '* String'".
+        case 8: return kind == Kind::String || kind == Kind::Utf8;
         case 16: return kind == Kind::Utf16;
         case 32: return kind == Kind::Utf32;
         default: return kind == Kind::String;

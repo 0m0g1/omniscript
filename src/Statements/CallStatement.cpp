@@ -71,6 +71,15 @@ std::string canonicalTypeSpelling(const std::string& s) {
 
 // Type::isSameOrCastableTo, plus: two alias spellings of the same type are the same type.
 bool isSameOrCastableToAliased(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    // fn(T) => R converts to closure(T) => R; the reverse never does. Same-flavour pairs fall through.
+    if (from && to) {
+        auto ff = std::dynamic_pointer_cast<FunctionType>(from);
+        auto tf = std::dynamic_pointer_cast<FunctionType>(to);
+        if (ff && tf && ff->isClosure != tf->isClosure) {
+            if (ff->isClosure) return false;
+            return ff->isCompatibleWith(tf);
+        }
+    }
     if (Type::isSameOrCastableTo(from, to)) return true;
     if (!from || !to) return false;
     return canonicalTypeSpelling(from->toString()) == canonicalTypeSpelling(to->toString());
@@ -1028,6 +1037,9 @@ std::shared_ptr<Expression> Call::findCallable(const std::string& contextualName
         if (canon != callee) candidates.push_back(canon);
         const size_t dot = callee.rfind('.');
         if (dot != std::string::npos) candidates.push_back(callee.substr(dot + 1));
+        // The name itself: a same-named module alias (`module Thread = import "Thread.os"`) shadows the struct
+        // `Thread`, which CreateModule keeps under "__struct__Thread"; the loop below looks there.
+        candidates.push_back(callee);
         {
             auto t = scope->getType(callee);
             DEBUG_LOG("[Call] Constructor fallback for '" + callee + "': getType=" +
@@ -1109,6 +1121,12 @@ std::shared_ptr<Expression> Call::resolveOverload(
         }
         if (!anyNamed) {
             auto evaluated = evaluateArguments(scope);
+            if (evaluated.size() != args.size()) {
+                // An argument failed to evaluate and already reported its error. Trying each overload below
+                // would express (and report) the same argument again, so stop here.
+                DEBUG_LOG("[Call] Argument evaluation failed while ranking overloads.");
+                return nullptr;
+            }
             if (evaluated.size() == args.size()) {
                 auto isExact = [&](const std::shared_ptr<Expression>& o) {
                     auto fe = std::dynamic_pointer_cast<FunctionExpression>(o);
@@ -1176,7 +1194,26 @@ std::shared_ptr<Expression> Call::resolveOverload(
                 std::vector<Ranked> ranked;
                 ranked.reserve(ordered.size());
                 for (const auto& o : ordered) {
-                    const int tier = isExact(o) ? 0 : (isCompatible(o) ? 1 : 2);
+                    int tier = isExact(o) ? 0 : (isCompatible(o) ? 1 : 2);
+                    // A string literal given to a pointer-to-class parameter (`Str.String*`) is tried last: coercing
+                    // retypes the shared literal node, and the failed attempt is reported as a hard error even
+                    // though a `char*` overload would have matched.
+                    if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(o)) {
+                        std::vector<std::shared_ptr<FunctionInputExpression>> ps;
+                        for (const auto& p : fe->getParameters()) {
+                            if (auto c = std::dynamic_pointer_cast<FunctionInputExpression>(p)) ps.push_back(c);
+                        }
+                        for (size_t i = 0; i < args.size() && i < ps.size(); ++i) {
+                            if (!std::dynamic_pointer_cast<StringLiteral>(args[i])) continue;
+                            auto pt = ps[i]->getType();
+                            auto pointee = (pt && pt->isPointer()) ? pt->getPointeeType() : nullptr;
+                            if (pointee && !(pointee->isChar(8) || pointee->isString(8) ||
+                                             pointee->getKind() == Kind::UInt8 || pointee->getKind() == Kind::Int8)) {
+                                tier = 3;
+                                break;
+                            }
+                        }
+                    }
                     bool own = false;
                     if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(o)) {
                         const std::string candModule = modulePrefix(fe->name);

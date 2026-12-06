@@ -72,12 +72,37 @@ std::shared_ptr<Statement> Parser::parseBlock() {
         return true;
     };
 
+    // After a statement failed with a reported error, skip the rest of it so its leftovers are not parsed as new
+    // statements. Without this, one mistake gave a chain of errors, and a '}' belonging to the broken statement
+    // closed THIS block early, which spilled the rest of the body out to the enclosing level.
+    // Stops after the next newline or ';' outside braces. A '}' at depth 0 closes this block: it is left for the
+    // caller's loop. A token is consumed on every pass except that '}' case, so the loop cannot spin.
+    auto skipBrokenStatement = [&]() {
+        int depth = 0;
+        while (currentToken.getType() != TokenTypes::EOI) {
+            const TokenTypes t = currentToken.getType();
+            if (t == TokenTypes::RightBrace && depth == 0) break;
+            if ((t == TokenTypes::Newline || t == TokenTypes::Semicolon) && depth == 0) { eat(t); break; }
+            if (t == TokenTypes::LeftBrace) ++depth;
+            else if (t == TokenTypes::RightBrace) --depth;
+            eat(t);
+        }
+    };
+
     if (currentToken.getType() == TokenTypes::LeftBrace) {
         eat(TokenTypes::LeftBrace);
         while (currentToken.getType() != TokenTypes::RightBrace &&
                currentToken.getType() != TokenTypes::EOI) {
             if (!spliceIncludeInto(statements)) {
-                pushIfValid(parseStatement());
+                // parseStatement() also returns nullptr for harmless things (a blank line), so a failure is
+                // recognised by the error count rising, not by the null result.
+                const int errorsBefore = console.getErrorCount();
+                auto stmt = parseStatement();
+                if (!stmt && console.getErrorCount() > errorsBefore) {
+                    skipBrokenStatement();
+                } else {
+                    pushIfValid(std::move(stmt));
+                }
             }
         }
         // Do not consume a trailing ';' here: it belongs to the enclosing statement

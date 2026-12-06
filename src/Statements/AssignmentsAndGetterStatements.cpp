@@ -63,10 +63,87 @@ void warnIfNarrowing(const std::shared_ptr<Statement>& value, const std::shared_
     const int fi = integerBitsOf(from), ti = integerBitsOf(to);
     const int ff = floatBitsOf(from), tf = floatBitsOf(to);
     const bool narrowing = (fi && ti && fi > ti) || (ff && tf && ff > tf) || (ff && ti);
-    if (!narrowing) return;
+    if (!narrowing) {
+        // Same width, different signedness (`let i: int = u;` with u: u32): no bits are lost but the value changes
+        // for anything above the signed maximum (4000000000 becomes -294967296).
+        auto isUnsignedKind = [](const std::shared_ptr<Type>& t) {
+            switch (t->getKind()) {
+                case Kind::UInt8: case Kind::UInt16: case Kind::UInt32: case Kind::UInt64: return true;
+                default: return false;
+            }
+        };
+        if (fi && ti && fi == ti && isUnsignedKind(from) != isUnsignedKind(to)) {
+            console.reportWarning(
+                "Implicit conversion of '" + name + "' from '" + from->toString() + "' to '" + to->toString() +
+                "' changes the sign and may change the value; write `as " + to->toString() + "` if this is intended",
+                span);
+        }
+        return;
+    }
     console.reportWarning(
         "Implicit narrowing of '" + name + "' from '" + from->toString() + "' to '" + to->toString() +
         "' may lose data; write `as " + to->toString() + "` if this is intended",
+        span);
+}
+
+// ---- constant expressions that wrap in the declared type ----------------------------------------------
+// `let f: i8 = 100 + 100;` has no literal to warn about, but the folded value 200 does not fit in 'Int8'.
+// Only + - * & | ^ << over integer literals (and a unary minus) are folded; anything else is left alone.
+bool foldIntegerConstant(const std::shared_ptr<Statement>& s, int64_t& out, int depth = 0) {
+    if (!s || depth > 16) return false;
+    if (auto lit = std::dynamic_pointer_cast<IntegerLiteral>(s)) {
+        out = static_cast<int64_t>(lit->value);
+        return true;
+    }
+    if (auto un = std::dynamic_pointer_cast<ASTUnaryExpression>(s)) {
+        int64_t v = 0;
+        if (un->getPosition() == ASTUnaryExpression::Position::Prefix &&
+            un->getOperator().getType() == TokenTypes::Minus && foldIntegerConstant(un->getOperand(), v, depth + 1)) {
+            out = -v;
+            return true;
+        }
+        return false;
+    }
+    if (auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(s)) {
+        int64_t a = 0, b = 0;
+        if (!foldIntegerConstant(bin->getLeft(), a, depth + 1) || !foldIntegerConstant(bin->getRight(), b, depth + 1)) return false;
+        switch (bin->getOperator().getType()) {
+            case TokenTypes::Plus:       out = a + b; return true;
+            case TokenTypes::Minus:      out = a - b; return true;
+            case TokenTypes::Multiply:   out = a * b; return true;
+            case TokenTypes::BitwiseAnd: out = a & b; return true;
+            case TokenTypes::BitwiseOr:  out = a | b; return true;
+            case TokenTypes::BitwiseXor: out = a ^ b; return true;
+            case TokenTypes::ShiftLeft:
+                if (b < 0 || b > 62) return false;
+                out = static_cast<int64_t>(static_cast<uint64_t>(a) << b);
+                return true;
+            default: return false;
+        }
+    }
+    return false;
+}
+
+void warnIfConstantWraps(const std::shared_ptr<Statement>& value, const std::shared_ptr<Type>& to, const FileSpan& span) {
+    if (!value || !to || !to->isInteger()) return;
+    if (std::dynamic_pointer_cast<Literal>(value)) return;   // a plain literal has its own warning
+    const int bits = integerBitsOf(to);
+    if (bits == 0 || bits >= 64) return;
+    int64_t v = 0;
+    if (!foldIntegerConstant(value, v)) return;
+    bool isUnsigned = false;
+    switch (to->getKind()) {
+        case Kind::UInt8: case Kind::UInt16: case Kind::UInt32: case Kind::UInt64: isUnsigned = true; break;
+        default: break;
+    }
+    const int64_t lo = isUnsigned ? 0 : -(int64_t(1) << (bits - 1));
+    const int64_t hi = isUnsigned ? (int64_t(1) << bits) - 1 : (int64_t(1) << (bits - 1)) - 1;
+    if (v >= lo && v <= hi) return;
+    int64_t wrapped = v & ((int64_t(1) << bits) - 1);
+    if (!isUnsigned && wrapped > hi) wrapped -= (int64_t(1) << bits);
+    console.reportWarning(
+        "Constant expression evaluates to " + std::to_string(v) + ", which does not fit in '" + to->toString() +
+        "' (range " + std::to_string(lo) + " to " + std::to_string(hi) + "); it wraps to " + std::to_string(wrapped),
         span);
 }
 
@@ -102,6 +179,17 @@ std::string declaredLaterSuggestion(const std::string& name, const DeclarationSi
            "2. Variables must be declared before they are used";
 }
 } // namespace
+
+// (scope, name) -> the statement that declared it (see AssignVariable::express). Parameters are recorded with
+// parameterMarker() by FunctionDeclaration, so `let n` over a parameter `n` is reported as a redeclaration.
+static std::unordered_map<const void*, std::unordered_map<std::string, const void*>>& declaredByMap() {
+    static std::unordered_map<const void*, std::unordered_map<std::string, const void*>> m;
+    return m;
+}
+static const void* parameterMarker() { static const char marker = 0; return &marker; }
+void noteParameterDeclaration(const void* scope, const std::string& name) {
+    declaredByMap()[scope][name] = parameterMarker();
+}
 
 // Called by the parser for every variable/constant declaration it parses.
 void noteVariableDeclaration(const std::string& name, const FileSpan& at) {
@@ -450,7 +538,8 @@ void rebindUserTypeName(const std::shared_ptr<Type>& type, const SymbolTableType
 // Returns nullptr when this does not apply (not a struct, struct with a constructor, class, unresolved
 // name); the caller then keeps the old zero-initialised behaviour.
 static std::shared_ptr<Expression> buildDefaultStructInstance(
-    const std::shared_ptr<Type>& type, const std::string& variable, SymbolTableType scope) {
+    const std::shared_ptr<Type>& type, const std::string& variable, SymbolTableType scope,
+    const FileSpan& at = FileSpan()) {
     if (!type || type->isPointer() || type->isNullable() || type->isFunction()) return nullptr;
 
     auto udt = std::dynamic_pointer_cast<UserDefinedType>(type);
@@ -484,7 +573,10 @@ static std::shared_ptr<Expression> buildDefaultStructInstance(
     // Same route as ObjectConstructorStatement::express with no arguments: a Call with no arguments
     // yields a CallExpression whose members carry every field's default value.
     std::vector<std::shared_ptr<Statement>> noArgs;
-    auto call = std::dynamic_pointer_cast<CallExpression>(std::make_shared<Call>(typeName, noArgs)->express(scope));
+    // The call is generated, so give it the declaration's position: an error from it then points at the `let`.
+    auto generatedCall = std::make_shared<Call>(typeName, noArgs);
+    generatedCall->setSpan(at);
+    auto call = std::dynamic_pointer_cast<CallExpression>(generatedCall->express(scope));
     if (!call) {
         DEBUG_LOG("[Assign] '" + variable + "': could not build default instance of '" + typeName + "'.");
         return nullptr;
@@ -574,6 +666,27 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
         }
     };
 
+    // Declaring a name that THIS scope already holds, from a different `let`/`const`, is an error (shadowing in an
+    // inner scope stays legal: only the current scope's own table is looked at). Each declaration records itself per
+    // (scope, name); the same statement expressed again in the same scope (re-expression) is not a redeclaration, and
+    // a name with no recorded declaring statement (a parameter, a library symbol) is left alone.
+    if (!isReassign && !isGlobal && !isExtern) {
+        auto& byName = declaredByMap()[static_cast<const void*>(scope.get())];
+        auto previous = byName.find(variable);
+        if (previous != byName.end() && previous->second != static_cast<const void*>(this) &&
+            scope->getLocalSymbol(variable)) {
+            const bool isParameter = previous->second == parameterMarker();
+            console.reportError(Console::TYPE_ERROR,
+                                "Variable '" + variable + "' is already declared in this scope" +
+                                    (isParameter ? " (as a parameter)" : ""),
+                                "To resolve this:\n1. Use a different name\n2. Assign to the existing variable without 'let'\n"
+                                "3. Put the new declaration in its own block { }",
+                                getSpan());
+            return nullptr;
+        }
+        byName[variable] = static_cast<const void*>(this);
+    }
+
     if (isReassign && !scope->exists(variable)) {
         if (const DeclarationSite* later = declaredAfter(variable, getSpan())) {
             console.reportError(Console::TYPE_ERROR, declaredLaterMessage(variable, *later),
@@ -623,11 +736,17 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             // every field). TODO: test the literal's class instead of its printed name.
             bool implicitStructDefault = false;
             if (value->toString() == "NullLiteralStatement" && !isGlobal && !isExtern && !isReassign) {
-                result = buildDefaultStructInstance(type, variable, scope);
+                result = buildDefaultStructInstance(type, variable, scope, getSpan());
                 implicitStructDefault = (result != nullptr);
             }
+            const int errorsBeforeValue = console.getErrorCount();
             if (!implicitStructDefault) {
                 result = value->express(scope);
+            }
+            // If expressing the initializer already reported an error, a second generic one is a cascade.
+            if (!result && console.getErrorCount() > errorsBeforeValue) {
+                declareAfterFailure();
+                return nullptr;
             }
             if (!result) {
                 std::string suggestion = "To resolve this:\n"
@@ -686,7 +805,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             // `let x: T;`): same rule as above, a plain local struct starts from its field defaults and
             // everything else is zero-initialised.
             if (!isGlobal && !isExtern && !isReassign) {
-                result = buildDefaultStructInstance(type, variable, scope);
+                result = buildDefaultStructInstance(type, variable, scope, getSpan());
             }
             if (!result) {
                 result = std::make_shared<NullExpression>(type);
@@ -711,7 +830,11 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
                 }
             }
         }
+        const int errorsBeforeInferred = console.getErrorCount();
         result = value->express(scope);
+        if (!result && console.getErrorCount() > errorsBeforeInferred) {
+            return nullptr;
+        }
         if (!result) {
             console.reportError(
                 Console::TYPE_ERROR,
@@ -801,6 +924,9 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     // arithmetic wrapped silently, or an Int32 operand was rejected as "not compatible with UInt8".
     // Wrap the initializer in a cast to the declared scalar type so the variable carries the declared type.
     // Module-level variables keep their own path below (the IR generator converts constant initializers).
+    if (type && !isReassign && !isExtern && value) {
+        warnIfConstantWraps(value, type, getSpan());
+    }
     if (type && !isReassign && !isGlobal && !isConstant && !isExtern && result && result->getType() &&
         (type->isInteger() || type->isFloat())) {
         warnIfNarrowing(value, naturalTypeOf(result), type, variable, getSpan());
@@ -877,6 +1003,18 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
                 scope->setVariable(variable, assignment);
             }
             if (!irName.empty()) scope->setIrName(variable, irName);
+        }
+    }
+    // `let c: closure(int) => int = f;`: the initializer is a plain function type, but the variable holds a
+    // { code, env } pair. Keep the declared closure type on the node and in the scope (so `let d = c;` and
+    // `c(x)` see a closure), exactly like the declared-string-global case above.
+    if (type && !isReassign && !isExtern && !isGlobal) {
+        if (auto declaredFn = std::dynamic_pointer_cast<FunctionType>(type)) {
+            if (declaredFn->isClosure) {
+                assignment->type = type;
+                if (isConstant) scope->setConstant(variable, assignment);
+                else scope->setVariable(variable, assignment);
+            }
         }
     }
     assignment->isStatic = isStatic;
