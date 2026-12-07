@@ -520,6 +520,19 @@ llvm::Value* IRGenerator::generateCast(llvm::Value* src, llvm::Type* destType, b
         }
     }
 
+    // A closure ({ code, env }) cannot become a plain fn pointer. generateCast has no source span, so the message
+    // names the cause; the call that passed the closure is reported right after it with its span.
+    if (srcType->isStructTy() && destType->isPointerTy()) {
+        auto* srcStruct = llvm::cast<llvm::StructType>(srcType);
+        if (srcStruct->hasName() && srcStruct->getName().str().rfind("omni.closure", 0) == 0) {
+            console.reportError(Console::TYPE_ERROR,
+                "A closure cannot be converted to a plain function type (fn): it carries captured variables a plain fn "
+                "pointer cannot hold. Declare the parameter as 'closure(...) => ...', or pass a plain function.",
+                FileSpan{});
+            return nullptr;
+        }
+    }
+
     console.reportError(Console::TYPE_ERROR, "Unsupported cast from '" + debugType(srcType) + "' to '" + debugType(destType) + "'", FileSpan{});
     return nullptr;
 }

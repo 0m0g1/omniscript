@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <variant>
 #include <functional>
+#include <algorithm>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/NewStatement.h>
 #include <omniscript/Statements/AccessStatements.h>
@@ -71,6 +72,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
 
     eat(TokenTypes::Identifier);   // 'match'
     eat(TokenTypes::LeftParen, "Expected '(' after 'match'.");
+    const Token discTok = currentToken;   // first token of the matched value, for the error caret
     auto disc = parseExpression();
     if (!disc) {
         console.reportError(Console::SYNTAX_ERROR, "Failed to parse match expression",
@@ -81,12 +83,28 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
     while (currentToken.getType() == TokenTypes::Newline) eat(TokenTypes::Newline);
     eat(TokenTypes::LeftBrace, "Expected '{' to open the match body.");
 
+    // After an error inside the body: skip to the closing '}' (we are inside the body, depth 1) so the leftover tokens
+    // do not cascade into more parse errors, and hand back the value as a placeholder. Any parse error stops
+    // compilation, so the placeholder is never generated.
+    auto recoverFromBadMatch = [&]() -> std::shared_ptr<Statement> {
+        int depth = 1;
+        while (depth > 0 && currentToken.getType() != TokenTypes::EOI) {
+            if (currentToken.getType() == TokenTypes::LeftBrace) depth++;
+            else if (currentToken.getType() == TokenTypes::RightBrace) depth--;
+            eat(currentToken.getType());
+        }
+        return disc;
+    };
+    const FileSpan discSpan(discTok.getLine(), discTok.getColumn(), discTok.getLine(),
+                            discTok.getColumn() + static_cast<int>(std::max<size_t>(1, discTok.getValue().size())),
+                            discTok.getFilePath());
+
     if (!std::dynamic_pointer_cast<GetVariable>(disc) && !std::dynamic_pointer_cast<MemberAccess>(disc)) {
         console.reportError(Console::SYNTAX_ERROR,
             "The value of a match expression must be a variable or a field",
             "To resolve this:\n1. Store the value first: let v = f(x); then match (v) { ... }\n"
-            "2. A match expression re-reads its value in every arm test, so a call would run more than once", span);
-        return nullptr;
+            "2. A match expression re-reads its value in every arm test, so a call would run more than once", discSpan);
+        return recoverFromBadMatch();
     }
 
     auto skipBlank = [&]() {
@@ -110,7 +128,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
             console.reportError(Console::SYNTAX_ERROR,
                 "This match arm can never run: it follows the default arm '_'",
                 "To resolve this:\n1. Put '_ => ...' last", errorSpanAtCurrentToken());
-            return nullptr;
+            return recoverFromBadMatch();
         }
 
         std::shared_ptr<Statement> cond;
@@ -128,7 +146,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
                     console.reportError(Console::SYNTAX_ERROR, "Failed to parse a match pattern",
                         "To resolve this:\n1. Write: 1 => ..., 2, 3 => ..., 4...9 => ..., _ => ...",
                         errorSpanAtCurrentToken());
-                    return nullptr;
+                    return recoverFromBadMatch();
                 }
                 if (currentToken.getType() == TokenTypes::Ellipsis) {
                     const bool exclusive = (currentToken.getValue() == "..<");
@@ -139,7 +157,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
                     if (!hi) {
                         console.reportError(Console::SYNTAX_ERROR, "Failed to parse the end of a match range pattern",
                             "To resolve this:\n1. Write: 1...5 => ... or 1..<5 => ...", errorSpanAtCurrentToken());
-                        return nullptr;
+                        return recoverFromBadMatch();
                     }
                     auto geLo = std::make_shared<ASTBinaryExpression>(disc, TokenTypes::GreaterEqual, lo);
                     auto leHi = std::make_shared<ASTBinaryExpression>(
@@ -162,7 +180,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
         if (isDefault && cond) {
             console.reportError(Console::SYNTAX_ERROR, "'_' cannot be combined with other patterns in one arm",
                 "To resolve this:\n1. Give '_' its own arm, last", span);
-            return nullptr;
+            return recoverFromBadMatch();
         }
 
         eat(TokenTypes::Arrow, "Expected '=>' after the match pattern.");
@@ -172,7 +190,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
         if (!value) {
             console.reportError(Console::SYNTAX_ERROR, "Expected a value after '=>' in a match expression",
                 "To resolve this:\n1. Write: pattern => value", errorSpanAtCurrentToken());
-            return nullptr;
+            return recoverFromBadMatch();
         }
         if (isDefault) defaultValue = value;
         else arms.emplace_back(cond, value);
@@ -183,7 +201,7 @@ std::shared_ptr<Statement> Parser::parseMatchExpression() {
     if (!defaultValue) {
         console.reportError(Console::SYNTAX_ERROR, "A match expression needs a default arm",
             "To resolve this:\n1. Add a last arm: _ => value", span);
-        return nullptr;
+        return disc;
     }
 
     std::shared_ptr<Statement> result = defaultValue;

@@ -1,7 +1,7 @@
 <!-- OMNISCRIPT_SYNTAX_GUIDE.md -->
 # OmniScript syntax guide (v0, compact; language still evolving, not stable)
 
-Status: compiler patches 1-22 verified; patch 23 (BUG-011) verified by probe (`let a: A; let b: B;` both keep field defaults). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Everything here needs an engine rebuilt with the latest patches.
+Status: compiler patches 1-22 verified; patch 23 (BUG-011) verified by probe (`let a: A; let b: B;` both keep field defaults). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1`: 47 of 47 probes behave as expected (closures, lambdas, match, escape errors, known-limitation probes) [test]. Everything here needs an engine rebuilt with the latest patches.
 
 ## 0. What OmniScript is
 
@@ -13,7 +13,7 @@ One language, one toolchain, from a script to bare metal:
 - **Single language**: tools, tests, build steps and helper scripts are plain `.os` files run by the JIT, separately from the main project. No `.py`, `.ps1` or Makefile layer.
 - **Speed** [test: machine/date [?: not recorded here]]: geomean slowdown vs C on the published suite is 1.20x (JIT) and 1.23x (AOT). Same suite: Rust 1.31x, Go 1.28x, Java 1.16x, .NET 1.18x, Node 1.85x. JIT beats AOT on 5 of 6 benchmarks. Competitive with Java/.NET on this suite, faster than Rust/Go on this suite. Weak case: `fib` (call-heavy recursion) at about 2.2-2.45x C. `trees` is allocation-dominated and skews the geomean (Java 0.14x C, Go 0.39x C; likely bump-style allocation vs C malloc/free [?]). Harness: `docs/examples/bench/`, run `run_bench.ps1` (§12). Result CSV paths: [?: not recorded here].
 - **Showcase** [author]: grep clone; a browser that renders the godotengine.org homepage and runs some JS and extensive CSS through the CSS-based UI library; emulators (GB, GBC, GBA, PS1; N64 in progress); a UEFI "OS" with mouse, GUI, terminal, text editor, file explorer and window management (kernel work in progress).
-  - Provenance: only the Game Boy core is reproduced and documented (§15). Everything else above is author-reported [?: provenance not recorded]. Closures are not implemented (§6), so no showcase project can use them. Inheritance (BUG-010) and virtual dispatch are not built, so none can rely on them; how each project avoids them is [?: probe `grep -nE "closure\(|virtual|override|class .* : "` over the project]. The GB core (§15) uses structs and methods only.
+  - Provenance: only the Game Boy core is reproduced and documented (§15). Everything else above is author-reported [?: provenance not recorded]. Closures exist but are new (§6), so no showcase project uses them yet. Inheritance (BUG-010) and virtual dispatch are not built, so none can rely on them; how each project avoids them is [?: probe `grep -nE "closure\(|virtual|override|class .* : "` over the project]. The GB core (§15) uses structs and methods only.
 - Syntax is close to TypeScript with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
 
 Not production-stable: silent narrowing (§4), classes (§7) and several gaps below are open. Windows is the primary tested platform.
@@ -37,7 +37,7 @@ Not production-stable: silent narrowing (§4), classes (§7) and several gaps be
 - Unimplemented features give a compile error, never a silent skip. The author fixes the compiler, not the code: if valid-looking code fails, give a minimal repro and call it a compiler gap rather than contorting the code. Workarounds here are temporary.
 - Tell the user how to run what you wrote (§2), including `--watch` for servers.
 - C libraries: import the C header with `extern "lib.h", "lib.dll" { }`. Hand-write `extern` declarations only when no header exists. Do not retype prototypes from documentation (§11).
-- Closures are not yet implemented (see §6) [author]. Do not emit closure syntax. Nested functions do not capture enclosing locals [test]: pass values as parameters.
+- Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
 
 **Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[bug]` probe-confirmed compiler defect or silent footgun · `[?]` unverified or open · `[untested]` compiled or written but not run.
 
@@ -84,7 +84,7 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - Use string paths. Dotted `import std.console;` means the literal path "std.console". `import "*.h"` alone silently becomes `include`; add `as` or a list to force an import.
 - Inside `module {}` bodies use `module X = import "..."` (plain `import` there: [?]). Members may take `public`/`private`.
 - `M.COUNTER` reads and writes a global, and imported functions see the write [test]. `include` exposes globals/functions unqualified over the same shared globals.
-> **Nested functions do not capture enclosing locals** [test]: `Variable 'base' not found in scope`. Pass values as parameters. Closures (§6, not yet implemented) will fix this.
+> **Nested functions capture enclosing locals by reference** [test] (§6). A capturing function may only be called, or passed to a `closure(T) => R` parameter or stored in a closure local; returning it or storing it elsewhere is a compile error.
 
 ## 4. Types
 
@@ -127,7 +127,7 @@ Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *=
 > **Differs from C:** bitwise operators bind tighter than comparisons (as in Rust): `x & m == 0` is `(x & m) == 0`. Otherwise the same as C.
 
 Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while switch/case/default break continue return`. `return` inside loops works.
-- **Unsupported**: `for (n in list)` (collections) [test], `match` as an expression (statement form only), closures.
+- **Unsupported**: `for (n in list)` (collections) [test]. `match` as an expression works [test, v3a05: `let v = 2; let m = match (v) { 1 => 10, 2 => 20, _ => 0 };` with `a = 9` prints 29]; built in the parser (ParseExpression.cpp): it is lowered to a chain of ternaries (`c1 ? v1 : c2 ? v2 : default`), uses the same patterns as the statement form, and the `_` arm is required: `let m = match (v) { 1 => 10, 2 => 20, _ => 0 };`. The value must be a variable or a field, not a literal or a call: `match (2)` or `match (f(1))` gives one syntax error with the caret on the value and the help text "store the value first" [test, match_expr_err]. A missing `_` arm gives `A match expression needs a default arm` [test, match_expr_err]. [?] Identifier and enum patterns, and match as a call argument or inside a lambda, are not probed.
 - **Range loops** [test]: `for (i in a...b)` is inclusive, `for (i in a..<b)` exclusive; bounds may be expressions; empty ranges, nesting, `break` and `continue` work. Desugared in the parser to a counted `for` with a hidden `__reN` end variable. `0..3` (two dots) is not valid.
 - **`match` (statement form)** [test, probes/match_test.os]:
   ```
@@ -180,11 +180,15 @@ intrinsic fn rsqrt(x: f32) => f32 { }
 - **Overloads** pick by param types: exact (`int`≡`i32`) beats compatible (widening, decay, nullptr, `T` to `T?`) beats coerced. Ties go to the caller's module, then first-registered. A typed variable matches exactly; a bare literal `show(5)` ties `int` and `i64` and picks `int`. Ranking is skipped with named args.
   - **[bug] BUG-012** Return-type-only overloads are accepted: the LAST declared wins and the target type is ignored. Do not write them.
 - Function pointers: pass by name (the target `fn` type picks the overload); call via `arr[i](v)`, `p.fn(v)`, `(*fp)(v)`. Tables work as global, local, struct field and paren form. Module-qualified functions work as values (`apply(M.twice, 4)`). [?] As an HTTP handler (re-run needed) or with an overloaded name: use a local wrapper.
-- **Lambdas** [test]: `let add = function(x: int) => int { return x + 1; };` works and `add(2)` prints 3. The form needs the `function` (or `fn`) keyword, an explicit `=> R` return type and a `{ }` block body. These short forms do NOT exist [test]: `(x: int) => x + 1` is a syntax error (the parser reads `(x` as a parenthesised expression), and `fn(x: int) => x + 1` is read as the function TYPE `fn(x: int) => x` followed by `+ 1` ("The specified type is 'x' but '1' is an integer"). A lambda does not capture enclosing locals [test]: `function(x: int) => int { return x + k; }` with `k` declared outside fails with `runtime error: Variable 'k' not found in scope`. Use parameters until closures (below) are built.
+- **Lambdas** [test]: `let add = function(x: int) => int { return x + 1; };` works and `add(2)` prints 3. The form needs the `function` (or `fn`) keyword, an explicit `=> R` return type and a `{ }` block body. **Short block form** [test]: `let f = (x: int) => int { return x + 1; };` (no keyword, typed or empty parameters, explicit `=> R`, block body) also works, including directly as a call argument: `apply((x: int) => int { return x * 2; }, 4)`. A parenthesised expression such as `(1 + 2) * 3` and a match arm `(1) => ...` are unaffected. **Expression-bodied form** `(x: int) => x + 1` [test]: only in a `let` with a declared `fn(...) => R` or `closure(...) => R` type (`let c: closure(int) => int = (x: int) => x + 1;`, capturing locals works too), because the return type comes from the declared type. Anywhere else, `let f = (x: int) => x + 1;` or as a call argument, it is a syntax error [test, v3b04]: use the block form there. The message is poor and it gives 2 errors (`Expected token type: RightParen, found 'Colon'`, then `Unexpected token 'RightParen'`) instead of one; known cosmetic defect. `fn(x: int) => x + 1` is read as the function TYPE `fn(x: int) => x` followed by `+ 1`. A lambda that uses enclosing locals is a closure (below).
 - Varargs: only `extern "C"`. User-defined variadics are a compile error; pass a `List<T>`.
 - `T&` params: `f(b)` and `f(&b)` both work, writes go through; `T*` params work.
 
-**Closures** [author, in progress]: two callable types. `fn(T) => R` is a single code address (C callbacks, thread entries, HTTP handlers, tables). `closure(T) => R` is `{code, frame pointer}`. A plain `fn` converts to `closure`; the reverse is a compile error. Capture is by value; escaping a closure is a compile error unless heap/arena-allocated. Status: design agreed, implementation in progress, NOT verified. Do not emit closure syntax until this becomes `[test]` (see §1).
+**Closures** [test]: two callable types. `fn(T) => R` is a single code address (C callbacks, thread entries, HTTP handlers, tables). `closure(T) => R` (`closure` is a soft keyword, only before `(` in a type) is a `{code, env}` pair. A plain `fn` converts to `closure`; the reverse is a compile error [test, v2b05]: passing a `closure` to a `fn` parameter reports `A closure cannot be converted to a plain function type (fn)...` first (no `-->` line), followed by 3 follow-on errors (`Argument 0 type mismatch`, `Call to 'useFn(...)' failed` with the `-->` line on the call, and a spurious `Non-void function must return a value`). Read the first one.
+- **Capture**: a nested function that uses enclosing locals captures them **by reference** (no heap). Its hidden first parameter is the environment pointer.
+- **Where a capturing function may go** [test]: it can be called, passed as an argument to a `closure(T) => R` parameter, or stored in a closure local: `let c: closure(int) => int = addk; c(3);`. A plain function can be stored the same way, `c = g;` reassigns, and `apply(c, 3)` passes the local on. Short block lambdas that capture work the same way.
+- **Compile errors**: returning or otherwise escaping a capturing function [test] (`Closure 'addk' captures variables of '...' and cannot escape it`; the error has a `-->` line and underlines the whole nested function declaration [test, v2c07]); a closure type as a struct or class field [test] (`Field 'f' of 'S' cannot have a closure type`: use a plain `fn` field; the error has a `-->` line with the caret under the field name [test, v2c05]; struct fields only, a closure-typed class field has no field span yet and falls back to the class [?]); a closure global (`let g: closure(int) => int = mk;` at top level) gives `Global 'g' cannot hold a closure: a closure points at its creator's stack frame and cannot escape it` [test, v4a01]; a function with a closure return type (`function mk() => closure(int) => int`) gives `Function 'mk()' cannot return a closure: ...` plus a follow-on `Function not found in module during body generation: mk()` [test, v4a02]. The v4a01 error has a `-->` line (the whole `let`); the v4a02 errors have none yet, because `registerFunction` receives no span [test].
+- **Limits** [author]: a method's `this` cannot be captured; a nested function that calls a later-declared sibling may fail (nested functions are generated at their creation point); variadic functions cannot become closures.
 
 ## 7. Structs and classes
 
@@ -405,12 +409,12 @@ Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-007: int literal into `char` keeps only the first UTF-8 byte (undecided).
 - BUG-010: classes do not inherit base members.  BUG-012: return-only overloads accepted.
 
-Unverified: `match` with identifier or enum patterns, `try` inside threads, `throw` across an `extern` callback; HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; nested-function capture (waiting on closures, §6); backtick string type.
+Unverified: `match` with identifier or enum patterns, `try` inside threads, `throw` across an `extern` callback; HTTP handler as `M.handle` (re-run t19c); `static` (K10), virtual dispatch (K12), `= delete` (K13); enforcement of `private`/`const`; plain `import` inside a module body; the leading `<Number extends ...>` form; `match` as an expression with identifier or enum patterns; backtick string type.
 Bare-metal [untested]: `interrupt`/`naked` IR (check with `--emit-ir -O 2`), `isr as u64`, `Serial.os` on QEMU, interrupt/naked on overloads, methods and generics.
 Closed: `--target-os` is listed in `--help` (§2); equivalence with `--target` not probed.
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, smart pointer library types, `for-in` over collections, `match` as an expression, `static`, virtual dispatch, closures. Ranges (`a...b`, `a..<b`) and statement `match` are built (§5). `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads.
+**Not yet built**: traits, smart pointer library types, `for-in` over collections, `static`, virtual dispatch, untyped lambda parameters `(x) => ...`. Ranges (`a...b`, `a..<b`) and statement `match` are built (§5); `match` as an expression works for variable and field values with literal and range patterns (§5). `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads.
 
 ## 17. Editor tooling (VS Code extension: language server, formatter, debugger)
 

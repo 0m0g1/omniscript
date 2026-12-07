@@ -97,6 +97,33 @@ bool Console::isDebugging() const {
     return debugEnabled; 
 }
 
+bool Console::openDebugLog(const std::string& path, std::string& error) {
+    closeDebugLog();
+    debugFileBuffer.assign(1 << 20, 0);   // 1 MB: debug runs write millions of lines
+    debugFile.rdbuf()->pubsetbuf(debugFileBuffer.data(), static_cast<std::streamsize>(debugFileBuffer.size()));
+    debugFile.open(path, std::ios::out | std::ios::trunc | std::ios::binary);
+    if (!debugFile.is_open()) {
+        error = "cannot open the file for writing";
+        debugFile.clear();
+        return false;
+    }
+    debugFilePath = path;
+    debugLinesWritten = 0;
+    return true;
+}
+
+size_t Console::closeDebugLog() {
+    const size_t lines = debugLinesWritten;
+    if (debugFile.is_open()) debugFile.close();
+    debugFile.clear();
+    debugFilePath.clear();
+    return lines;
+}
+
+const std::string& Console::debugLogPath() const { return debugFilePath; }
+
+void Console::setErrorLogPath(const std::string& path) { errorLogPath = path; }
+
 void Console::setColorEnabled(bool enabled) { 
     colorEnabled = enabled; 
 }
@@ -171,6 +198,15 @@ std::string Console::formatSpan(const FileSpan& rawSpan) const {
 
 void Console::log(const std::string& message, bool addNewline, LogLevel level) {
     if (level == DEBUG_LOG && !debugEnabled) return;
+
+    if (level == DEBUG_LOG && debugFile.is_open()) {
+        debugFile << message;
+        if (addNewline) {
+            debugFile << '\n';
+            if ((++debugLinesWritten & 63) == 0) debugFile.flush();   // a crash loses at most the last 63 lines
+        }
+        return;
+    }
 
     std::string colorCode = getColorCode(level);
     std::string resetCode = colorEnabled ? "\033[0m" : "";
@@ -462,11 +498,12 @@ void Console::addDiagnosticNote(const std::string& note) {
 }
 
 void Console::writeToLogFile(const std::string& content) const {
+    if (debugFile.is_open()) debugFile.flush();   // an error is the moment the debug log matters most
     // Tooling (the VS Code extension lints on every save) sets OMNISCRIPT_NO_ERROR_LOG=1 so that
     // those runs do not keep appending to omniscript_errors.log in the working directory.
     if (const char* off = std::getenv("OMNISCRIPT_NO_ERROR_LOG"); off && *off && std::string_view(off) != "0") return;
     // OMNISCRIPT_ERROR_LOG=<path> redirects the log (the VS Code extension uses it to keep one log per run in .omniscript/logs).
-    std::string logPath = "omniscript_errors.log";
+    std::string logPath = errorLogPath.empty() ? "omniscript_errors.log" : errorLogPath;
     if (const char* p = std::getenv("OMNISCRIPT_ERROR_LOG"); p && *p) logPath = p;
     std::ofstream logFile(logPath, std::ios::app);
     if (logFile.is_open()) {

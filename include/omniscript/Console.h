@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <stdexcept>
 #include <chrono>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -45,6 +46,13 @@ public:
 
     void enableDebug(bool state = true);
     bool isDebugging() const;
+
+    // Debug log file: with a file open, debug lines (DEBUG_LOG and friends) go there instead of the terminal.
+    // They are written without colour codes and flushed every 64 lines, on every reported error and at exit.
+    bool openDebugLog(const std::string& path, std::string& error);
+    size_t closeDebugLog();                          // returns the number of lines written
+    const std::string& debugLogPath() const;         // "" when no file is open
+    void setErrorLogPath(const std::string& path);   // where writeToLogFile appends (OMNISCRIPT_ERROR_LOG still wins)
 
     void log(const std::string& message = "", bool addNewline = true, LogLevel level = LOG);
     void info(const std::string& message = "", bool addNewline = true);
@@ -108,6 +116,11 @@ private:
     bool shouldDisplay(const std::string& key, bool isError);
 
     bool debugEnabled;
+    mutable std::ofstream debugFile;
+    std::vector<char> debugFileBuffer;
+    std::string debugFilePath;
+    std::string errorLogPath;
+    size_t debugLinesWritten = 0;
     std::unordered_set<std::string> seenDiagnostics;
     int displayedErrors = 0;
     int suppressedErrors = 0;

@@ -513,6 +513,20 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
                 currentValue = std::make_shared<Null>(nullptr);
             }
             
+            // `let c: closure(T) => R = <lambda>;` is declared as a named local function plus
+            // `let c: closure(T) => R = <that name>;`, the same shape as `let c: closure(T) => R = addk;`.
+            if (auto closureType = std::dynamic_pointer_cast<FunctionType>(currentType); closureType && closureType->isClosure) {
+                if (auto lambdaDecl = std::dynamic_pointer_cast<FunctionDeclaration>(currentValue)) {
+                    if (auto namedLambda = std::dynamic_pointer_cast<NamedStatement>(lambdaDecl)) {
+                        const std::string lambdaName = "__lambda_" + variableName;
+                        namedLambda->setName(lambdaName);
+                        lambdaDecl->setPosition(startToken, currentToken);
+                        declarations.push_back(lambdaDecl);
+                        currentValue = std::make_shared<GetVariable>(lambdaName);
+                    }
+                }
+            }
+
             if (currentValue) {
                 if (variableType == TokenTypes::Const) {
                     auto constant = std::make_shared<AssignVariable>(variableName, currentType, currentValue);

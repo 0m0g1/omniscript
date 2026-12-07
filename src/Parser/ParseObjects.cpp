@@ -1,4 +1,5 @@
 // src\Parser\ParseObjects.cpp
+#include <algorithm>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/FunctionStatement.h>
@@ -605,6 +606,7 @@ std::shared_ptr<Statement> Parser::parseStruct() {
         }
 
         if (currentToken.getType() == TokenTypes::Identifier) {
+            const Token fieldTok = currentToken;   // for the field's source span
             std::string fieldName = currentToken.getValue();
             eat(TokenTypes::Identifier);
 
@@ -654,6 +656,9 @@ std::shared_ptr<Statement> Parser::parseStruct() {
             }
 
             auto field = std::make_shared<ParameterStatement>(fieldName, value);
+            field->setSpan(FileSpan(fieldTok.getLine(), fieldTok.getColumn(), fieldTok.getLine(),
+                                    fieldTok.getColumn() + static_cast<int>(std::max<size_t>(1, fieldName.size())),
+                                    fieldTok.getFilePath()));
 
             if (!type.empty()) {
                 field->setType(resolveType(type));
@@ -691,6 +696,8 @@ std::shared_ptr<Statement> Parser::parseStruct() {
 
     auto structStatement = std::make_shared<ConstructStructPrototype>(structName, body, typeParams);
     structStatement->setPosition(startToken, currentToken);
+    structStatement->setSpan(FileSpan(startToken.getLine(), startToken.getColumn(), startToken.getLine(),
+                                      startToken.getColumn() + 6, startToken.getFilePath()));   // the `struct` keyword
     return structStatement;
 }
 

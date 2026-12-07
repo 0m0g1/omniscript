@@ -540,6 +540,23 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                 castExpr->getSpan());
             return nullptr;
         }
+        // A closure is a { code, env } pair; a plain fn is one pointer. The call binder converts argument types with
+        // a cast, so a closure passed to an `fn(...)` parameter ends up here. Say so, with the span, instead of the
+        // generic "Unsupported cast from '%omni.closure ...' to 'ptr'".
+        if (src->getType()->isStructTy() && destType && destType->isPointerTy()) {
+            auto* srcStruct = llvm::cast<llvm::StructType>(src->getType());
+            if (srcStruct->hasName() && srcStruct->getName().str().rfind("omni.closure", 0) == 0) {
+                console.reportError(Console::TYPE_ERROR,
+                    "A closure cannot be converted to a plain function type: '" + castExpr->targetExpr->getType()->toString() +
+                    "' to '" + castExpr->type->toString() + "'",
+                    "A closure carries captured variables that a plain fn pointer cannot hold.\n"
+                    "To resolve this:\n"
+                    "1. Declare the parameter or variable as 'closure(...) => ...'\n"
+                    "2. Or pass a plain function (one that captures nothing)",
+                    castExpr->getSpan());
+                return nullptr;
+            }
+        }
         // LLVM integers are signless: choose zext vs sext from the Omniscript source type,
         // otherwise a u32 widened to i64/u64 is sign-extended.
         if (src->getType()->isIntegerTy() && destType && destType->isIntegerTy()) {
@@ -790,10 +807,21 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         collectStructs(block);   // before emitting: instances may need structs declared later in this block
         emitAllInstances();   // instances created while the program was expressed
 
+        // `let c: closure(T) => R = <lambda>;` is parsed as a block holding `function __lambda_c ...` and the let.
+        // Like any function declared inside a user body, that function is generated at its creation point (below),
+        // while the creator's variables are in scope, so it can capture them. Other functions in a block are
+        // registered up front and generated later, as before.
+        auto isInPlaceLambda = [&](const std::shared_ptr<FunctionExpression>& f) {
+            return f->name.rfind("__lambda_", 0) == 0 && !f->isExtern && !f->isIntrinsic && !f->isVarArg &&
+                   !bodyStack_.empty() && Builder->GetInsertBlock() &&
+                   bodyStack_.back()->getName() != "__top_level__";
+        };
+
         for (const auto& expr : block->values) {
             if (auto structExpr = std::dynamic_pointer_cast<StructExpression>(expr)) {
                 codegen(expr, scope);
             } else if (auto func = std::dynamic_pointer_cast<FunctionExpression>(expr)) {
+                if (isInPlaceLambda(func)) continue;   // registered and generated in the second pass
                 DEBUG_LOG("Processing function declaration: " + func->name + " (mangled: " + func->mangledName + ")");
                 prepareSignature(func->returnType, func->parameters);
                 llvm::Type* returnType = resolveLLVMType(func->returnType);
@@ -836,7 +864,8 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                 continue;   // structs were emitted in the first pass
             }
 
-            if (std::dynamic_pointer_cast<FunctionExpression>(expr)) {
+            if (auto fnExpr = std::dynamic_pointer_cast<FunctionExpression>(expr)) {
+                if (isInPlaceLambda(fnExpr)) codegen(expr, scope);
                 continue;
             }
 
@@ -919,6 +948,10 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                                     !func->isVarArg;
         if (insideUserBody) {
             generateNestedFunction(func, scope);
+            // The function is also the value of this expression, so a lambda can be a call argument or an initializer.
+            llvm::Function* nested = currentModule ? currentModule->getFunction(func->mangledName) : nullptr;
+            if (!nested) nested = Module->getFunction(func->mangledName);
+            if (nested && !nested->isDeclaration()) return nested;
         } else {
             userDefinedFunctions.push_back(func);
         }
@@ -1230,6 +1263,15 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
             }
         }
 
+        if (!activeScope->get(accessName)) {
+            // getVariable() has no source position; this node does.
+            console.reportError(
+                Console::SEMANTIC_ERROR,
+                "Variable '" + var->variableName + "' not found in scope",
+                "Verify the variable is declared and in scope",
+                var->getSpan());
+            return nullptr;
+        }
         return getVariable(accessName, false);
     }
 

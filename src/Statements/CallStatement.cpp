@@ -69,6 +69,17 @@ std::string canonicalTypeSpelling(const std::string& s) {
     return out;
 }
 
+// True for `closure(...) => R` passed where `fn(...) => R` is required. Decided from the printed types too, so it holds
+// even when the closure flag is not on the Type object the argument carries.
+bool isClosureToPlainFn(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to) return false;
+    auto ff = std::dynamic_pointer_cast<FunctionType>(from);
+    auto tf = std::dynamic_pointer_cast<FunctionType>(to);
+    if (ff && tf) return ff->isClosure && !tf->isClosure;
+    const std::string fs = from->toString(), ts = to->toString();
+    return fs.rfind("closure(", 0) == 0 && ts.rfind("fn(", 0) == 0;
+}
+
 // Type::isSameOrCastableTo, plus: two alias spellings of the same type are the same type.
 bool isSameOrCastableToAliased(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
     // fn(T) => R converts to closure(T) => R; the reverse never does. Same-flavour pairs fall through.
@@ -80,6 +91,8 @@ bool isSameOrCastableToAliased(const std::shared_ptr<Type>& from, const std::sha
             return ff->isCompatibleWith(tf);
         }
     }
+    // Belt and braces for the check above: a closure never converts to a plain fn, whatever Type subclass carries it.
+    if (isClosureToPlainFn(from, to)) return false;
     if (Type::isSameOrCastableTo(from, to)) return true;
     if (!from || !to) return false;
     return canonicalTypeSpelling(from->toString()) == canonicalTypeSpelling(to->toString());
@@ -106,6 +119,10 @@ std::string bindMismatchMessage(const std::string& argTypeStr, const std::string
                                 const std::shared_ptr<Type>& got, const std::shared_ptr<Type>& want) {
     std::string msg = "Cannot bind argument of type '" + argTypeStr + "' to parameter '" + paramName +
                       "'; expected '" + (want ? want->toString() : std::string("<null>")) + "'";
+    if (isClosureToPlainFn(got, want)) {
+        msg += "\n  A closure cannot be passed where a plain fn is required (it carries captured variables a plain fn cannot hold)."
+               "\n  Declare the parameter as 'closure(...) => ...', or pass a plain function.";
+    }
     if (want && argTypeStr == want->toString()) {
         msg += "\n  Both types print identically but are not compatible:"
                "\n    argument:  " + describeTypeForDiag(got) +
@@ -1356,7 +1373,10 @@ void Call::coerceArgumentTypes(const std::vector<std::shared_ptr<FunctionInputEx
         
         if (matchingArg) {
             if (param->getType() && param->getType()->isReference()) continue;   // T& takes the address later
-            if (auto typedArg = std::dynamic_pointer_cast<TypedStatement>(matchingArg)) {
+            // A lambda argument keeps its own types: stamping the parameter's function type on it would retype the
+            // expressions inside its body (`apply((x: int) => int { return x * 2; }, 4)`).
+            if (auto typedArg = std::dynamic_pointer_cast<TypedStatement>(matchingArg);
+                typedArg && !std::dynamic_pointer_cast<FunctionDeclaration>(matchingArg)) {
                 DEBUG_LOG("Coercing matching arg's type");
                 typedArg->setType(param->getType());
                 typedArg->setRootType(param->getType());
@@ -1487,7 +1507,8 @@ bool Call::processNamedArguments(
             }
             
             auto param = parameters[paramIndex];
-            if (auto typed = std::dynamic_pointer_cast<TypedStatement>(namedArg->value)) {
+            if (auto typed = std::dynamic_pointer_cast<TypedStatement>(namedArg->value);
+                typed && !std::dynamic_pointer_cast<FunctionDeclaration>(namedArg->value)) {
                 if (!param->getType()->isReference()) typed->setType(param->getType());
                 DEBUG_LOG("[Call] Set type for named argument '" + paramName + "' to '" + param->getType()->toString() + "'.");
             }

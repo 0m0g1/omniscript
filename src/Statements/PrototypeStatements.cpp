@@ -322,7 +322,7 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
                     return nullptr;
                 }
     
-                if (rejectClosureField(fieldExpr, name, fieldName, paramDecl->getSpan())) return nullptr;
+                if (rejectClosureField(fieldExpr, name, fieldName, paramDecl->getSpan().start.line > 0 ? paramDecl->getSpan() : getSpan())) return nullptr;
                 fields.push_back(fieldExpr);
                 fieldDefaultExprs.push_back(paramDecl->getDefaultValue() ? paramDecl->getDefaultValue()->express(localScope) : nullptr);
                 fieldExpr->getType()->parameterName = fieldName;
@@ -524,7 +524,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
             );
             return nullptr;
         }
-        if (rejectClosureField(fieldExpr, name, fieldName, param->getSpan())) return nullptr;
+        if (rejectClosureField(fieldExpr, name, fieldName, param->getSpan().start.line > 0 ? param->getSpan() : getSpan())) return nullptr;
         fields.push_back(fieldExpr);
         fieldDefaultExprs.push_back(member->getDefaultValue() ? member->getDefaultValue()->express(localScope) : nullptr);
         fieldExpr->getType()->parameterName = fieldName;

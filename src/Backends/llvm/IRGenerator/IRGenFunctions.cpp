@@ -1284,7 +1284,8 @@ void IRGenerator::generateNestedFunction(const std::shared_ptr<FunctionExpressio
     }
     if (!llvmFunc) {
         console.reportError(Console::SEMANTIC_ERROR,
-            "Function not found in module during body generation: " + func->mangledName, FileSpan{});
+            "Function not found in module during body generation: " + func->mangledName,
+            func->getSpan().start.line > 0 ? func->getSpan() : FileSpan{});
         return;
     }
     if (debugInfo_) debugInfo_->noteFunction(func->mangledName, func->name, func->getSpan());
@@ -1298,7 +1299,10 @@ void IRGenerator::generateNestedFunction(const std::shared_ptr<FunctionExpressio
     }
     if (!generated || generated->isDeclaration()) return;
     finishClosure(generated, func->name);
-    auto declared = closureInfo_.find(generated);
+    // finishClosure replaces a capturing function by a rebuilt one with the same name, so `generated` is stale here.
+    llvm::Function* rebuilt = currentModule ? currentModule->getFunction(func->mangledName) : nullptr;
+    if (!rebuilt) rebuilt = Module->getFunction(func->mangledName);
+    auto declared = closureInfo_.find(rebuilt ? rebuilt : generated);
     if (declared != closureInfo_.end()) declared->second.span = func->getSpan();
 }
 

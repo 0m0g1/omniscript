@@ -35,6 +35,9 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
+#include <ctime>
+#include <cstdlib>
+#include <cctype>
 #include <vector>
 
 namespace Omniscript {
@@ -141,6 +144,90 @@ std::string describeOptionError(const std::string& option, const std::string& va
     return msg + ".";
 }
 
+
+// ---------------------------------------------------------------- --debug log file
+// --debug writes the compiler/runtime debug lines to a file, one per run, and says where. Nothing is overwritten or deleted.
+//   folder: --log-dir <dir>  >  OMNISCRIPT_LOG_DIR  >  <working folder>/.omniscript/logs
+//   name:   <entry>.<yyyymmdd-hhmmss>.debug.log (errors go to the sibling <entry>.<stamp>.errors.log)
+//   --log-file <path> sets the exact file, --debug-console keeps the debug lines on the terminal.
+// Only the Debug build emits debug lines; a Release build says so instead of leaving an empty file.
+struct DebugLogOptions {
+    std::string dir;
+    std::string file;
+    bool toConsole = false;
+};
+DebugLogOptions g_debugLog;
+
+void printDebugLogLine(const std::string& text) {
+    // Plain, colour-free and stable ("[debug] log: <absolute path>") so tools can pick the path out of the output.
+    std::ostream& out = console.isDiagJson() ? std::cerr : std::cout;
+    out << "[debug] " << text << std::endl;
+}
+
+void finishDebugLog() {
+    const std::string path = console.debugLogPath();
+    if (path.empty()) return;
+    const size_t lines = console.closeDebugLog();
+    printDebugLogLine("log: " + path + " (" + std::to_string(lines) + " lines)");
+}
+
+void startDebugLog(const std::string& sourceFile) {
+    if (!console.isDebugging() || g_debugLog.toConsole || !console.debugLogPath().empty()) return;
+#ifndef DEBUG
+    printDebugLogLine("this engine build has no debug logging (use the Debug build); --debug has no effect here");
+    return;
+#else
+    std::error_code ec;
+    fs::path file;
+    bool defaultDir = false;
+    fs::path dir;
+    if (!g_debugLog.file.empty()) {
+        file = g_debugLog.file;
+    } else {
+        dir = g_debugLog.dir;
+        if (dir.empty()) {
+            if (const char* d = std::getenv("OMNISCRIPT_LOG_DIR"); d && *d) dir = d;
+        }
+        if (dir.empty()) {
+            dir = fs::current_path(ec) / ".omniscript" / "logs";
+            defaultDir = true;
+        }
+        std::string base = (sourceFile.empty() || sourceFile == "-") ? "session" : fs::path(sourceFile).stem().string();
+        for (char& ch : base) if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '.' || ch == '-' || ch == '_')) ch = '_';
+        const std::time_t now = std::time(nullptr);
+        std::tm tmv{};
+#ifdef _WIN32
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv);
+        file = dir / (base + "." + stamp + ".debug.log");
+    }
+    if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
+    if (!dir.empty()) {
+        // Keep logs out of the repo: a `.gitignore` containing `*` in .omniscript (default) or in the chosen folder.
+        const fs::path gi = (defaultDir ? dir.parent_path() : dir) / ".gitignore";
+        if (!fs::exists(gi, ec)) { std::ofstream g(gi); if (g) g << "*\n"; }
+    }
+    const fs::path abs = fs::absolute(file, ec).lexically_normal();
+    std::string err;
+    if (!console.openDebugLog(abs.string(), err)) {
+        printDebugLogLine("could not open " + abs.string() + " (" + err + "); debug lines stay on the terminal");
+        return;
+    }
+    std::string errPath = abs.string();
+    const std::string suffix = ".debug.log";
+    if (errPath.size() > suffix.size() && errPath.compare(errPath.size() - suffix.size(), suffix.size(), suffix) == 0)
+        errPath.replace(errPath.size() - suffix.size(), suffix.size(), ".errors.log");
+    else errPath += ".errors.log";
+    console.setErrorLogPath(errPath);
+    printDebugLogLine("log: " + abs.string());
+    std::atexit(finishDebugLog);   // registered after the Console singleton exists, so it runs before the Console is destroyed
+#endif
+}
+
 } // namespace
 
 thread_local Engine::ExecutionStats Engine::currentStats_;
@@ -245,6 +332,22 @@ Engine::ArgumentParser::argHandlers = {
     }},
     {"--debug", handleDebugArgs},
     {"-d", handleDebugArgs},
+    {"--log-dir", [](Config&, std::span<char*>& args) {
+        if (args.empty()) return ParseResult::MissingValue;
+        g_debugLog.dir = args[0];
+        args = args.subspan(1);
+        return ParseResult::Success;
+    }},
+    {"--log-file", [](Config&, std::span<char*>& args) {
+        if (args.empty()) return ParseResult::MissingValue;
+        g_debugLog.file = args[0];
+        args = args.subspan(1);
+        return ParseResult::Success;
+    }},
+    {"--debug-console", [](Config&, std::span<char*>&) {
+        g_debugLog.toConsole = true;
+        return ParseResult::Success;
+    }},
     // -g: debug info (line tables, variables) for lldb / VS Code. Not --debug, which is compiler logging.
     {"-g", [](Config& config, std::span<char*>&) {
         config.debugInfo = true;
@@ -889,6 +992,9 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     if (config.mainSourceFile.empty() && !config.sourcePaths.empty()) {
         config.mainSourceFile = config.sourcePaths[0];
     }
+
+    // Open the --debug log now, before the target/config detection below starts writing debug lines.
+    startDebugLog(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile);
 
     if (config.runAfterBuild && !config.uefi) {
         return std::unexpected("--run currently works with --target uefi only. Example: osengine --target uefi --run file.os");
@@ -1703,7 +1809,10 @@ void Engine::printUsage() noexcept {
     console.log("  --profiler <type>        Enable profiling (gprof, perf)");
     console.log("  --error-log <file>       Log errors to file");
     console.log("  --max-errors <n>         Set maximum error count");
-    console.log("  --debug, -d              Enable debug mode (compiler logging)");
+    console.log("  --debug, -d              Enable debug mode (compiler logging) written to <cwd>/.omniscript/logs, the path is printed");
+    console.log("  --log-dir <dir>          Folder for the --debug log (default: OMNISCRIPT_LOG_DIR, then .omniscript/logs)");
+    console.log("  --log-file <path>        Exact file for the --debug log");
+    console.log("  --debug-console          With --debug, print the debug lines on the terminal instead of a file");
     console.log("  -g, --debug-info         Emit debug info (line tables, variables) for lldb / VS Code; implies -O 0 unless -O is given");
     console.log("  --watch                  Rebuild and re-run whenever a source file changes");
     console.log("  --watch-inproc           With --watch: re-run inside this process (only for programs that exit)");

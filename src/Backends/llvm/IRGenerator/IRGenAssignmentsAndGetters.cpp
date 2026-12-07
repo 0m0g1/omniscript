@@ -84,6 +84,21 @@ llvm::Value* IRGenerator::assignVariable(
     std::shared_ptr<VariableAssignment> statement,
     SymbolTableType scope
 ) {
+    // The LLVM function type createCall needs for an indirect call through variable "<name>". A closure variable is
+    // stored as the { code, env } pair, so resolveLLVMType gives the pair struct; the call needs the plain signature.
+    auto callTypeForFunctionVariable = [this](const std::shared_ptr<Type>& t, llvm::Type* resolved) -> llvm::Type* {
+        auto fn = std::dynamic_pointer_cast<FunctionType>(t);
+        if (!fn || !fn->isClosure) return resolved;
+        llvm::Type* retTy = resolveLLVMType(fn->returnType);
+        if (!retTy) return resolved;
+        std::vector<llvm::Type*> pty;
+        for (const auto& p : fn->parameterTypes) {
+            llvm::Type* pt = resolveLLVMType(p);
+            if (!pt) return resolved;
+            pty.push_back(pt);
+        }
+        return llvm::FunctionType::get(retTy, pty, fn->isVarArg);
+    };
     std::string name = statement->variableName;
     DEBUG_LOG("assignVariable '" + name + "': node type is '" +
               (statement->getType() ? statement->getType()->toString() : std::string("<none>")) + "'");
@@ -99,7 +114,7 @@ llvm::Value* IRGenerator::assignVariable(
     if (type && type == closureStructType() && statement->isGlobal) {
         console.reportError(Console::SEMANTIC_ERROR,
             "Global '" + name + "' cannot hold a closure: a closure points at its creator's stack frame and cannot escape it",
-            FileSpan{});
+            statement->getSpan().start.line > 0 ? statement->getSpan() : FileSpan{});
         return nullptr;
     }
 
@@ -110,7 +125,7 @@ llvm::Value* IRGenerator::assignVariable(
     llvm::Module* activeModule = currentModule;
 
     if (statement->getType()->isFunction()) {
-        activeScope->addType("*" + name, resolveLLVMType(statement->getType()));
+        activeScope->addType("*" + name, callTypeForFunctionVariable(statement->getType(), resolveLLVMType(statement->getType())));
     }
 
     // --- Handle external variables ---
@@ -278,6 +293,12 @@ llvm::Value* IRGenerator::assignVariable(
     if (activeScope->exists(name) && !declaresNewLocal) {
         llvm::Value* existingVar = activeScope->get(name);
         DEBUG_LOG("Variable '" + name + "' already exists. Reassigning value...");
+        // `c = g;` on a closure local: the front end types the reassignment by the assigned function, but the slot
+        // holds a { code, env } pair, so the value must be converted to a pair, not stored as a bare code pointer.
+        if (auto* existingAlloca = llvm::dyn_cast_or_null<llvm::AllocaInst>(existingVar);
+            existingAlloca && existingAlloca->getAllocatedType() == closureStructType()) {
+            type = closureStructType();
+        }
 
         if (statement->getValue() && !isConstant) {
             llvm::Value* newValue = codegen(statement->getValue(), scope);
@@ -798,7 +819,7 @@ llvm::Value* IRGenerator::assignVariable(
     // generateFunctionBody; locals need it here.
     if (statement->getType() && statement->getType()->isFunction()) {
         llvm::Type* fnType = resolveLLVMType(statement->getType());
-        if (fnType) activeScope->addType("*" + name, fnType);
+        if (fnType) activeScope->addType("*" + name, callTypeForFunctionVariable(statement->getType(), fnType));
     }
 
     if (debugInfo_) debugInfo_->declareLocal(*Builder, alloca, name, makeDebugTypeHint(statement->getType()), statement->getSpan());
