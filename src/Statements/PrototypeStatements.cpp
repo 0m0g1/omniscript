@@ -530,6 +530,18 @@ bool isStaticClassMember(const std::string& className, const std::string& member
     return it != t.end() && it->second.count(member) > 0;
 }
 
+// A bare name used inside a class's own code (method bodies, field defaults) that is a static field of that class or
+// of one of its bases: returns the declaring class (the field's global is "Owner.name"), or "" when it is not one.
+std::string findStaticFieldOwner(SymbolTableType scope, const std::string& member) {
+    std::string cur = enclosingClassName(scope);
+    for (int depth = 0; depth < 64 && !cur.empty(); ++depth) {
+        if (isStaticClassMember(cur, member) && scope->get(cur + "." + member)) return cur;
+        auto b = getBaseClassType(scope, cur);
+        cur = b ? b->name : std::string();
+    }
+    return "";
+}
+
 void registerClassMemberAccess(const std::string& className, const std::string& member, MemberModifiers::AccessModifier access) {
     auto& entry = classAccessTable()[className];
     auto it = entry.find(member);
@@ -601,6 +613,7 @@ struct VirtualMethodInfo {
     bool isVirtual = false;    // virtual, override or abstract (or overriding an inherited virtual): takes part in dispatch
     bool isFinal = false;
     bool isAbstract = false;   // pure virtual: no body
+    bool isStatic = false;     // static method: never implements (overrides) an inherited abstract instance method
 };
 // class -> the methods that class declares itself (inherited ones are found by walking the base chain)
 std::unordered_map<std::string, std::vector<VirtualMethodInfo>>& classMethodTable() {
@@ -688,6 +701,13 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     DEBUG_LOG();
     DEBUG_LOG("[ConstructClassPrototype] Constructing a class '" + getName() + "'.");
 
+    // Step 8: `class Box<T> {...}` is a template: remember the members and emit nothing. Concrete instances are built by
+    // GenericInstantiator::ensureInstance when `Box<int>` is first used (it re-expresses a non-generic class).
+    if (isGeneric()) {
+        GenericInstantiator::registerClassTemplate(name, body, parentClasses, isAbstract(), getTypeParams(), scope);
+        return std::make_shared<BlockExpression>(std::vector<std::shared_ptr<Expression>>{});
+    }
+
     std::vector<std::shared_ptr<Expression>> fields;
     std::vector<std::shared_ptr<Expression>> fieldDefaultExprs;   // per field, null = no default
 
@@ -712,7 +732,12 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
             );
             return nullptr;
         }
-        const std::string& parentName = parentClasses.front();
+        std::string parentName = parentClasses.front();
+        // `class E : Parent<int>`: the parser spells a generic base "Parent_int"; instantiate it on demand.
+        if (!scope->getType(parentName)) {
+            std::string baseInstance;
+            if (GenericInstantiator::ensureClassInstanceByCallee(parentName, baseInstance)) parentName = baseInstance;
+        }
         baseClass = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(parentName));
         if (!baseClass) {
             console.reportError(
@@ -848,6 +873,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
                 sinfo.name = mname;
                 sinfo.paramCount = func->parameters.size();
                 sinfo.isFinal = mods.isFinal;
+                sinfo.isStatic = true;
                 own.push_back(sinfo);
                 continue;
             }
@@ -906,7 +932,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
                 for (const auto& m : it->second) {
                     const std::string key = m.name + "/" + std::to_string(m.paramCount);
                     if (m.isAbstract) pending[key] = { cls, m.name };
-                    else pending.erase(key);
+                    else if (!m.isStatic) pending.erase(key);   // a static method does not implement an instance method
                 }
             }
             for (const auto& entry : pending) {
@@ -1141,6 +1167,13 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
 std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
     DEBUG_LOG("Constructing '" + instanceName + "' of type '" + objectType + "'.");
+
+    // Step 8: `new Box<int>(3)` arrives as type "Box_int" (the parser's generic spelling). If that names an instance of
+    // a generic struct/class template, instantiate it and continue under the instance name.
+    if (!scope->getType(objectType)) {
+        std::string genericInstance;
+        if (GenericInstantiator::ensureClassInstanceByCallee(objectType, genericInstance)) objectType = genericInstance;
+    }
     
     if (!scope->getType(objectType)) {
         std::string suggestion = Console::formatString(

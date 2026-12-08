@@ -107,6 +107,17 @@ std::shared_ptr<Statement> Parser::parseClass() {
                 eat(currentToken.getType()); // Ignore for now
             std::string parent = currentToken.getValue();
             eat(TokenTypes::Identifier);
+            // `class Child<T> : Parent<T>`: a generic base is spelled like a generic call ("Parent_T"); the
+            // instantiator substitutes T and instantiates the base (GenericInstantiator::ensureInstance).
+            if (currentToken.getType() == TokenTypes::LessThan) {
+                const std::vector<std::string> baseArgs = parseTypeParametersForCall();
+                if (baseArgs.empty()) {
+                    console.reportError(Console::SYNTAX_ERROR, "Invalid generic type parameters for base class '" + parent + "'",
+                        "To resolve this:\n1. Use `class " + className + " : " + parent + "<T> { ... }`", errorSpanAtCurrentToken());
+                    return nullptr;
+                }
+                parent = generateSpecializedNameForCall(parent, baseArgs);
+            }
             parentClasses.push_back(parent);
         }
     }

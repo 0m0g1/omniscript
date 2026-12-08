@@ -22,6 +22,9 @@
 
 namespace Omniscript {
 
+std::string findStaticFieldOwner(SymbolTableType scope, const std::string& member);   // PrototypeStatements.cpp
+bool checkClassMemberAccess(SymbolTableType scope, const std::string& ownerClass, const std::string& member, const FileSpan& span);
+
 std::string canonicalTypeName(const std::string& name);   // defined elsewhere (see CallStatement.cpp)
 
 // ---- "used before declared" detection ----------------------------------------------------------------
@@ -425,6 +428,16 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
         }
     }
 
+    // A bare static field of the enclosing class (or a base) inside its own code: `count` means `Class.count`.
+    if (!expr) {
+        const std::string staticOwner = findStaticFieldOwner(scope, name);
+        if (!staticOwner.empty()) {
+            if (!checkClassMemberAccess(scope, staticOwner, name, getSpan())) return nullptr;
+            resolvedName = staticOwner + "." + name;
+            expr = scope->get(resolvedName);
+        }
+    }
+
     if (!expr) {
         if (const DeclarationSite* later = declaredAfter(name, getSpan())) {
             console.reportError(Console::TYPE_ERROR, declaredLaterMessage(name, *later),
@@ -613,6 +626,20 @@ static std::shared_ptr<Expression> buildDefaultStructInstance(
 
 std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
+
+    // `count = v;` inside a class's code where `count` is a static field: assign "Owner.count" instead.
+    if (isReassign && !scope->exists(variable)) {
+        const std::string staticOwner = findStaticFieldOwner(scope, variable);
+        if (!staticOwner.empty()) {
+            if (!checkClassMemberAccess(scope, staticOwner, variable, getSpan())) return nullptr;
+            const std::string full = staticOwner + "." + variable;
+            std::shared_ptr<Type> existingType;
+            if (auto existing = scope->get(full)) existingType = existing->getType();
+            auto qualified = std::make_shared<AssignVariable>(full, existingType, value, /*isReassign=*/true);
+            qualified->setSpan(this->getSpan());
+            return qualified->express(scope);
+        }
+    }
 
     // `a += b` where a's type defines `can +=`: call it directly instead of `a = a + b` (which would build a new
     // value and bitwise-assign it over a destructor-owning struct).

@@ -1317,6 +1317,11 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
     if (auto call = std::dynamic_pointer_cast<CallExpression>(value)) {
         DEBUG_LOG("Calling " + call->calleeName);
 
+        // A generic class instance (Child_i32 : Parent_i32) is queued when its call is expressed, but only
+        // VariableAssignment ran prepareType. Emit the instance (and, via its __base field, its parent) now,
+        // before the constructor's default arguments / object creation need the LLVM struct types.
+        if (!call->calleeExpr && !call->calleeName.empty()) emitInstanceNamed(call->calleeName);
+
         // NEW: call through an expression (function-pointer value).
         if (call->calleeExpr) {
             auto calleeVal = codegen(call->calleeExpr, scope);

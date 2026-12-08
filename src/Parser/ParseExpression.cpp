@@ -595,6 +595,17 @@ std::shared_ptr<Statement> Parser::factor() {
             typeName += "." + currentToken.getValue();
             eat(TokenTypes::Identifier, "Expected a type name after '.'.");
         }
+        // `new Box<int>(args)`: spell the instance like a generic call does (`Box_int`); the semantic pass then
+        // instantiates the generic class/struct (ObjectConstructorStatement::express).
+        if (currentToken.getType() == TokenTypes::LessThan) {
+            std::vector<std::string> typeParams = parseTypeParametersForCall();
+            if (typeParams.empty()) {
+                console.reportError(Console::SYNTAX_ERROR, "Invalid generic type parameters after 'new " + typeName + "'",
+                    "To resolve this:\n1. Verify generic type syntax: `new Box<int>(...)`", errorSpanAtCurrentToken());
+            } else {
+                typeName = generateSpecializedNameForCall(typeName, typeParams);
+            }
+        }
         // `new T[count](args)`: an array of `count` elements, each constructed with the same arguments
         std::shared_ptr<Statement> newCount;
         if (currentToken.getType() == TokenTypes::LeftBracket) {

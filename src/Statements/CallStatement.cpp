@@ -362,6 +362,17 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     auto named = std::dynamic_pointer_cast<NamedStatement>(expr);
     std::string targetName = named ? named->getName() : instanceName;
 
+    // Step 8: `Box<int>()` arrives as a call of "Box_int". If that names an instance of a generic CLASS, create the
+    // instance and call its constructor under the instance name.
+    {
+        std::string classInstance;
+        if (!scope->get(callee) && scope->getOverloads(callee).empty() &&
+            GenericInstantiator::ensureClassInstanceByCallee(callee, classInstance)) {
+            if (targetName == callee) targetName = classInstance;
+            callee = classInstance;
+        }
+    }
+
     // `Str.String{}` after `module Str = import "String.os"` of an already loaded module: the
     // struct is registered under its canonical name (`String`), not the alias-qualified one.
     {

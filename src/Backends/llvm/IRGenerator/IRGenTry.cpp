@@ -7,6 +7,9 @@
 
 namespace Omniscript {
 
+// Class name -> name of its base class (IRGeneratorObjects.cpp). Used to let `catch (e: Base)` match a thrown Derived.
+std::unordered_map<std::string, std::string>& classBaseNames();
+
 namespace {
 
 constexpr uint64_t kErrorBufferSize = 64;   // inline payload buffer; larger values are a compile error for now
@@ -18,6 +21,29 @@ uint64_t errorTypeId(const std::string& name) {
     uint64_t h = 14695981039346656037ULL;
     for (unsigned char c : name) { h ^= c; h *= 1099511628211ULL; }
     return h;
+}
+
+// A thrown class also records the type ids of its ancestors (nearest first, zero padded), so a catch clause for a
+// base class matches. Deeper hierarchies than this are cut off.
+constexpr unsigned kErrorChainDepth = 8;
+
+std::vector<uint64_t> errorAncestorIds(const std::string& name) {
+    std::vector<uint64_t> ids;
+    auto& bases = classBaseNames();
+    std::string cur = name;
+    for (unsigned i = 0; i < kErrorChainDepth; ++i) {
+        auto it = bases.find(cur);
+        if (it == bases.end() || it->second.empty()) break;
+        ids.push_back(errorTypeId(it->second));
+        cur = it->second;
+    }
+    return ids;
+}
+
+// True when some class derives (directly) from `name`: only then can a thrown value reach a clause for it by ancestry.
+bool isBaseOfAnyClass(const std::string& name) {
+    for (const auto& kv : classBaseNames()) if (kv.second == name) return true;
+    return false;
 }
 
 struct TryTargetGuard {
@@ -146,6 +172,16 @@ llvm::Value* IRGenerator::createThrow(const std::shared_ptr<ThrowExpression>& th
         Builder->CreateStore(val, buf);
     }
     Builder->CreateStore(Builder->getInt64(errorTypeId(throwExpr->typeName)), typeId);
+    {
+        // Always rewritten, so the chain of an earlier throw can never match this one.
+        llvm::ArrayType* chainTy = llvm::ArrayType::get(Builder->getInt64Ty(), kErrorChainDepth);
+        llvm::GlobalVariable* chain = errorGlobal("__omni_err_chain", chainTy);
+        const std::vector<uint64_t> ids = errorAncestorIds(throwExpr->typeName);
+        std::vector<llvm::Constant*> elems;
+        for (unsigned i = 0; i < kErrorChainDepth; ++i)
+            elems.push_back(Builder->getInt64(i < ids.size() ? ids[i] : 0));
+        Builder->CreateStore(llvm::ConstantArray::get(chainTy, elems), chain);
+    }
 
     // A thrown local is moved into the buffer: its destructor must not run on the way out (same rule as return).
     llvm::Value* moved = nullptr;
@@ -172,6 +208,8 @@ llvm::Value* IRGenerator::createTry(const std::shared_ptr<TryExpression>& tryExp
     llvm::GlobalVariable* flag = errorGlobal("__omni_err_flag", Builder->getInt8Ty());
     llvm::GlobalVariable* typeId = errorGlobal("__omni_err_type", Builder->getInt64Ty());
     llvm::GlobalVariable* buf = errorGlobal("__omni_err_buf", llvm::ArrayType::get(Builder->getInt8Ty(), kErrorBufferSize));
+    llvm::ArrayType* chainTy = llvm::ArrayType::get(Builder->getInt64Ty(), kErrorChainDepth);
+    llvm::GlobalVariable* chain = errorGlobal("__omni_err_chain", chainTy);
     llvm::Module* mod = currentModule ? &*currentModule : &*Module;
 
     // ---- the try body: a throw inside it (or in a callee, via the call check) lands in `dispatch` ----
@@ -200,7 +238,15 @@ llvm::Value* IRGenerator::createTry(const std::shared_ptr<TryExpression>& tryExp
         if (typed) {
             llvm::BasicBlock* match = llvm::BasicBlock::Create(ctx, "catch.match", function);
             next = llvm::BasicBlock::Create(ctx, "catch.next", function);
-            llvm::Value* hit = Builder->CreateICmpEQ(thrownType, Builder->getInt64(errorTypeId(clause.typeName)), "catch.hit");
+            llvm::Value* wanted = Builder->getInt64(errorTypeId(clause.typeName));
+            llvm::Value* hit = Builder->CreateICmpEQ(thrownType, wanted, "catch.hit");
+            if (isBaseOfAnyClass(clause.typeName)) {   // `catch (e: Base)` also takes a thrown Derived
+                for (unsigned i = 0; i < kErrorChainDepth; ++i) {
+                    llvm::Value* slot = Builder->CreateConstInBoundsGEP2_32(chainTy, chain, 0, i);
+                    llvm::Value* anc = Builder->CreateLoad(Builder->getInt64Ty(), slot, "err.anc");
+                    hit = Builder->CreateOr(hit, Builder->CreateICmpEQ(anc, wanted), "catch.hit.anc");
+                }
+            }
             Builder->CreateCondBr(hit, match, next);
             Builder->SetInsertPoint(match);
         }

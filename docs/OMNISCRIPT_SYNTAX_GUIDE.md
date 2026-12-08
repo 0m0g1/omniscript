@@ -5,7 +5,7 @@ Status (2026-12-07): compiler patches 1-23 verified (patch 23 / BUG-011 by probe
 
 **This file holds only what is verified or stated by the author.** Anything unverified lives in `OMNISCRIPT_OPEN_PROBES.md` under a `P<n>` id; this guide points to it where it matters. Do not depend on a `P<n>` item until its probe has a recorded result.
 
-Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work is landing in steps (§7): inheritance, constructor/destructor chaining, upcasts and access modifiers are done [author]; `abstract` parses [test]; virtual dispatch, `static` members and generic class inheritance are not built yet.
+Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built: inheritance, constructor/destructor chaining, upcasts, access modifiers, virtual dispatch, `static` members and generic classes [test, P25]; the remaining gaps are listed in §7.
 
 ## 0. What OmniScript is
 
@@ -151,7 +151,7 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
   try { throw "boom"; } catch (e: char*) { Console.println(e); }
   try { f(); } catch (e: int) { } catch (e: Err) { } catch { }     // clauses are tried in order; `catch { }` last
   ```
-  - `throw <expr>;` throws any value. A catch clause matches when its declared type is **exactly** the thrown value's type; there is no base-catches-derived matching, and that has not changed with inheritance; planned (P25). `catch { }` catches anything and must be the last clause.
+  - `throw <expr>;` throws any value. A catch clause matches when its declared type is the thrown value's type or, for a class, one of its base classes; a clause for a base class also catches a thrown derived class (`catch (e: Animal)` takes a thrown `Dog`; clauses are still tried in order, so put the derived clause first) [test, P25]. The caught variable is a copy of the base part only (sliced): no virtual dispatch to the derived type, and the thrown object's destructor does not run. Ancestors are matched up to 8 levels, by the spelled class name. `catch { }` catches anything and must be the last clause.
   - A throw may come from any depth of calls. With no matching clause the error goes to the next enclosing `try`, in the same function or in a caller.
   - A throw inside a catch block goes to the next `try` out. `defer` actions and destructors of the scopes it leaves run, in order (LIFO), on the way out. A thrown local is moved into the error, so its destructor does not run.
   - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
@@ -227,10 +227,12 @@ let arr: Res* = new Res[2]("z");  delete[] arr;
 - `arena a { let s: Str.String(a); let n: Res* = new(a) Res("x"); }` frees at block end.
 - Raw: `CMem.malloc(sizeof(T)) as T*` (defaults do not run), `CMem.free(p as void*)`.
 - Generic: `struct Box<T>`, `class Box<T> : Parent<T>`. Generic methods: `name<F>(v: T, x: F) => F`.
+  - **Generic classes** [test, P25, 2026-12-08]: `class Box<T> { public v: T; public constructor(x: T) { this.v = x; } }`. Create with `Box<int>(3)` or `new Box<int>(3)` (`delete p;` works), nest as `Box<Box<int>>(Box<int>(4))`. A class may be generic with a plain base (`class D<T> : Animal`), non-generic with a generic base (`class E : Parent<int>`), or generic with a generic base (`class Child<T> : Parent<T>`, parent instantiated with the same arguments); virtual calls and overrides work through all three. Each distinct argument list is a separate instance (`Box_i32`).
+  - **Generic class gaps**: a dotted generic base (`M.Parent<T>`) and several bases are not supported; pointer type arguments (`Box<int*>`) are not read in a call spelling; `Pair<int, int>()` with several arguments and static fields of a generic class are untested.
 - **Struct vs class** [author]: only `class` has inheritance and access modifiers (`public private protected static const constexpr mutable thread_local extern virtual override final inline noexcept explicit = default` parse [parser]). A `struct` is a simple class with all-public members; `struct D : Base` and a modifier on a struct member are errors on purpose, not bugs. `class` members default private.
 - Class constructors, `new C()` and class literals `C { n: 1 }` work. Write `this.n` inside a class constructor (a bare field name is `not declared in scope`). `constructor() = default;` and `destructor() = default;` parse; `= delete` is a syntax error until P17 is probed.
 - BUG-011 (fixed, patch 23 [test]): `let x: T;` applies field defaults for a class and for a struct with a constructor.
-- **Inheritance** [author, steps 1-5 done 2026-12-07; probes P25]: single inheritance only, `class D : B { }`. BUG-010 (a class did not inherit base members, `d.n` gave `Type 'D' has no member 'n'`) is addressed by this work.
+- **Inheritance** [test, probes P25, 2026-12-08]: single inheritance only, `class D : B { }`. BUG-010 (a class did not inherit base members, `d.n` gave `Type 'D' has no member 'n'`) is fixed by this work.
   - Layout: the base is embedded as element 0 (`__base`), so a `D*` converts to `B*` implicitly with the same address. Members are found on the class first, then up the base chain; methods resolve by overload, own class first.
   - Constructors: a derived constructor calls the base constructor first (default ctor implicitly). An explicit parent call passes arguments to the base ctor. Destructors run derived first, then the embedded base.
   - Access: members are `private` unless marked `public`, `private` or `protected`. `protected` through a base pointer is deliberately not enforced.
@@ -245,11 +247,27 @@ class Shape {
 class Sq : Shape {
     public override area() => int { return 4; }
 }
+class Counter {
+    public static count: int = 0;           // one shared global, "Counter.count"
+    public static make() => int { return 1; }
+    public bump() { count = count + 1; }    // bare name, Counter.count, this.count and obj.count all reach it
+}
 ```
   - `abstract` token [test, 6a probe printed 7]: bodyless `abstract area() => int;` parses. A class with abstract methods is declared `abstract class X`.
-  - **Semantic checks** [author; written, NOT yet built or run, do not rely on them]: `override` needs a virtual method with the same name and parameter count in a base; a `final` base method cannot be redeclared; `abstract` only on methods and not with `final`; constructors cannot be `virtual`, `override`, `abstract` or `final`; a non-abstract class cannot declare an abstract method or leave an inherited abstract method unimplemented; virtual-ness propagates down the chain. Override matching ignores types. Redeclaring a virtual base method without `override` is allowed and counts as an override.
-  - **Not built yet**: vtables and virtual calls (a call through `B*` still binds statically), virtual destructors (`delete` through a base pointer is non-virtual), `static` members, generic class inheritance (`class Box<T> : Parent<T>`). Until built, do not write code that depends on dynamic dispatch. Known warning: the empty body of an `abstract` method prints `warning: Non-void function missing return`; harmless, will go away.
-  - **Known gaps**: instantiating an abstract class (`new S()`, `S()`, `let x: S`) is not rejected yet; a `private` constructor is not enforced for `new`, brace literals or the implicit base ctor call; function-pointer fields called as methods are unchecked; `class B : private A` / `protected A` is parsed and ignored (everything is public inheritance).
+  - **Virtual dispatch** [test, P25]: a call to a `virtual` method through `this`, a base pointer or a base reference runs the override of the object's real class (vtables; a hidden vptr is added to the first class that declares a virtual method). `delete` through a base pointer runs the derived destructor first when the base destructor is virtual (virtual destructors). A class with `virtual` methods is larger by one pointer.
+  - **Static members** [test, P25]: `static` before a method or a field. A static method is called `Class.method(args)` (no receiver, no `this`); calling an instance method that way is an error. A static field is one global shared by the class and its subclasses: read and write it as `Class.field`, `obj.field`, `this.field`, or the bare name inside the class's own methods; a local or parameter of the same name wins. `+=` works on it. A subclass reaches the base's static the same way; `private` and `protected` apply.
+  - **Semantic checks** [test, P25]: `override` needs a virtual method with the same name and parameter count in a base; a `final` base method cannot be redeclared; `abstract` only on methods and not with `final`; constructors cannot be `virtual`, `override`, `abstract` or `final`; a non-abstract class cannot declare an abstract method or leave an inherited abstract method unimplemented; virtual-ness propagates down the chain. Override matching ignores types (name and parameter count only). Redeclaring a virtual base method without `override` is allowed and counts as an override.
+  - `abstract` token [test]: bodyless `abstract area() => int;` parses. A class with abstract methods is declared `abstract class X`. Known warning: the empty body of an `abstract` method prints `warning: Non-void function missing return`; harmless.
+  - **Known gaps**:
+    - instantiating an abstract class (`new S()`, `S()`, `let x: S`) is not rejected yet;
+    - a `private` constructor is not enforced for `new`, brace literals or the implicit base ctor call;
+    - function-pointer fields called as methods are unchecked;
+    - `class B : private A` / `protected A` is parsed and ignored (everything is public inheritance);
+    - a bare `area()` inside a method (no `this.`) is not dispatched virtually: write `this.area()`;
+    - a virtual call does not run a by-value struct copy constructor for its arguments, and does not handle closure environments;
+    - a `static` method with the same name and parameter count as an inherited abstract method wrongly satisfies the "must implement" check;
+    - top-level `let` objects do not have their destructors run at program exit (locals in functions do);
+    - classes in imported modules (vtables, generics across modules) are untested.
 - Traits are untested. Smart pointer library types are planned, not built.
 
 **Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`.
@@ -442,14 +460,14 @@ let w: u64 = asm { code: "mov $0, cr3"; out r: u64; };
 Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-004/005: out-of-range literals and implicit narrowing WARN but still wrap (error vs warning undecided).
 - BUG-007: int literal into `char` keeps only the first UTF-8 byte (undecided).
-- BUG-010: classes did not inherit base members. Inheritance layout, method lookup, upcasts, ctor/dtor chaining and access modifiers are done [author]; virtual dispatch, `static` and generic class inheritance are still open (§7, P25). Close the bug once those probes record results.
+- BUG-010 (fixed [test, P25]): classes did not inherit base members. Layout, method lookup, upcasts, ctor/dtor chaining, access modifiers, virtual dispatch, `static` members, generic classes and catch-by-base are done; the remaining class gaps are listed in §7.
 - BUG-012: return-only overloads accepted.
 - Backtick templates share 8 rotating 512-byte buffers (§4).
 - Uncaught throw and `main`'s return value never reach the process exit code (§5).
 
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, smart pointer library types, untyped lambda parameters `(x) => ...`. Built since the last revision: ranges (`a...b`, `a..<b`) and statement `match` (§5), `for-in` over collections [author]. `match` as an expression works for variable and field values with literal and range patterns (§5). `try/catch` exists but is experimental (§5): exact-type matching only, 64-byte payloads. Class work in progress [author]: inheritance and access modifiers done; vtables/virtual dispatch, `static` members and generic class inheritance not built (§7).
+**Not yet built**: traits, smart pointer library types, untyped lambda parameters `(x) => ...`. Built since the last revision: ranges (`a...b`, `a..<b`) and statement `match` (§5), `for-in` over collections [author]. `match` as an expression works for variable and field values with literal and range patterns (§5). `try/catch` exists but is experimental (§5): a clause matches the exact type or a base class, 64-byte payloads. Classes (§7): inheritance, access modifiers, virtual dispatch, `static` members and generic classes are built; `private`/`protected` inheritance and destructors of top-level objects at exit are not.
 
 Everything else that is unverified is in `OMNISCRIPT_OPEN_PROBES.md`.
 

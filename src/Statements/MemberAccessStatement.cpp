@@ -269,6 +269,35 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
         return nullptr;
     }
 
+    // `obj.field` / `this.field` where `field` is a static field of obj's class (or of a base): the instance is only
+    // a spelling of the class, so it reads or writes the same hidden global as `Class.field`.
+    if (!isMethodCall() && arguments.empty() && !baseTypeName.empty() &&
+        std::dynamic_pointer_cast<ClassExpression>(scope->get(baseTypeName))) {
+        std::string fieldOwner;
+        std::string cur = baseTypeName;
+        for (int depth = 0; depth < 64 && !cur.empty(); ++depth) {
+            if (isStaticClassMember(cur, memberName) && scope->get(cur + "." + memberName)) { fieldOwner = cur; break; }
+            auto b = getBaseClassType(scope, cur);
+            cur = b ? b->name : std::string();
+        }
+        if (!fieldOwner.empty()) {
+            const std::string full = fieldOwner + "." + memberName;
+            if (!checkClassMemberAccess(scope, fieldOwner, memberName, getSpan())) return nullptr;
+            if (assignmentValue) {
+                std::shared_ptr<Type> existingType;
+                if (auto existing = scope->get(full)) existingType = existing->getType();
+                auto assign = std::make_shared<AssignVariable>(full, existingType, assignmentValue, /*isReassign=*/true);
+                assign->setSpan(this->getSpan());
+                return assign->express(scope);
+            }
+            auto fieldGet = std::make_shared<GetVariable>(full);
+            fieldGet->setSpan(this->getSpan());
+            auto fieldResult = fieldGet->express(scope);
+            if (fieldResult && fieldResult->getType()) this->type = fieldResult->getType();
+            return fieldResult;
+        }
+    }
+
     // `T?` intrinsics: `.value` and `.valueOr(d)`. These must be handled before the struct-field and
     // method paths below, which unwrap to T and would look up "<null>.value" / "<null>.valueOr".
     if (auto nullable = std::dynamic_pointer_cast<NullableType>(baseExpr->getType())) {

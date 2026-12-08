@@ -77,8 +77,14 @@ std::shared_ptr<Expression> NewStatement::express(SymbolTableType scope) {
         if (!countExpr) return nullptr;   // the element count already reported its error
     }
 
+    // `new Box<int>(..)`: the parser's spelling "Box_int" is not a registered type; the instantiated class is "Box_i32".
+    std::string newTypeName = typeName;
+    if (!scope->getType(typeName)) {
+        if (auto udt = std::dynamic_pointer_cast<UserDefinedType>(instance->type)) newTypeName = udt->name;
+    }
+
     auto ptrType = Type::createPointerType(instance->type);
-    auto result = std::make_shared<NewExpression>(typeName, hidden, instance->members, ctorCall, ptrType, countExpr);
+    auto result = std::make_shared<NewExpression>(newTypeName, hidden, instance->members, ctorCall, ptrType, countExpr);
     result->allocator = allocExpr;
     result->setSpan(getSpan());
     return result;

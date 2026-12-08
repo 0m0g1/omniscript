@@ -64,40 +64,30 @@ bool Parser::tryParseTypeParametersLookahead(int& i) {
 }
 
 bool Parser::isGenericCallOrConstructor() {
-    // No span needed since this is a lookahead function
-    int i = 0;
-
-    if ((i == 0 ? currentToken.getType() : lexer.peekToken(i).getType()) != TokenTypes::LessThan)
+    // No span needed since this is a lookahead function.
+    // `<` Type (',' Type)* `>` followed by `(`, where a Type may itself be generic (`Box<Box<int>>(x)`): scan only
+    // type-ish tokens and track the `<` depth; the `>>` token closes two levels.
+    if (currentToken.getType() != TokenTypes::LessThan)
+        return false;
+    if (lexer.peekToken(1).getType() != TokenTypes::Identifier)
         return false;
 
-    i++;
-
-    while (true) {
-        if (lexer.peekToken(i).getType() != TokenTypes::Identifier)
-            return false;
-
+    int depth = 1;
+    int i = 1;
+    while (depth > 0) {
+        switch (lexer.peekToken(i).getType()) {
+            case TokenTypes::Identifier:
+            case TokenTypes::Dot:
+            case TokenTypes::Comma:
+                break;
+            case TokenTypes::LessThan:    depth++;    break;
+            case TokenTypes::GreaterThan: depth--;    break;
+            case TokenTypes::ShiftRight:  depth -= 2; break;
+            default: return false;
+        }
         i++;
-
-        while (lexer.peekToken(i).getType() == TokenTypes::Dot) {
-            i++;
-            if (lexer.peekToken(i).getType() != TokenTypes::Identifier)
-                return false;
-            i++;
-        }
-
-        if (lexer.peekToken(i).getType() == TokenTypes::Comma) {
-            i++;
-        } else {
-            break;
-        }
     }
-
-    if (lexer.peekToken(i).getType() != TokenTypes::GreaterThan)
-        return false;
-
-    i++; // Skip '>'
-
-    return lexer.peekToken(i).getType() == TokenTypes::LeftParen;
+    return depth == 0 && lexer.peekToken(i).getType() == TokenTypes::LeftParen;
 }
 
 parameterType Parser::parseTypeParametersForDeclaration() {
@@ -931,82 +921,34 @@ std::vector<std::string> Parser::parseTypeParametersForCall() {
     span.start.filePath = currentToken.getFilePath();
 
     std::vector<std::string> typeParams;
+    if (currentToken.getType() != TokenTypes::LessThan) return typeParams;
 
-    if (currentToken.getType() == TokenTypes::LessThan) {
-        eat(TokenTypes::LessThan, [&]() {
-            std::string suggestion = Console::formatString(
-                "To resolve this:\n"
-                "1. Start type parameters with '<'\n"
-                "2. Check generic call syntax\n"
-                "3. Expected token: '<', found '%s'",
-                getTokenTypeName(currentToken.getType()).c_str()
-            );
-            console.reportError(
-                Console::SYNTAX_ERROR,
-                Console::formatString("Expected '<' for type parameters, found '%s'", 
-                    getTokenTypeName(currentToken.getType()).c_str()),
-                suggestion,
-                span
-            );
-        });
-
+    // Arguments may be generic themselves: `Box<Box<int>>` -> {"Box_int"} (a nested argument is spelled
+    // "<name>_<its arguments>", which GenericInstantiator's callee decoder reads back). `>>` closes two lists; the
+    // inner list that eats it records the outer list's close in extraClose.
+    int extraClose = 0;
+    std::function<std::vector<std::string>()> parseList = [&]() -> std::vector<std::string> {
+        std::vector<std::string> out;
+        eat(TokenTypes::LessThan, "Expected '<' for type parameters.");
+        bool closed = false;
         while (currentToken.getType() == TokenTypes::Identifier) {
-            typeParams.push_back(currentToken.getValue());
-            eat(TokenTypes::Identifier, [&]() {
-                std::string suggestion = Console::formatString(
-                    "To resolve this:\n"
-                    "1. Provide a valid type parameter name\n"
-                    "2. Check generic call syntax\n"
-                    "3. Expected token: identifier, found '%s'",
-                    getTokenTypeName(currentToken.getType()).c_str()
-                );
-                console.reportError(
-                    Console::SYNTAX_ERROR,
-                    expectedIdentifierMessage("type parameter"),
-                    suggestion,
-                    errorSpanAtCurrentToken()
-                );
-            });
-
-            if (currentToken.getType() == TokenTypes::Comma) {
-                eat(TokenTypes::Comma, [&]() {
-                    std::string suggestion = Console::formatString(
-                        "To resolve this:\n"
-                        "1. Use ',' to separate type parameters\n"
-                        "2. Check generic call syntax\n"
-                        "3. Expected token: ',', found '%s'",
-                        getTokenTypeName(currentToken.getType()).c_str()
-                    );
-                    console.reportError(
-                        Console::SYNTAX_ERROR,
-                        Console::formatString("Expected ',' between type parameters, found '%s'", 
-                            getTokenTypeName(currentToken.getType()).c_str()),
-                        suggestion,
-                        span
-                    );
-                });
-            } else {
-                break;
+            std::string name = currentToken.getValue();
+            eat(TokenTypes::Identifier, "Expected a type parameter name.");
+            if (currentToken.getType() == TokenTypes::LessThan) {
+                for (const auto& inner : parseList()) name += "_" + inner;
             }
+            out.push_back(name);
+            if (extraClose > 0) { --extraClose; closed = true; break; }
+            if (currentToken.getType() == TokenTypes::Comma) eat(TokenTypes::Comma, "Expected ',' between type parameters.");
+            else break;
         }
-
-        eat(TokenTypes::GreaterThan, [&]() {
-            std::string suggestion = Console::formatString(
-                "To resolve this:\n"
-                "1. Close type parameters with '>'\n"
-                "2. Check generic call syntax\n"
-                "3. Expected token: '>', found '%s'",
-                getTokenTypeName(currentToken.getType()).c_str()
-            );
-            console.reportError(
-                Console::SYNTAX_ERROR,
-                Console::formatString("Expected '>' to close type parameters, found '%s'", 
-                    getTokenTypeName(currentToken.getType()).c_str()),
-                suggestion,
-                span
-            );
-        });
-    }
+        if (!closed) {
+            if (currentToken.getType() == TokenTypes::ShiftRight) { eat(TokenTypes::ShiftRight); ++extraClose; }
+            else eat(TokenTypes::GreaterThan, "Expected '>' to close type parameters.");
+        }
+        return out;
+    };
+    typeParams = parseList();
 
     span.end.line = previousToken.getLine();
     span.end.col = previousToken.getColumn();

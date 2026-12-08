@@ -303,6 +303,10 @@ llvm::Value* IRGenerator::createStructInstance(
     // Stores `args` into the fields (defaults / field initialisers).
     auto storeFields = [&]() {
         for (size_t i = 0; i < fieldCount; ++i) {
+            // The embedded base (element 0 of a derived class) is initialised by the constructor chain (its defaults
+            // and Base.constructor), never from `args`: its "default value" is a null placeholder, and loading a
+            // struct through it reads from null (a derived class with no fields of its own hits exactly this).
+            if (i == 0 && ctor && classBaseNames().count(structName)) continue;
             llvm::Value* fieldPtr = Builder->CreateStructGEP(structType, localVar, i, 
                                                              varName + "_field" + std::to_string(i));
         

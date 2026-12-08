@@ -13,6 +13,8 @@
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/SizeOfStatement.h>
 #include <omniscript/Statements/OffsetOfStatement.h>
+#include <omniscript/Statements/ClassConstructorStatement.h>
+#include <omniscript/Expressions/ClassExpression.h>
 
 namespace Omniscript {
 
@@ -483,6 +485,43 @@ void GenericInstantiator::registerTemplate(const std::string& name,
     DEBUG_LOG("[GenericInstantiator] Registered template " + name);
 }
 
+// ---- Step 8: class templates ----
+namespace {
+struct ClassTemplateInfo {
+    std::vector<std::shared_ptr<ClassMember>> members;
+    std::vector<std::string> parents;
+    bool isAbstract = false;
+};
+std::map<std::string, ClassTemplateInfo>& classTemplates() {   // keyed by the template's registered name
+    static std::map<std::string, ClassTemplateInfo> m;
+    return m;
+}
+} // namespace
+
+void GenericInstantiator::registerClassTemplate(const std::string& name,
+                                                const std::vector<std::shared_ptr<ClassMember>>& members,
+                                                const std::vector<std::string>& parentClasses,
+                                                bool isAbstract,
+                                                const GenericParamList& typeParams,
+                                                SymbolTableType scope) {
+    ClassTemplateInfo info;
+    info.members = members;
+    info.parents = parentClasses;
+    info.isAbstract = isAbstract;
+    classTemplates()[name] = info;
+    registerTemplate(name, {}, typeParams, scope);   // empty body: the members live in classTemplates()
+    DEBUG_LOG("[GenericInstantiator] Registered class template " + name);
+}
+
+int GenericInstantiator::templateArity(const std::string& name) {
+    auto it = templates().find(name);
+    if (it == templates().end()) {
+        const auto dot = name.rfind('.');
+        if (dot != std::string::npos) it = templates().find(name.substr(dot + 1));
+    }
+    return it == templates().end() ? 0 : static_cast<int>(it->second.typeParams.size());
+}
+
 bool GenericInstantiator::hasTemplate(const std::string& name) {
     if (templates().count(name) > 0) return true;
     // Same fallback ensureInstance uses: a module alias (L.List) that was never registered as a
@@ -621,6 +660,86 @@ bool GenericInstantiator::ensureInstance(const std::shared_ptr<UserDefinedType>&
         bindings.push_back({tmpl.typeParams[i].first, udt->typeArgs[i], mangleTypeName(udt->typeArgs[i])});
     }
 
+    // Step 8: a class template. Every member is cloned with the type arguments substituted, the default constructor /
+    // destructor members (named after the class) are renamed to the instance, and the result is expressed as a class.
+    {
+        auto cit = classTemplates().find(tmpl.name);
+        if (cit != classTemplates().end()) {
+            const ClassTemplateInfo& info = cit->second;
+            std::vector<std::shared_ptr<ClassMember>> newMembers;
+            for (const auto& cm : info.members) {
+                if (!cm) continue;
+                std::string memberName = cm->getName();
+                if (memberName == tmpl.name) memberName = instName;
+                else if (memberName == "~" + tmpl.name) memberName = "~" + instName;
+
+                std::shared_ptr<Type> memberType = cm->getType() ? substituteAll(cm->getType()) : nullptr;
+                for (const auto& arg : udt->typeArgs) {
+                    if (memberType && memberType == arg) { memberType = copyTypeForField(memberType); break; }   // bare `T`
+                }
+
+                std::shared_ptr<Statement> defaultValue = cm->getDefaultValue();
+                if (auto method = std::dynamic_pointer_cast<FunctionDeclaration>(defaultValue)) {
+                    auto fn = std::dynamic_pointer_cast<FunctionDeclaration>(method->clone());
+                    if (!fn) continue;
+                    std::string mName = method->getName();
+                    if (mName.rfind(oldPrefix, 0) == 0) fn->setName(instName + "." + mName.substr(oldPrefix.size()));
+                    fn->isStatic = method->isStatic;
+                    fn->isExtern = method->isExtern;
+                    fn->externName = method->externName;
+                    fn->isIntrinsic = method->isIntrinsic;
+                    fn->intrinsicName = method->intrinsicName;
+                    for (auto& p : fn->parameters) {
+                        if (auto ps = std::dynamic_pointer_cast<ParameterStatement>(p)) ps->setType(substituteAll(ps->getType()));
+                    }
+                    fn->returnType = substituteAll(method->returnType);
+                    fn->setType(fn->returnType);
+                    for (size_t i = 0; i < tmpl.typeParams.size(); ++i) {
+                        fn->addGenericParam(tmpl.typeParams[i].first);
+                        fn->bindGeneric(tmpl.typeParams[i].first, udt->typeArgs[i]);
+                    }
+                    for (auto& p : fn->parameters) substituteInStatement(p, bindings);
+                    substituteInStatement(fn->body, bindings);
+                    fn->setSpan(method->getSpan());
+                    defaultValue = fn;
+                } else if (defaultValue) {
+                    defaultValue = defaultValue->clone();
+                    substituteInStatement(defaultValue, bindings);
+                }
+                auto newMember = std::make_shared<ClassMember>(memberName, memberType, defaultValue, cm->getModifiers());
+                newMember->setSpan(cm->getSpan());
+                newMembers.push_back(newMember);
+            }
+
+            // A generic base (`class Child<T> : Parent<T>`): substitute the arguments in its spelling and make sure
+            // the base instance exists before the derived class is expressed.
+            std::vector<std::string> instParents;
+            for (const auto& p : info.parents) {
+                std::string sp = applyNameSubstitution(p, bindings);
+                if (!(tmpl.scope && tmpl.scope->getType(sp))) {
+                    std::string baseInstance;
+                    if (ensureClassInstanceByCallee(sp, baseInstance)) sp = baseInstance;
+                }
+                instParents.push_back(sp);
+            }
+            auto cproto = std::make_shared<ConstructClassPrototype>(instName, instParents, newMembers);   // concrete: no typeParams
+            cproto->setAbstract(info.isAbstract);
+            cproto->setSpan(newMembers.empty() ? FileSpan{} : newMembers.front()->getSpan());
+            auto cexpr = cproto->express(tmpl.scope);
+            if (!cexpr) {
+                console.reportError(
+                    Console::SEMANTIC_ERROR,
+                    "Failed to instantiate generic class '" + tmpl.name + "' as '" + instName + "'",
+                    FileSpan{});
+                return false;
+            }
+            pending().push_back(cexpr);
+            aliasInstanceName(tmpl.scope, instName, udt->name);
+            DEBUG_LOG("[GenericInstantiator] Instantiated class " + instName);
+            return true;
+        }
+    }
+
     for (const auto& member : tmpl.body) {
         if (!member) continue;
 
@@ -756,6 +875,40 @@ std::vector<std::string> splitOn(const std::string& s, const std::string& sep) {
 // Arrays and dotted names are not decodable from this spelling and are rejected.
 bool decodeSpelling(const std::string& piece, SymbolTableType scope, std::vector<std::string>& tokens) {
     if (piece.empty()) return false;
+    // Nested generic argument: a known template name followed by its own arguments ("Box_i32", "Pair_i32_f64").
+    {
+        const auto parts = splitOn(piece, "_");
+        if (parts.size() > 1 && GenericInstantiator::hasTemplate(parts[0])) {
+            size_t idx = 0;
+            std::function<bool(std::vector<std::string>&)> one = [&](std::vector<std::string>& out) -> bool {
+                if (idx >= parts.size()) return false;
+                const std::string p = parts[idx];
+                if (p.empty() || p == "arr" || p == "ptr" || p == "ref" || std::isdigit(static_cast<unsigned char>(p[0]))) return false;
+                ++idx;
+                out.push_back(p);
+                const int arity = GenericInstantiator::hasTemplate(p) ? GenericInstantiator::templateArity(p) : 0;
+                if (arity > 0) {
+                    out.push_back("<");
+                    for (int k = 0; k < arity; ++k) {
+                        if (k > 0) out.push_back(",");
+                        if (!one(out)) return false;
+                    }
+                    out.push_back(">");
+                } else {
+                    auto ty = resolveType({p});
+                    if (!ty || ty->isInvalid() || ty->isUnresolved()) return false;
+                    if (std::dynamic_pointer_cast<UserDefinedType>(ty) && !(scope && scope->getType(p))) return false;
+                }
+                while (idx < parts.size() && (parts[idx] == "ptr" || parts[idx] == "ref")) {
+                    out.push_back(parts[idx] == "ptr" ? "*" : "&");
+                    ++idx;
+                }
+                return true;
+            };
+            if (!one(tokens)) return false;
+            return idx == parts.size();
+        }
+    }
     for (const auto& part : splitOn(piece, "_")) {
         if (part == "ptr") tokens.push_back("*");
         else if (part == "ref") tokens.push_back("&");
@@ -865,6 +1018,46 @@ bool GenericInstantiator::ensureFunctionInstanceByCallee(const std::string& call
     }
     pending().push_back(expr);
     DEBUG_LOG("[GenericInstantiator] Instantiated function " + instName);
+    return true;
+}
+
+bool GenericInstantiator::ensureClassInstanceByCallee(const std::string& callee, std::string& instName) {
+    if (templates().empty()) return false;
+    const std::string bare = bareName(callee);
+
+    // Longest struct- or class-template name that prefixes the callee (`Box_int` -> Box, `Pair_int` -> Pair).
+    const std::string* bestKey = nullptr;
+    for (const auto& [key, info] : templates()) {
+        (void)info;
+        const std::string k = bareName(key);
+        if (bare.size() > k.size() + 1 && bare.compare(0, k.size(), k) == 0 && bare[k.size()] == '_') {
+            if (!bestKey || k.size() > bareName(*bestKey).size()) bestKey = &key;
+        }
+    }
+    if (!bestKey) return false;
+    auto tit = templates().find(*bestKey);
+    if (tit == templates().end()) return false;
+    const Template& tmpl = tit->second;
+
+    const std::string tail = bare.substr(bareName(*bestKey).size() + 1);
+    const auto pieces = splitOn(tail, "__");
+    if (pieces.size() != tmpl.typeParams.size()) return false;
+
+    std::vector<std::shared_ptr<Type>> typeArgs;
+    for (const auto& piece : pieces) {
+        std::vector<std::string> tokens;
+        if (!decodeSpelling(piece, tmpl.scope, tokens)) return false;
+        auto ty = resolveType(tokens);
+        if (!ty || ty->isInvalid()) return false;
+        typeArgs.push_back(ty);
+    }
+
+    const std::string name = tmpl.name + "_" + mangleTypeArgs(typeArgs);
+    auto udt = std::make_shared<UserDefinedType>(name);
+    udt->templateName = tmpl.name;
+    udt->typeArgs = typeArgs;
+    if (!ensureInstance(udt)) return false;
+    instName = name;
     return true;
 }
 

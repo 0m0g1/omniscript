@@ -14,6 +14,7 @@
 namespace Omniscript {
 
 class FunctionDeclaration;
+class ClassMember;
 
 // Canonical mangled spelling of a type, used in instance names: i64 -> "i64", T* -> "T_ptr",
 // List<i64> -> "List_i64". Spelling aliases (i64 / int64) unify because it works on resolved types.
@@ -70,6 +71,23 @@ public:
                                  SymbolTableType scope);
 
     static bool hasTemplate(const std::string& name);
+    // Number of type parameters of a registered struct/class template (0 when unknown). Used to decode nested
+    // generic arguments in call spellings (`Box_Box_int`).
+    static int templateArity(const std::string& name);
+
+    // Step 8: `class Box<T> { ... }`. Called by ConstructClassPrototype::express. The class members are kept here and
+    // the ordinary template registry gets an entry (empty body) so hasTemplate / ensureInstance find it; ensureInstance
+    // then rebuilds the instance as a ConstructClassPrototype named "<template>_<args>".
+    static void registerClassTemplate(const std::string& name,
+                                      const std::vector<std::shared_ptr<ClassMember>>& members,
+                                      const std::vector<std::string>& parentClasses,
+                                      bool isAbstract,
+                                      const GenericParamList& typeParams,
+                                      SymbolTableType scope);
+
+    // `Box<int>()` reaches the call lowering as a call of "Box_int" (the lazy-function spelling). If `callee` names an
+    // instance of a registered CLASS template, instantiates it and returns its instance name ("Box_i32") in `instName`.
+    static bool ensureClassInstanceByCallee(const std::string& callee, std::string& instName);
 
     // Instantiates `udt` (a type produced by resolveType with templateName/typeArgs set) if its
     // template is known and it hasn't been instantiated yet. The concrete struct is expressed in
