@@ -20,7 +20,7 @@ const std::unordered_map<std::string, TokenTypes> Lexer::keywordMap_ = {
     {"variant", TokenTypes::Variant}, {"any", TokenTypes::Any}, {"enum", TokenTypes::Enum},
     {"public", TokenTypes::Public}, {"private", TokenTypes::Private}, {"protected", TokenTypes::Protected},
     {"override", TokenTypes::Override}, {"virtual", TokenTypes::Virtual}, {"static", TokenTypes::Static},
-    {"final", TokenTypes::Final}, {"const", TokenTypes::Const}, {"true", TokenTypes::True},
+    {"final", TokenTypes::Final}, {"abstract", TokenTypes::Abstract}, {"const", TokenTypes::Const}, {"true", TokenTypes::True},
     {"false", TokenTypes::False}, {"nullptr", TokenTypes::Nullptr}, {"null", TokenTypes::Null},
     {"xor", TokenTypes::LogicalXor}, {"include", TokenTypes::Include}, {"import", TokenTypes::Import},
     {"from", TokenTypes::From}, {"module", TokenTypes::Module}, {"mod", TokenTypes::Module},
@@ -45,7 +45,8 @@ static const std::unordered_map<std::string, std::vector<std::string>> kKeywordA
     {"xor", {"exclusiveOr"}},               {"public", {"isPublic"}},
     {"private", {"isPrivate"}},             {"protected", {"isProtected"}},
     {"override", {"overridden"}},           {"virtual", {"isVirtual"}},
-    {"extends", {"parent", "base"}},        {"intrinsic", {"builtin"}}
+    {"extends", {"parent", "base"}},        {"intrinsic", {"builtin"}},
+    {"abstract", {"isAbstract"}}
 };
 
 bool Lexer::isKeywordWord(const std::string& word) {
@@ -198,6 +199,7 @@ Token Lexer::getNextToken() {
                 case TokenTypes::Variant:
                 case TokenTypes::Any:
                 case TokenTypes::Final:
+                case TokenTypes::Abstract:
                 case TokenTypes::Override:
                 case TokenTypes::Virtual:
                 case TokenTypes::Volatile:
@@ -285,7 +287,9 @@ Token Lexer::getNextToken() {
                                 }
                                 break;
                             default:                    // modifiers: public/private/protected/static <something>
-                                asIdentifier = !(next == TokenTypes::Identifier || Token::isKeywordType(next));
+                                // `~` too: `virtual ~destructor()` / `public ~destructor()` (a modifier before a destructor).
+                                asIdentifier = !(next == TokenTypes::Identifier || next == TokenTypes::Tilde ||
+                                                 Token::isKeywordType(next));
                                 break;
                         }
                     }

@@ -1,5 +1,9 @@
+#include <map>
+#include <unordered_map>
 #include <unordered_set>
+#include <algorithm>
 #include <typeinfo>
+#include <omniscript/Types/Types.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -461,6 +465,229 @@ std::shared_ptr<Expression> ConstructStructPrototype::express(SymbolTableType sc
     return block;
 }
 
+std::shared_ptr<UserDefinedType> getBaseClassType(SymbolTableType scope, const std::string& className) {
+    if (!scope) return nullptr;
+    auto cls = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(className));
+    if (!cls || cls->baseTypes.empty() || !cls->baseTypes.front()) return nullptr;
+    // Re-resolve by name: types are cloned around, the registered one carries the full parameter list.
+    auto base = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(cls->baseTypes.front()->getName()));
+    return base ? base : std::dynamic_pointer_cast<UserDefinedType>(cls->baseTypes.front());
+}
+
+namespace {
+using AccessLevel = MemberModifiers::AccessModifier;
+// class -> member -> access. Overloads share one entry holding the most permissive level (public > protected > private).
+std::unordered_map<std::string, std::unordered_map<std::string, AccessLevel>>& classAccessTable() {
+    static std::unordered_map<std::string, std::unordered_map<std::string, AccessLevel>> table;
+    return table;
+}
+int accessRank(AccessLevel a) { return a == AccessLevel::Public ? 2 : (a == AccessLevel::Protected ? 1 : 0); }
+
+// The class whose code is being compiled in `scope`: a method body runs in a scope named 'Class.method' (nested blocks,
+// lambdas and field defaults sit below it or in a scope named 'Class'), so every dotted prefix and segment of every scope
+// name up the chain is tried against the registered classes.
+std::string enclosingClassName(SymbolTableType scope) {
+    auto& table = classAccessTable();
+    for (auto s = scope; s; s = s->getParent()) {
+        const std::string n = s->getName();
+        if (n.empty()) continue;
+        if (table.count(n)) return n;
+        size_t pos = 0;
+        while ((pos = n.find('.', pos)) != std::string::npos) {
+            const std::string prefix = n.substr(0, pos);
+            if (table.count(prefix)) return prefix;
+            ++pos;
+        }
+        pos = 0;
+        while (pos <= n.size()) {
+            size_t dot = n.find('.', pos);
+            const std::string seg = n.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+            if (table.count(seg)) return seg;
+            if (dot == std::string::npos) break;
+            pos = dot + 1;
+        }
+    }
+    return "";
+}
+} // namespace
+
+void registerClassMemberAccess(const std::string& className, const std::string& member, MemberModifiers::AccessModifier access) {
+    auto& entry = classAccessTable()[className];
+    auto it = entry.find(member);
+    if (it == entry.end() || accessRank(access) > accessRank(it->second)) entry[member] = access;
+}
+
+bool checkClassMemberAccess(SymbolTableType scope, const std::string& ownerClass, const std::string& member, const FileSpan& span) {
+    auto& table = classAccessTable();
+    auto cls = table.find(ownerClass);
+    if (cls == table.end()) return true;
+    auto it = cls->second.find(member);
+    if (it == cls->second.end() || it->second == AccessLevel::Public) return true;
+
+    const std::string ctx = enclosingClassName(scope);
+    if (ctx == ownerClass) return true;
+    if (it->second == AccessLevel::Protected && !ctx.empty()) {
+        std::unordered_set<std::string> seen{ ctx };
+        std::string current = ctx;
+        while (true) {
+            auto base = getBaseClassType(scope, current);
+            if (!base || !seen.insert(base->name).second) break;
+            if (base->name == ownerClass) return true;
+            current = base->name;
+        }
+    }
+
+    const bool isPrivate = it->second == AccessLevel::Private;
+    const std::string level = isPrivate ? "private" : "protected";
+    const std::string what = member == "constructor" ? "The constructor" : "Member '" + member + "'";
+    console.reportError(
+        Console::SEMANTIC_ERROR,
+        what + " is " + level + " in class '" + ownerClass + "'" +
+            (ctx.empty() ? "" : " (accessed from class '" + ctx + "')"),
+        std::string("To resolve this:\n") +
+        "1. Declare it `public` in '" + ownerClass + "'\n" +
+        (isPrivate ? "2. Or add an accessor method to '" + ownerClass + "' and use that\n"
+                   : "2. Or access it only from '" + ownerClass + "' and the classes derived from it\n") +
+        "Class members are private unless marked `public` or `protected`.",
+        span
+    );
+    return false;
+}
+
+std::string findFieldOwnerInBases(SymbolTableType scope, const std::string& className, const std::string& field) {
+    std::unordered_set<std::string> seen{ className };
+    std::string current = className;
+    while (true) {
+        auto base = getBaseClassType(scope, current);
+        if (!base || !seen.insert(base->name).second) return "";
+        for (const auto& p : base->paramTypes) {
+            if (p && p->getParameterName() == field) return base->name;
+        }
+        current = base->name;
+    }
+}
+
+
+// Step 6c: vtable registries (defined in IRGeneratorObjects.cpp) and the hidden-field test.
+std::unordered_map<std::string, std::vector<std::string>>& classVTableSlots();
+std::unordered_map<std::string, std::vector<std::string>>& classVTableKeys();
+std::unordered_map<std::string, std::vector<unsigned>>& classVptrPaths();
+static bool isHiddenClassField(const std::string& n) { return n == kClassBaseField || n == kClassVptrField; }
+
+// ---- Step 6b: virtual / override / final / abstract bookkeeping (semantic checks only, no code generation yet) ----
+namespace {
+struct VirtualMethodInfo {
+    std::string name;
+    size_t paramCount = 0;     // without the implicit `this`
+    bool isVirtual = false;    // virtual, override or abstract (or overriding an inherited virtual): takes part in dispatch
+    bool isFinal = false;
+    bool isAbstract = false;   // pure virtual: no body
+};
+// class -> the methods that class declares itself (inherited ones are found by walking the base chain)
+std::unordered_map<std::string, std::vector<VirtualMethodInfo>>& classMethodTable() {
+    static std::unordered_map<std::string, std::vector<VirtualMethodInfo>> table;
+    return table;
+}
+std::unordered_set<std::string>& abstractClassSet() {
+    static std::unordered_set<std::string> set;
+    return set;
+}
+size_t methodParamCountWithoutThis(const std::shared_ptr<FunctionDeclaration>& fn) {
+    size_t n = fn->parameters.size();
+    if (n > 0) {
+        auto first = std::dynamic_pointer_cast<ParameterStatement>(fn->parameters.front());
+        if (first && first->getName() == "this") --n;
+    }
+    return n;
+}
+// Nearest base (not `startClass` itself) that declares a method `method` taking `paramCount` parameters.
+const VirtualMethodInfo* findBaseMethod(SymbolTableType scope, const std::string& startClass, const std::string& method,
+                                        size_t paramCount, std::string& ownerOut) {
+    std::unordered_set<std::string> seen{ startClass };
+    std::string current = startClass;
+    while (true) {
+        auto base = getBaseClassType(scope, current);
+        if (!base || !seen.insert(base->name).second) return nullptr;
+        auto it = classMethodTable().find(base->name);
+        if (it != classMethodTable().end()) {
+            for (const auto& m : it->second) {
+                if (m.name == method && m.paramCount == paramCount) { ownerOut = base->name; return &m; }
+            }
+        }
+        current = base->name;
+    }
+}
+} // namespace
+
+bool isAbstractClass(const std::string& className) {
+    return abstractClassSet().count(className) > 0;
+}
+
+bool checkClassInstantiable(const std::string& className, const FileSpan& span) {
+    if (!isAbstractClass(className)) return true;
+    console.reportError(
+        Console::SEMANTIC_ERROR,
+        "Cannot create an instance of abstract class '" + className + "'",
+        "To resolve this:\n"
+        "1. Create an instance of a class derived from '" + className + "' that implements its abstract methods\n"
+        "2. Or remove `abstract` from '" + className + "' and give every method a body",
+        span
+    );
+    return false;
+}
+
+int virtualDispatchSlot(SymbolTableType scope, const std::string& className, const std::string& method, size_t paramCount) {
+    auto kit = classVTableKeys().find(className);
+    if (kit == classVTableKeys().end()) return -1;
+    const std::string key = method + "/" + std::to_string(paramCount);
+    int slot = -1;
+    for (size_t i = 0; i < kit->second.size(); ++i) {
+        if (kit->second[i] == key) { slot = static_cast<int>(i); break; }
+    }
+    if (slot < 0) return -1;
+    // The nearest declaration (own class first, then up the chain) decides: `final` or non-virtual stays direct.
+    std::unordered_set<std::string> seen;
+    std::string current = className;
+    while (!current.empty() && seen.insert(current).second) {
+        auto it = classMethodTable().find(current);
+        if (it != classMethodTable().end()) {
+            for (const auto& m : it->second) {
+                if (m.name == method && m.paramCount == paramCount) return (m.isFinal || !m.isVirtual) ? -1 : slot;
+            }
+        }
+        auto base = getBaseClassType(scope, current);
+        current = base ? base->name : std::string();
+    }
+    return -1;
+}
+
+// Step 6d: same decision as virtualDispatchSlot, but without a scope (used by codegen, which only has the class names):
+// the chain is walked through classBaseNames(). `final` / non-virtual methods and non-polymorphic classes give -1.
+int virtualDispatchSlotByName(const std::string& className, const std::string& method, size_t paramCount) {
+    std::unordered_map<std::string, std::string>& classBaseNames();
+    auto kit = classVTableKeys().find(className);
+    if (kit == classVTableKeys().end()) return -1;
+    const std::string key = method + "/" + std::to_string(paramCount);
+    int slot = -1;
+    for (size_t i = 0; i < kit->second.size(); ++i) {
+        if (kit->second[i] == key) { slot = static_cast<int>(i); break; }
+    }
+    if (slot < 0) return -1;
+    std::unordered_set<std::string> seen;
+    std::string current = className;
+    while (!current.empty() && seen.insert(current).second) {
+        auto it = classMethodTable().find(current);
+        if (it != classMethodTable().end()) {
+            for (const auto& m : it->second) {
+                if (m.name == method && m.paramCount == paramCount) return (m.isFinal || !m.isVirtual) ? -1 : slot;
+            }
+        }
+        auto bit = classBaseNames().find(current);
+        current = bit != classBaseNames().end() ? bit->second : std::string();
+    }
+    return -1;
+}
+
 std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
     DEBUG_LOG();
@@ -472,8 +699,55 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     std::vector<std::shared_ptr<FunctionExpression>> constructors;
     std::shared_ptr<FunctionExpression> destructor = nullptr;
 
+    // Step 1.5: single inheritance (BUG-010). The base is resolved BEFORE this class is registered, so
+    // `class A : A` and a base declared later are reported instead of being ignored. The base is embedded as the
+    // first field (kClassBaseField): a Base* and a Derived* share one address, the destructor member walk destroys
+    // the base subobject after the derived members, and inherited members are reached through `__base`.
+    std::shared_ptr<UserDefinedType> baseClass;
+    if (!parentClasses.empty()) {
+        if (parentClasses.size() > 1) {
+            console.reportError(
+                Console::SEMANTIC_ERROR,
+                Console::formatString("Class '%s' lists %zu base classes; only single inheritance is supported",
+                                      name.c_str(), parentClasses.size()),
+                "To resolve this:\n"
+                "1. Keep one base class: `class " + name + " : " + parentClasses.front() + " { ... }`\n"
+                "2. Move the other base's members into the base you keep",
+                getSpan()
+            );
+            return nullptr;
+        }
+        const std::string& parentName = parentClasses.front();
+        baseClass = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(parentName));
+        if (!baseClass) {
+            console.reportError(
+                Console::TYPE_ERROR,
+                Console::formatString("Base class '%s' of class '%s' was not found in scope '%s'",
+                                      parentName.c_str(), name.c_str(), scope->getName().c_str()),
+                "To resolve this:\n"
+                "1. Declare '" + parentName + "' before '" + name + "'\n"
+                "2. Check the spelling and the module imports",
+                getSpan()
+            );
+            return nullptr;
+        }
+        if (baseClass->kind != Kind::Class) {
+            console.reportError(
+                Console::TYPE_ERROR,
+                Console::formatString("Class '%s' cannot inherit from '%s': it is not a class",
+                                      name.c_str(), parentName.c_str()),
+                "Only a `class` can be a base class; a `struct` has no inheritance.",
+                getSpan()
+            );
+            return nullptr;
+        }
+    }
+
     // Step 2: Create class type
-    auto classType = std::dynamic_pointer_cast<UserDefinedType>(Type::createUserDefinedType(name, Kind::Class));
+    std::vector<std::shared_ptr<Type>> baseTypes;
+    if (baseClass) baseTypes.push_back(baseClass);
+    auto classType = std::dynamic_pointer_cast<UserDefinedType>(
+        Type::createUserDefinedType(name, Kind::Class, {}, {}, baseTypes));
     scope->addType(name, classType);
     DEBUG_LOG("Added class type '" + name + "' to the scope");
 
@@ -490,8 +764,209 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
 
     SymbolTableType localScope = scope->createChildScope(name);
 
-    // Step 1: Process parameters (fields)
-    for (const auto& member : body) {
+    // Step 5: register the access level of every member BEFORE any body is compiled (a method body is checked against
+    // it). A class member is private unless marked; constructors and destructors without a keyword stay public.
+    classAccessTable().erase(name);
+    {
+        classAccessTable()[name];   // an empty entry still marks the class, so scope names resolve to it
+        for (const auto& member : body) {
+            const auto& mods = member->getModifiers();
+            std::string mname = member->getName();
+            if (mname.rfind(name + ".", 0) == 0) mname = mname.substr(name.size() + 1);   // methods may be named 'Class.method'
+            const bool special = mname == "constructor" || mname == "destructor" || mname == name;
+            AccessLevel level = mods.accessExplicit ? mods.access : (special ? AccessLevel::Public : AccessLevel::Private);
+            registerClassMemberAccess(name, mname == name ? std::string("constructor") : mname, level);
+        }
+    }
+
+
+    // Step 6b: override / final / abstract rules. Everything is checked BEFORE any body is compiled, and every problem is
+    // reported (not just the first). A class that breaks a rule is not built.
+    classMethodTable().erase(name);
+    abstractClassSet().erase(name);
+    classVTableSlots().erase(name);
+    classVTableKeys().erase(name);
+    classVptrPaths().erase(name);
+    bool introducesVptr = false;   // step 6c: this class adds the hidden __vptr field
+    if (isAbstract()) abstractClassSet().insert(name);
+    {
+        bool rulesOk = true;
+        auto report = [&](const std::string& msg, const std::string& hint, const FileSpan& at) {
+            console.reportError(Console::SEMANTIC_ERROR, msg, hint, at);
+            rulesOk = false;
+        };
+
+        std::vector<VirtualMethodInfo> own;
+        for (const auto& member : body) {
+            const auto& mods = member->getModifiers();
+            auto func = std::dynamic_pointer_cast<FunctionDeclaration>(member->getDefaultValue());
+            std::string mname = member->getName();
+            if (mname.rfind(name + ".", 0) == 0) mname = mname.substr(name.size() + 1);
+            const bool isCtor = mname == "constructor" || mname == name;
+            const bool isDtor = mname == "destructor" || mname == "~" + name;
+            const FileSpan at = (func && func->getSpan().start.line > 0) ? func->getSpan() : getSpan();
+
+            if (!func) {
+                if (mods.isAbstract) {
+                    report("'abstract' applies to methods only; '" + mname + "' in class '" + name + "' is a field",
+                           "Remove `abstract`, or declare a method: `abstract " + mname + "() => int;`", at);
+                }
+                continue;
+            }
+            if (isCtor) {
+                if (mods.isVirtual || mods.isOverride || mods.isAbstract || mods.isFinal) {
+                    report("The constructor of class '" + name + "' cannot be virtual, override, abstract or final",
+                           "Remove the modifier from the constructor.", at);
+                }
+                continue;
+            }
+            if (isDtor) {
+                if (mods.isOverride || mods.isAbstract) {
+                    report("The destructor of class '" + name + "' cannot be override or abstract",
+                           "Use `virtual ~destructor()` in the base class; the derived destructor needs no modifier.", at);
+                }
+                {
+                    // Step 6e: a virtual destructor takes a vtable slot (key "~destructor/0"); a destructor of a derived
+                    // class is virtual when the nearest base destructor is.
+                    std::string dtorOwner;
+                    const VirtualMethodInfo* baseDtor = findBaseMethod(scope, name, "~destructor", 0, dtorOwner);
+                    VirtualMethodInfo dinfo;
+                    dinfo.name = "~destructor";
+                    dinfo.paramCount = 0;
+                    dinfo.isVirtual = mods.isVirtual || (baseDtor && baseDtor->isVirtual);
+                    if (dinfo.isVirtual) own.push_back(dinfo);
+                }
+                continue;
+            }
+
+            const size_t pc = methodParamCountWithoutThis(func);
+            std::string baseOwner;
+            const VirtualMethodInfo* baseMethod = findBaseMethod(scope, name, mname, pc, baseOwner);
+
+            if (baseMethod && baseMethod->isFinal) {
+                report("Cannot override final method '" + mname + "' of class '" + baseOwner + "' in class '" + name + "'",
+                       "To resolve this:\n1. Remove '" + mname + "' from '" + name + "'\n"
+                       "2. Or remove `final` from '" + baseOwner + "." + mname + "'", at);
+            } else if (mods.isOverride && (!baseMethod || !baseMethod->isVirtual)) {
+                std::string why = "no base class of '" + name + "' declares a virtual method '" + mname + "' taking " +
+                                  std::to_string(pc) + " parameter(s)";
+                if (baseMethod) why = "'" + baseOwner + "." + mname + "' is not virtual";
+                report("Method '" + mname + "' in class '" + name + "' is marked override, but " + why,
+                       "To resolve this:\n1. Mark the base method `virtual` (or `abstract`)\n"
+                       "2. Or remove `override`, or fix the name and the parameter count", at);
+            }
+            if (mods.isAbstract && mods.isFinal) {
+                report("Method '" + mname + "' in class '" + name + "' cannot be both abstract and final",
+                       "An abstract method has no body and must be overridden; remove one of the two modifiers.", at);
+            }
+            if (mods.isAbstract && !isAbstract()) {
+                report("Class '" + name + "' declares abstract method '" + mname + "' but is not abstract",
+                       "Declare the class `abstract class " + name + " { ... }`.", at);
+            }
+
+            VirtualMethodInfo info;
+            info.name = mname;
+            info.paramCount = pc;
+            info.isVirtual = mods.isVirtual || mods.isOverride || mods.isAbstract || (baseMethod && baseMethod->isVirtual);
+            info.isFinal = mods.isFinal;
+            info.isAbstract = mods.isAbstract;
+            own.push_back(info);
+        }
+        classMethodTable()[name] = own;
+
+        // A class that is not abstract must implement every abstract method it inherits.
+        if (!isAbstract()) {
+            std::vector<std::string> chain;
+            {
+                std::unordered_set<std::string> seen;
+                std::string current = name;
+                while (!current.empty() && seen.insert(current).second) {
+                    chain.push_back(current);
+                    auto base = getBaseClassType(scope, current);
+                    current = base ? base->name : "";
+                }
+                std::reverse(chain.begin(), chain.end());   // root first
+            }
+            std::map<std::string, std::pair<std::string, std::string>> pending;   // "name/paramCount" -> {owner, name}
+            for (const auto& cls : chain) {
+                auto it = classMethodTable().find(cls);
+                if (it == classMethodTable().end()) continue;
+                for (const auto& m : it->second) {
+                    const std::string key = m.name + "/" + std::to_string(m.paramCount);
+                    if (m.isAbstract) pending[key] = { cls, m.name };
+                    else pending.erase(key);
+                }
+            }
+            for (const auto& entry : pending) {
+                report("Class '" + name + "' does not implement abstract method '" + entry.second.second + "' declared in '" + entry.second.first + "'",
+                       "To resolve this:\n1. Add `override " + entry.second.second + "(...) => ... { }` to '" + name + "'\n"
+                       "2. Or declare '" + name + "' abstract", getSpan());
+            }
+        }
+
+        if (!rulesOk) return nullptr;
+
+        // Step 6c: vtable layout = the base's slots (same order), an override reuses its slot, a new virtual appends.
+        {
+            std::vector<std::string> slots, keys;
+            std::vector<unsigned> path;
+            bool basePolymorphic = false;
+            if (baseClass) {
+                auto kit = classVTableKeys().find(baseClass->name);
+                auto sit = classVTableSlots().find(baseClass->name);
+                auto pit = classVptrPaths().find(baseClass->name);
+                if (kit != classVTableKeys().end() && sit != classVTableSlots().end() && pit != classVptrPaths().end()
+                    && !kit->second.empty()) {
+                    basePolymorphic = true;
+                    keys = kit->second;
+                    slots = sit->second;
+                    path.push_back(0);   // through __base
+                    path.insert(path.end(), pit->second.begin(), pit->second.end());
+                }
+            }
+            bool ownVirtual = false;
+            for (const auto& m : own) {
+                if (!m.isVirtual) continue;
+                ownVirtual = true;
+                const std::string key = m.name + "/" + std::to_string(m.paramCount);
+                const std::string impl = m.isAbstract ? std::string()
+                                       : (m.name == "~destructor" ? name + ".destructor" : name + "." + m.name);
+                size_t idx = keys.size();
+                for (size_t i = 0; i < keys.size(); ++i) if (keys[i] == key) { idx = i; break; }
+                if (idx == keys.size()) { keys.push_back(key); slots.push_back(impl); }
+                else slots[idx] = impl;
+            }
+            if (basePolymorphic || ownVirtual) {
+                if (!basePolymorphic) {
+                    introducesVptr = true;
+                    path = { baseClass ? 1u : 0u };   // right after __base (or element 0)
+                }
+                classVTableSlots()[name] = slots;
+                classVTableKeys()[name] = keys;
+                classVptrPaths()[name] = path;
+            }
+        }
+    }
+
+    // Step 1: Process parameters (fields). The embedded base, when there is one, is field 0.
+    std::vector<std::shared_ptr<ClassMember>> fieldMembers;
+    if (baseClass) {
+        MemberModifiers baseModifiers;
+        baseModifiers.access = MemberModifiers::AccessModifier::Private;
+        // A clone: the loop below stamps the field name on the type object, which must not be the shared base type.
+        fieldMembers.push_back(std::make_shared<ClassMember>(
+            kClassBaseField, baseClass->clone(), nullptr, baseModifiers));
+    }
+    if (introducesVptr) {
+        // Step 6c: hidden vtable pointer. A plain pointer field with no default: the constructors store the vtable.
+        MemberModifiers vptrModifiers;
+        vptrModifiers.access = MemberModifiers::AccessModifier::Private;
+        fieldMembers.push_back(std::make_shared<ClassMember>(
+            kClassVptrField, Type::createPointerType(resolveType({"int8"})), nullptr, vptrModifiers));
+    }
+    fieldMembers.insert(fieldMembers.end(), body.begin(), body.end());
+
+    for (const auto& member : fieldMembers) {
         if (auto method = std::dynamic_pointer_cast<FunctionDeclaration>(member->getDefaultValue())) {
             continue;
         }
@@ -543,6 +1018,8 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     {
         std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs();
         typeFieldDefaultExprs()[name] = fieldDefaultExprs;
+        std::unordered_map<std::string, std::string>& classBaseNames();
+        if (baseClass) classBaseNames()[name] = baseClass->name;
     }
 
     // Step 3: Process methods (functions, constructor, destructor)
@@ -562,6 +1039,10 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     for (const auto& member : body) {
         if (auto func = std::dynamic_pointer_cast<FunctionDeclaration>(member->getDefaultValue())) {
             auto funcName = func->getName();
+
+            // Step 6c: an abstract method has no body and gets no emitted function (no missing-return warning).
+            // Its prototype stays registered above; its vtable slot is null.
+            if (member->getModifiers().isAbstract) continue;
 
             func->compileBody(scope); // Compile function body into expressions
 
@@ -632,6 +1113,8 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
         return nullptr;
     }
     
+    if (!checkClassInstantiable(objectType, getSpan())) return nullptr;   // step 6b: abstract class
+
     type = scope->getType(objectType);
     
     // Always create instance with default values first (empty args)
@@ -707,9 +1190,20 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
                     if (m && fieldMatches(m, fieldName)) { target = m; break; }
                 }
                 if (!target) {
+                    const std::string owner = findFieldOwnerInBases(scope, objectType, fieldName);
+                    if (!owner.empty()) {
+                        console.reportError(
+                            Console::TYPE_ERROR,
+                            Console::formatString("Field '%s' of '%s' is inherited from '%s' and cannot be set in a literal yet",
+                                                  fieldName.c_str(), objectType.c_str(), owner.c_str()),
+                            "Set it in a constructor of '" + objectType + "': `this." + fieldName + " = ...;`",
+                            getSpan()
+                        );
+                        return nullptr;
+                    }
                     std::string availableFields;
                     for (const auto& m : instanceMembers) {
-                        if (m) availableFields += " - " + m->getName() + "\n";
+                        if (m && !isHiddenClassField(m->getName())) availableFields += " - " + m->getName() + "\n";
                     }
                     console.reportError(
                         Console::TYPE_ERROR,
@@ -720,13 +1214,18 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
                     return nullptr;
                 }
             } else {
+                // The embedded base (field 0 of a derived class) is not initialised positionally.
+                while (positional < instanceMembers.size() && instanceMembers[positional] &&
+                       isHiddenClassField(instanceMembers[positional]->getName())) ++positional;
                 if (positional < instanceMembers.size()) target = instanceMembers[positional];
                 ++positional;
                 if (!target) {
                     console.reportError(
                         Console::TYPE_ERROR,
                         Console::formatString("Too many initialisers for '%s' (it has %zu fields)",
-                                              objectType.c_str(), instanceMembers.size()),
+                                              objectType.c_str(),
+                                              static_cast<size_t>(std::count_if(instanceMembers.begin(), instanceMembers.end(),
+                                                  [](const std::shared_ptr<MemberExpression>& m) { return m && !isHiddenClassField(m->getName()); }))),
                         "Remove the extra values or add a constructor.",
                         getSpan()
                     );

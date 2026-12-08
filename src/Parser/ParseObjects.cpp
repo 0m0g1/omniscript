@@ -85,6 +85,8 @@ std::shared_ptr<Statement> Parser::parseObject() {
     return nullptr;
 }
 
+extern std::string g_lastParentInitName;   // ParseFunctions.cpp
+
 std::shared_ptr<Statement> Parser::parseClass() {
     Token startToken = currentToken;
     eat(TokenTypes::Class);
@@ -118,6 +120,9 @@ std::shared_ptr<Statement> Parser::parseClass() {
     bool hasDestructor = false;
 
     while (currentToken.getType() != TokenTypes::RightBrace) {
+        // Position of the member's first token (its modifiers included): errors raised later, while the class is
+        // built (a field without a type, a field that fails to evaluate), report this span.
+        const FileSpan memberSpan = errorSpanAtCurrentToken();
         MemberModifiers modifiers = parseMemberModifiers();
         // `const n: int = 5;` / `public const n: int = 5;` (K15): the modifier parser does not take `const`.
         while (currentToken.getType() == TokenTypes::Const) {
@@ -263,8 +268,46 @@ std::shared_ptr<Statement> Parser::parseClass() {
             defaulted->pushContext(className);
             valueExpr = defaulted;
             modifiers.isDefault = true;
+        } else if (currentToken.getType() == TokenTypes::LeftParen && modifiers.isAbstract) {
+            // 6a: `abstract area(a: int) => int;` - a pure virtual method has no body. It is built like the
+            // defaulted ctor above (empty body, no `this` parameter: that is added when the class is expressed).
+            // Semantic checks (must be in a class that can be derived from, override required in D) are step 6b.
+            auto params = parseParameters();
+            std::shared_ptr<Type> retType = resolveType({"void"});
+            if (currentToken.getType() == TokenTypes::Arrow || currentToken.getType() == TokenTypes::Lambda) {
+                eat(currentToken.getType());
+                retType = resolveType(parseType());
+            }
+            if (currentToken.getType() != TokenTypes::Semicolon) {
+                console.reportError(Console::SYNTAX_ERROR,
+                    "Abstract method '" + memberName + "' of class '" + className + "' cannot have a body; end it with ';'.",
+                    errorSpanAtCurrentToken());
+                return nullptr;
+            }
+            auto abstractFn = std::make_shared<FunctionDeclaration>(
+                className + "." + memberName,
+                params,
+                BlockStatement::create(),
+                retType
+            );
+            abstractFn->pushContext(className);
+            valueExpr = abstractFn;
         } else if (currentToken.getType() == TokenTypes::LeftParen) {
+            g_lastParentInitName.clear();
             valueExpr = parseLambdaFunction(className + "." + memberName);
+            if (!g_lastParentInitName.empty()) {
+                const std::string initName = g_lastParentInitName;
+                g_lastParentInitName.clear();
+                if (parentClasses.empty()) {
+                    console.reportError(Console::SYNTAX_ERROR,
+                        "Class '" + className + "' has no base class, so its constructor cannot call '" + initName + "(...)'.",
+                        errorSpanAtCurrentToken());
+                } else if (std::find(parentClasses.begin(), parentClasses.end(), initName) == parentClasses.end()) {
+                    console.reportError(Console::SYNTAX_ERROR,
+                        "'" + initName + "' is not a base class of '" + className + "' (its base is '" + parentClasses.front() + "').",
+                        errorSpanAtCurrentToken());
+                }
+            }
             auto methodExpr = std::dynamic_pointer_cast<FunctionDeclaration>(valueExpr);
             if (!methodExpr) {
                 console.reportError(Console::SYNTAX_ERROR,
@@ -276,6 +319,7 @@ std::shared_ptr<Statement> Parser::parseClass() {
         }
 
         auto member = std::make_shared<ClassMember>(memberName, typeExpr, valueExpr, modifiers);
+        member->setSpan(memberSpan);
         members.push_back(member);
 
         if (currentToken.getType() == TokenTypes::Semicolon) {

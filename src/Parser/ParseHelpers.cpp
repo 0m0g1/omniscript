@@ -386,6 +386,7 @@ MemberModifiers Parser::parseMemberModifiers() {
            currentToken.getType() == TokenTypes::Static ||
            currentToken.getType() == TokenTypes::Final ||
            currentToken.getType() == TokenTypes::Virtual ||
+           currentToken.getType() == TokenTypes::Abstract ||
            (currentToken.getType() == TokenTypes::Const &&
             lexer.peekToken(1).getType() != TokenTypes::Identifier &&
             lexer.peekToken(1).getType() != TokenTypes::Colon &&
@@ -404,6 +405,7 @@ MemberModifiers Parser::parseMemberModifiers() {
             //     return modifiers;
             // }
             modifiers.access = MemberModifiers::AccessModifier::Private;
+            modifiers.accessExplicit = true;
             eat(TokenTypes::Private);
         } else if (currentToken.getType() == TokenTypes::Public) {
             // if (modifiers.access != MemberModifiers::AccessModifier::None) {
@@ -416,6 +418,7 @@ MemberModifiers Parser::parseMemberModifiers() {
             //     return modifiers;
             // }
             modifiers.access = MemberModifiers::AccessModifier::Public;
+            modifiers.accessExplicit = true;
             eat(TokenTypes::Public);
         } else if (currentToken.getType() == TokenTypes::Protected) {
             // if (modifiers.access != MemberModifiers::AccessModifier::None) {
@@ -428,6 +431,7 @@ MemberModifiers Parser::parseMemberModifiers() {
             //     return modifiers;
             // }
             modifiers.access = MemberModifiers::AccessModifier::Protected;
+            modifiers.accessExplicit = true;
             eat(TokenTypes::Protected);
         } else if (currentToken.getType() == TokenTypes::Override) {
             if (modifiers.shouldOverride) {
@@ -439,7 +443,9 @@ MemberModifiers Parser::parseMemberModifiers() {
                 );
                 return modifiers;
             }
+            // 6a: set BOTH flags; the semantic side reads isOverride, older code reads shouldOverride.
             modifiers.shouldOverride = true;
+            modifiers.isOverride = true;
             eat(TokenTypes::Override);
         } else if (currentToken.getType() == TokenTypes::Static) {
             if (modifiers.isStatic) {
@@ -477,6 +483,21 @@ MemberModifiers Parser::parseMemberModifiers() {
             }
             modifiers.isVirtual = true;
             eat(TokenTypes::Virtual);
+        } else if (currentToken.getType() == TokenTypes::Abstract) {
+            if (modifiers.isAbstract) {
+                console.reportError(
+                    Console::SYNTAX_ERROR,
+                    "Duplicate 'abstract' modifier",
+                    "To resolve this:\n1. Use 'abstract' only once\n2. Check modifier syntax\n3. Remove duplicate modifiers",
+                    span
+                );
+                return modifiers;
+            }
+            // `abstract` on a method = pure virtual (implicitly virtual, no body).
+            modifiers.isAbstract = true;
+            modifiers.isVirtual = true;
+            modifiers.isPureVirtual = true;
+            eat(TokenTypes::Abstract);
         } else if (currentToken.getType() == TokenTypes::Const) {
             if (modifiers.isConst) {
                 console.reportError(

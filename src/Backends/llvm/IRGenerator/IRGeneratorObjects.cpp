@@ -16,6 +16,55 @@ std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeF
     return m;
 }
 
+// Class name -> name of its (single) base class. Filled by ConstructClassPrototype, read by generateFunctionBody so a
+// derived constructor initialises its embedded base (defaults + Base.constructor) before its own body runs (step 4).
+std::unordered_map<std::string, std::string>& classBaseNames() {
+    static std::unordered_map<std::string, std::string> m;
+    return m;
+}
+
+// Step 6c: vtable layout per polymorphic class (empty / absent for classes without virtual methods). Filled by
+// ConstructClassPrototype (PrototypeStatements.cpp), read by generateFunctionBody / addMainFunction (IRGenFunctions.cpp).
+//  classVTableSlots: slot index -> LLVM function name of the implementation ("" = abstract, null slot)
+//  classVTableKeys:  slot index -> "method/paramCount" (what a virtual call (step 6d) looks the slot up by)
+//  classVptrPaths:   GEP indices (after the leading 0) from a `Class*` to its hidden vptr field
+std::unordered_map<std::string, std::vector<std::string>>& classVTableSlots() {
+    static std::unordered_map<std::string, std::vector<std::string>> m;
+    return m;
+}
+std::unordered_map<std::string, std::vector<std::string>>& classVTableKeys() {
+    static std::unordered_map<std::string, std::vector<std::string>> m;
+    return m;
+}
+std::unordered_map<std::string, std::vector<unsigned>>& classVptrPaths() {
+    static std::unordered_map<std::string, std::vector<unsigned>> m;
+    return m;
+}
+
+// Step 6d/6e: slot of `key` ("method/paramCount", destructor "~destructor/0") in class `cls`'s vtable; -1 when absent.
+int findVTableSlot(const std::string& cls, const std::string& key) {
+    auto it = classVTableKeys().find(cls);
+    if (it == classVTableKeys().end()) return -1;
+    for (size_t i = 0; i < it->second.size(); ++i) if (it->second[i] == key) return static_cast<int>(i);
+    return -1;
+}
+
+// Step 6d/6e: loads the function pointer in vtable slot `slot` of the object `obj` (a `cls*`): GEP to the hidden
+// __vptr (same path the constructors store through), load the vtable pointer, GEP the slot, load the function.
+// nullptr when `cls` is not polymorphic or `obj` is not a pointer.
+llvm::Value* loadVirtualSlot(llvm::IRBuilderBase& B, llvm::LLVMContext& ctx, const std::string& cls, size_t slot, llvm::Value* obj) {
+    auto pit = classVptrPaths().find(cls);
+    auto* st = llvm::StructType::getTypeByName(ctx, cls);
+    if (pit == classVptrPaths().end() || !st || !obj || !obj->getType()->isPointerTy()) return nullptr;
+    std::vector<llvm::Value*> idx{ B.getInt32(0) };
+    for (unsigned i : pit->second) idx.push_back(B.getInt32(i));
+    llvm::Type* ptrTy = llvm::PointerType::getUnqual(ctx);
+    llvm::Value* vptrAddr = B.CreateInBoundsGEP(st, obj, idx, "vptr.addr");
+    llvm::Value* vtable = B.CreateLoad(ptrTy, vptrAddr, "vtable");
+    llvm::Value* slotAddr = B.CreateInBoundsGEP(ptrTy, vtable, { B.getInt64(slot) }, "vslot.addr");
+    return B.CreateLoad(ptrTy, slotAddr, "vfn");
+}
+
 std::string instanceAliasTarget(const std::string& name);
 std::string canonicalTypeName(const std::string& name);
 

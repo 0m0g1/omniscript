@@ -18,6 +18,7 @@
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/DynamicLibraryLLVMResolver.h>
 
 #include <algorithm>
+#include <map>
 #include <functional>
 #include <cctype>
 #include <filesystem>
@@ -34,6 +35,19 @@
 namespace Omniscript { std::string canonicalTypeName(const std::string& name); }
 
 namespace Omniscript {
+
+// Step 6c: vtable registries (defined in IRGeneratorObjects.cpp) and the vtable globals created so far, per module.
+// A vtable global is created (declaration only) by the first constructor that stores it; its initializer is filled by
+// addMainFunction once every method function exists.
+std::unordered_map<std::string, std::vector<std::string>>& classVTableSlots();
+std::unordered_map<std::string, std::vector<std::string>>& classVTableKeys();
+std::unordered_map<std::string, std::vector<unsigned>>& classVptrPaths();
+namespace {
+std::map<std::pair<llvm::Module*, std::string>, llvm::GlobalVariable*>& vtableGlobals() {
+    static std::map<std::pair<llvm::Module*, std::string>, llvm::GlobalVariable*> m;
+    return m;
+}
+} // namespace
 void IRGenerator::createEntryFunction() {
     DEBUG_LOG("creating the entry function '__top_level'.");
     // CHANGE: Always create __top_level__ as returning i32 (process exit code)
@@ -65,9 +79,58 @@ void IRGenerator::createEntryFunction() {
     Builder->SetInsertPoint(entry);
 }
 
+// Step 6c/6e: defines the initializer of every vtable global created so far in `mod` (abstract slot = null). Called from
+// IRGenerator::finalize() (every mode, JIT included) and addMainFunction(); filled globals are skipped, so a second call is a no-op.
+void fillVTables(llvm::Module* mod, llvm::LLVMContext& ctx) {
+    if (!mod) return;
+    for (auto& entry : vtableGlobals()) {
+        llvm::GlobalVariable* gv = entry.second;
+        if (entry.first.first != mod || !gv || gv->hasInitializer()) continue;
+        auto sit = classVTableSlots().find(entry.first.second);
+        if (sit == classVTableSlots().end()) continue;
+        auto* arrTy = llvm::cast<llvm::ArrayType>(gv->getValueType());
+        llvm::Constant* nullPtr = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+        std::vector<llvm::Constant*> elems;
+        auto kit = classVTableKeys().find(entry.first.second);
+        for (size_t slotIdx = 0; slotIdx < sit->second.size(); ++slotIdx) {
+            const std::string& impl = sit->second[slotIdx];
+            llvm::Function* fn = impl.empty() ? nullptr : mod->getFunction(impl);
+            // Methods are emitted under a mangled name, "<Class>.<method>(<param types>)": match `<impl>(` with the
+            // right parameter count (the key is "method/paramCount"; `this` is one more parameter).
+            if (!fn && !impl.empty() && kit != classVTableKeys().end() && slotIdx < kit->second.size()) {
+                const std::string& key = kit->second[slotIdx];
+                const size_t slash = key.rfind('/');
+                const size_t wantArgs = (slash == std::string::npos ? 0 : static_cast<size_t>(std::stoul(key.substr(slash + 1)))) + 1;
+                const std::string prefix = impl + "(";
+                for (llvm::Function& cand : mod->functions()) {
+                    if (cand.arg_size() == wantArgs && cand.getName().starts_with(prefix)) { fn = &cand; break; }
+                }
+            }
+            // Step 6e: destructors are emitted with a mangled suffix (see findDestructor): match `<Class>.destructor*`.
+            static const std::string kDtorSuffix = ".destructor";
+            if (!fn && impl.size() > kDtorSuffix.size() &&
+                impl.compare(impl.size() - kDtorSuffix.size(), kDtorSuffix.size(), kDtorSuffix) == 0) {
+                for (llvm::Function& cand : mod->functions()) {
+                    if (cand.arg_size() == 1 && cand.getName().starts_with(impl)) { fn = &cand; break; }
+                }
+            }
+            if (!impl.empty() && !fn) {
+                console.reportWarning("vtable of '" + entry.first.second + "': method function '" + impl + "' was not generated", FileSpan{});
+            }
+            elems.push_back(fn ? static_cast<llvm::Constant*>(fn) : nullPtr);
+        }
+        if (elems.size() != arrTy->getNumElements()) continue;
+        gv->setInitializer(llvm::ConstantArray::get(arrTy, elems));
+        gv->setConstant(true);
+    }
+}
+
 // Generates a main function if none exists, ensuring no recursion
 void IRGenerator::addMainFunction() {
     if (!Module) return;
+
+    // Step 6c: every method function exists now, so the vtable initializers can be filled (abstract slot = null).
+    fillVTables(Module.get(), *Context);
 
     // Get or create the top-level function
     llvm::Function* topFunc = Module->getFunction("__top_level__");
@@ -1772,29 +1835,111 @@ void IRGenerator::generateFunctionBody(
         }
     }
 
+    // Step 6c: a constructor of a polymorphic class stores its vtable pointer into the hidden __vptr field, AFTER the
+    // base constructor ran (so the most derived constructor wins). With an explicit `: A(x)` parent call (the first
+    // body statement) the store happens right after that statement.
+    bool vptrAfterFirstStmt = false;
+    bool vptrExplicitParent = false;
+    std::string vptrOwner;
+    auto emitVptrStore = [&](const std::string& cls) {
+        auto sit = classVTableSlots().find(cls);
+        auto pit = classVptrPaths().find(cls);
+        if (sit == classVTableSlots().end() || pit == classVptrPaths().end() || sit->second.empty()) return;
+        auto* st = llvm::StructType::getTypeByName(*Context, cls);
+        if (!st) return;
+        llvm::Module* mod = function->getParent();
+        auto* arrTy = llvm::ArrayType::get(llvm::PointerType::getUnqual(*Context), sit->second.size());
+        llvm::GlobalVariable*& gv = vtableGlobals()[{ mod, cls }];
+        if (!gv) {
+            gv = new llvm::GlobalVariable(*mod, arrTy, true, llvm::GlobalValue::ExternalLinkage, nullptr, "vtable." + cls);
+        }
+        std::vector<llvm::Value*> idx{ Builder->getInt32(0) };
+        for (unsigned i : pit->second) idx.push_back(Builder->getInt32(i));
+        llvm::Value* slot = Builder->CreateInBoundsGEP(st, function->getArg(0), idx, "vptr.slot");
+        Builder->CreateStore(gv, slot);
+    };
+
     // A `<T>.constructor` stores the declared field defaults first, so fields the constructor does not
     // assign keep them (K02: `struct S { n: int = 7; constructor(v: int) {...} }`).
+    // Step 4: a constructor of a class with a base then initialises the embedded base subobject (element 0):
+    // the base's own field defaults, then `Base.constructor(this)` (which does the same for ITS base), and only
+    // after that the derived body runs. An explicit parent call with arguments is not supported yet.
     {
         std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& typeFieldDefaultExprs();
+        std::unordered_map<std::string, std::string>& classBaseNames();
         const std::string fname = function->getName().str();
         const size_t cpos = fname.find(".constructor");
-        // Only constructors with user parameters: a `this`-only constructor is called after createStructInstance
-        // already stored the defaults (or a field literal's values), which this would overwrite.
-        if (cpos != std::string::npos && function->arg_size() >= 2 && function->getArg(0)->getName() == "this") {
+        if (cpos != std::string::npos && function->arg_size() >= 1 && function->getArg(0)->getName() == "this") {
             const std::string ownerName = fname.substr(0, cpos);
             auto* owner = llvm::StructType::getTypeByName(*Context, ownerName);
-            auto it = typeFieldDefaultExprs().find(ownerName);
-            if (owner && it != typeFieldDefaultExprs().end() && it->second.size() == owner->getNumElements()) {
-                for (unsigned i = 0; i < owner->getNumElements(); ++i) {
+            llvm::Value* thisArg = function->getArg(0);
+
+            // Stores the declared defaults of the fields `t` itself declares (not the embedded base's element 0).
+            auto storeDefaults = [&](const std::string& key, llvm::StructType* t, llvm::Value* ptr) {
+                auto it = typeFieldDefaultExprs().find(key);
+                if (it == typeFieldDefaultExprs().end() || it->second.size() != t->getNumElements()) return;
+                const unsigned first = classBaseNames().count(key) ? 1u : 0u;
+                for (unsigned i = first; i < t->getNumElements(); ++i) {
                     if (!it->second[i]) continue;
                     llvm::Value* v = codegen(it->second[i], localScope);
                     if (!v) continue;
-                    llvm::Type* expected = owner->getElementType(i);
+                    llvm::Type* expected = t->getElementType(i);
                     if (v->getType()->isPointerTy() && !expected->isPointerTy()) v = Builder->CreateLoad(expected, v);
                     if (v->getType() != expected) v = generateCast(v, expected);
                     if (!v || v->getType() != expected) continue;   // incompatible default: leave the field as is
-                    Builder->CreateStore(v, Builder->CreateStructGEP(owner, function->getArg(0), i));
+                    Builder->CreateStore(v, Builder->CreateStructGEP(t, ptr, i));
                 }
+            };
+
+            if (owner) {
+                // Only constructors with user parameters: a `this`-only constructor is called after createStructInstance
+                // / createNew already stored the defaults (or a field literal's values), which this would overwrite.
+                if (function->arg_size() >= 2) storeDefaults(ownerName, owner, thisArg);
+
+                if (classBaseNames().count(ownerName) && owner->getNumElements() > 0) {
+                    auto* baseSt = llvm::dyn_cast<llvm::StructType>(owner->getElementType(0));
+                    if (baseSt && baseSt->hasName()) {
+                        const std::string baseName = baseSt->getName().str();
+                        llvm::Value* basePtr = Builder->CreateStructGEP(owner, thisArg, 0, "base.this");
+                        storeDefaults(baseName, baseSt, basePtr);
+                        // `constructor(x: int) : A(x) { ... }` is parsed into a first body statement
+                        // `this.__base.constructor(x);`. Then that call IS the base initialisation: the implicit
+                        // parameterless Base.constructor below must not run as well (double init, or a bogus
+                        // "no constructor without parameters" error when the base only has parameterised ones).
+                        bool explicitParentInit = false;
+                        if (!body.empty() && body.front()) {
+                            const std::string first = body.front()->toString();
+                            explicitParentInit = first.rfind("Call: " + baseName + ".constructor", 0) == 0;
+                        }
+
+                        vptrExplicitParent = explicitParentInit;
+                        llvm::Function* baseCtor = nullptr;
+                        if (!explicitParentInit) {
+                            for (llvm::Function& f : function->getParent()->functions()) {
+                                if (f.getName().starts_with(baseName + ".constructor") && f.arg_size() == 1) { baseCtor = &f; break; }
+                            }
+                        }
+                        if (explicitParentInit) {
+                            // the explicit call in the body does the work
+                        } else if (baseCtor) {
+                            Builder->CreateCall(baseCtor, { basePtr });
+                        } else {
+                            console.reportError(
+                                Console::SEMANTIC_ERROR,
+                                "Class '" + ownerName + "' derives from '" + baseName + "', which has no constructor without parameters",
+                                "To resolve this:\n"
+                                "1. Give '" + baseName + "' a constructor that takes no parameters\n"
+                                "2. Or call a base constructor explicitly: `constructor(...) : " + baseName + "(args) { }`",
+                                FileSpan{}
+                            );
+                        }
+                    }
+                }
+
+                // Step 6c: vtable pointer (after the base is initialised).
+                vptrOwner = ownerName;
+                if (vptrExplicitParent) vptrAfterFirstStmt = true;
+                else emitVptrStore(ownerName);
             }
         }
     }
@@ -1816,6 +1961,11 @@ void IRGenerator::generateFunctionBody(
         if (expr) {
             DEBUG_LOG("Generating code for expression: " + expr->toString());
             retVal = codegen(expr, localScope);
+        }
+
+        if (vptrAfterFirstStmt) {   // step 6c: the explicit parent-constructor call was the first statement
+            vptrAfterFirstStmt = false;
+            if (!currentBlockHasTerminator()) emitVptrStore(vptrOwner);
         }
 
         if (retVal) {

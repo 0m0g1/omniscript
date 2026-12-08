@@ -1,8 +1,10 @@
 // MemberAccessStatement.cpp
+#include <unordered_set>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
+#include <omniscript/Statements/ClassConstructorStatement.h>
 
 #include <omniscript/Semantic/GenericInstantiator.h>
 #include <omniscript/Expressions/ClassExpression.h>
@@ -67,6 +69,19 @@ std::string moduleVariableName(const std::shared_ptr<ModuleExpression>& module, 
     return it == module->globals.end() ? member : it->second;
 }
 } // namespace
+
+// Nearest base class (not `className` itself) that declares the method `method`; empty when none does.
+std::string findMethodOwnerInBases(SymbolTableType scope, const std::string& className, const std::string& method) {
+    std::unordered_set<std::string> seen{ className };
+    std::string current = className;
+    while (true) {
+        auto base = getBaseClassType(scope, current);
+        if (!base || !seen.insert(base->name).second) return "";
+        const std::string qualified = base->name + "." + method;
+        if (scope->get(qualified) || !scope->getOverloads(qualified).empty()) return base->name;
+        current = base->name;
+    }
+}
 
 MemberAccess::MemberAccess(const std::string& obj, const std::string& member, std::shared_ptr<Statement> assignVal) {
     this->objectName = obj;
@@ -222,6 +237,31 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
             }
         }
 
+        // Step 2: a method that is not declared on this class may be inherited. The nearest base that declares it
+        // wins; `this` is the same address (the base is embedded at element 0), typed as the base pointer.
+        std::string methodOwner = baseTypeName;
+        if (!method) {
+            const std::string owner = findMethodOwnerInBases(scope, baseTypeName, memberName);
+            if (!owner.empty()) {
+                const std::string inheritedName = owner + "." + memberName;
+                auto inherited = scope->get(inheritedName);
+                if (!inherited) {
+                    auto inheritedOverloads = scope->getOverloads(inheritedName);
+                    if (!inheritedOverloads.empty()) inherited = inheritedOverloads[0];
+                }
+                if (inherited) {
+                    method = inherited;
+                    methodName = inheritedName;
+                    methodOwner = owner;
+                }
+            }
+        }
+
+        // Step 5: access check on the class that declares the method (module aliases are not registered: allowed).
+        if (method && !checkClassMemberAccess(scope, methodOwner, memberName, getSpan())) {
+            return nullptr;
+        }
+
         // Module alias call, e.g. `CMath.fabs(x)` with `module CMath = import "...";`.
         // The alias is not a value, so it has no type to mangle the method name from
         // (that is where "<null>.fabs" came from) and there is no 'this' argument.
@@ -351,7 +391,8 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
                 if (!sigParams.empty()) {
                     if (auto first = std::dynamic_pointer_cast<FunctionInputExpression>(sigParams[0])) {
                         auto sigType = first->getType();
-                        if (sigType && sigType->isPointer() && extractTypeName(sigType) == baseTypeName) {
+                        if (sigType && sigType->isPointer() &&
+                            (extractTypeName(sigType) == baseTypeName || extractTypeName(sigType) == methodOwner)) {
                             thisPtrType = sigType;
                         }
                     }
@@ -487,8 +528,56 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
         return nullptr;
     }
     
-    // Find member and set type
-    int memberIndex = findMemberIndex(userType);
+    // Find member and set type. A field that is not declared on this class may be inherited: walk the base chain
+    // and reach it through the embedded base (`d.n` is `d.__base.n`, one hop per level), reusing the ordinary
+    // nested-field codegen.
+    auto probeField = [](const std::shared_ptr<UserDefinedType>& t, const std::string& field) -> int {
+        for (int i = 0; i < (int)t->paramTypes.size(); ++i) {
+            if (t->paramTypes[i] && t->paramTypes[i]->getParameterName() == field) return i;
+        }
+        return -1;
+    };
+
+    std::shared_ptr<Expression> accessBase = baseExpr;
+    std::string accessBaseTypeName = baseTypeName;
+    int memberIndex = probeField(userType, memberName);
+    if (memberIndex >= 0) {
+        setType(userType->paramTypes[memberIndex]);   // findMemberIndex did this for a direct member
+    }
+    if (memberIndex < 0) {
+        std::shared_ptr<UserDefinedType> current = userType;
+        for (int depth = 0; depth < 64; ++depth) {   // the bound only guards against a corrupt cyclic chain
+            auto base = getBaseClassType(scope, current->name);
+            if (!base) break;
+            const int hopIndex = probeField(current, kClassBaseField);
+            if (hopIndex < 0) break;
+            auto hopType = current->paramTypes[hopIndex];
+            auto hop = std::make_shared<MemberAccessExpression>(
+                accessBase, accessBaseTypeName, resolvedObjectName, kClassBaseField,
+                hopIndex, hopType, nullptr
+            );
+            hop->type = hopType;
+            hop->setSpan(this->getSpan());
+            accessBase = hop;
+            accessBaseTypeName = base->name;
+            current = base;
+            const int found = probeField(current, memberName);
+            if (found >= 0) {
+                memberIndex = found;
+                setType(current->paramTypes[found]);   // what findMemberIndex does for a direct member
+                break;
+            }
+        }
+    }
+    // Step 5: the field was found (directly or through the base chain); accessBaseTypeName is the class that declares it.
+    if (memberIndex >= 0 && !checkClassMemberAccess(scope, accessBaseTypeName, memberName, getSpan())) {
+        return nullptr;
+    }
+    if (memberIndex < 0) {
+        accessBase = baseExpr;                 // report against the type that was named, with its member list
+        accessBaseTypeName = baseTypeName;
+        memberIndex = findMemberIndex(userType);
+    }
     if (memberIndex == -1) {
         return nullptr;
     }
@@ -501,7 +590,7 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
     
     // Create final expression
     auto result = std::make_shared<MemberAccessExpression>(
-        baseExpr, baseTypeName, resolvedObjectName, memberName, 
+        accessBase, accessBaseTypeName, resolvedObjectName, memberName, 
         memberIndex, type, assignmentExpr
     );
     result->type = type;
@@ -545,6 +634,12 @@ void MemberAccess::validateAccessChain(SymbolTableType scope) {
         // in ClassExpression::members always failed ("Member 'this' not found in class 'C'") and the
         // compiler then crashed on the null result (BUG-015). Access to the class's own members is allowed.
         if (memberName == "this" || baseName == "this") continue;
+
+        // A module alias (`module Console = import ...;`) used inside a class body is not a member of the class:
+        // `Console.println(...)` in a method/destructor of `A` put "Console" after "A" in the access context and
+        // validateAccessiblity then reported "Member 'Console' not found in class 'A'".
+        if (std::dynamic_pointer_cast<ModuleExpression>(scope->get(memberName)) ||
+            std::dynamic_pointer_cast<ModuleExpression>(scope->get(baseName + "." + memberName))) continue;
 
         DEBUG_LOG("Validating access for '" + memberName + "' in '" + baseName + "'.");
         validateAccessiblity(baseName, memberName, scope);
@@ -695,6 +790,7 @@ int MemberAccess::findMemberIndex(std::shared_ptr<UserDefinedType> userType) {
     
     std::string available;
     for (size_t i = 0; i < userType->paramTypes.size(); ++i) {
+        if (userType->paramTypes[i]->getParameterName() == kClassBaseField) continue;   // internal: the embedded base
         available += "[" + std::to_string(i) + "] '" +
                      userType->paramTypes[i]->getParameterName() + "' ";
     }

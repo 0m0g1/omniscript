@@ -1,6 +1,6 @@
 2|70|1796295930|0|a31a83ce00e67f5d|C:\Users\Davis\Downloads\Final Fantasy VII (Disc 1)\Final Fantasy VII (Disc 1).bin
 1|498|1796296287|0|57a6eceef54c5918|C:\Users\Davis\Downloads\Legend of Legaia (USA)\Legend of Legaia (USA)\Legend of Legaia (USA).bin
-5|708|1796489423|0|d9ed871ef01bbfcb|C:\Users\Davis\Downloads\Tekken 3 (USA)\Tekken 3 (USA)\Tekken 3 (USA) (Track 1).bin
+6|767|1796644659|0|d9ed871ef01bbfcb|C:\Users\Davis\Downloads\Tekken 3 (USA)\Tekken 3 (USA)\Tekken 3 (USA) (Track 1).bin
 0|0|0|0|4ddaf52f1d97ee56|C:\dev\omniscript\omniscript\docs\examples\gb\roms/dmg-acid2.gb
 0|0|0|0|7d6b15f8e753b55e|C:\dev\omniscript\omniscript\docs\examples\gb\roms/games/2048.gb
 0|0|0|0|1911caaa900791d3|C:\dev\omniscript\omniscript\docs\examples\gb\roms/gb-test-roms/cgb_sound/cgb_sound.gb
@@ -191,4 +191,4 @@
 0|0|0|0|84af706d86071fed|C:\dev\omniscript\omniscript\docs\examples\gb\roms/ps1-tests/timers/timers.exe
 2|47|1796489552|0|58bb17b811f8e34f|C:\dev\omniscript\omniscript\docs\examples\gb\roms/Summon Night_ Swordcraft Story/Summon Night - Swordcraft Story (USA).gba
 2|74|1796489451|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\docs\examples\gb\roms/tobutobugirl/tobutobugirl/tobu.gb
-61|2917|1796553398|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64
+62|2929|1796644722|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\docs\examples\gb\roms\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)\Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64

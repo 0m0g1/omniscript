@@ -35,6 +35,7 @@ std::unordered_map<TokenTypes, std::string> tokenTypeNames = {
     {TokenTypes::Virtual, "Virtual"},
     {TokenTypes::Static, "Static"},
     {TokenTypes::Final, "Final"},
+    {TokenTypes::Abstract, "Abstract"},
     {TokenTypes::True, "True"},
     {TokenTypes::False, "False"},
     {TokenTypes::Extends, "Extends"},

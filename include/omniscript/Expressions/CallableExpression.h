@@ -69,6 +69,12 @@ struct CallExpression : public Expression {
 
     bool isGlobal;
 
+    // Step 6d: a virtual method call through a class pointer/reference. `virtualClass` is the STATIC class the
+    // receiver is typed as, `virtualSlot` the vtable slot of the method in that class (-1 = ordinary direct call).
+    // Codegen loads the slot from the receiver's __vptr and calls indirectly.
+    std::string virtualClass;
+    int virtualSlot = -1;
+
     CallExpression(const std::string& calleeName, const std::vector<std::shared_ptr<Expression>>& args = {}, std::shared_ptr<Type> returnType = nullptr)
     : calleeName(calleeName), args(args) {
         type = returnType;
@@ -98,12 +104,15 @@ struct CallExpression : public Expression {
         for (const auto& arg : args) {
             clonedArgs.push_back(arg ? arg->clone() : nullptr);
         }
-        return std::make_shared<CallExpression>(
+        auto copy = std::make_shared<CallExpression>(
             calleeName,
             instanceName,
             clonedArgs,
             type ? type->clone() : nullptr
         );
+        copy->virtualClass = virtualClass;
+        copy->virtualSlot = virtualSlot;
+        return copy;
     }
     std::string toString() const override {
         if (instanceName.empty()) {

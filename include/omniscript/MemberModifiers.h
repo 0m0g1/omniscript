@@ -15,6 +15,7 @@ struct MemberModifiers {
     enum class AccessModifier { Public, Protected, Private };
     AccessModifier access = AccessModifier::Public;
     bool isInitialized = false;
+    bool accessExplicit = false;   // step 5: an access keyword was written (a class member without one is private)
 
     bool isStatic = false;
     bool isExtern = false;
@@ -29,6 +30,7 @@ struct MemberModifiers {
     bool isVolatile = false;
     bool isNoexcept = false;
     bool isPureVirtual = false;
+    bool isAbstract = false;       // step 6a: `abstract` written (method: pure virtual, no body)
     bool isExplicit = false;
     bool isInline = false;
     bool isConstexpr = false;
@@ -63,6 +65,7 @@ struct MemberModifiers {
         if (isVolatile) result += "volatile ";
         if (isNoexcept) result += "noexcept ";
         if (isPureVirtual) result += "= 0 (pure virtual) ";
+        if (isAbstract) result += "abstract ";
         if (isExplicit) result += "explicit ";
         if (isInline) result += "inline ";
         if (isConstexpr) result += "constexpr ";
@@ -104,6 +107,7 @@ namespace std {
             hash_combine(modifiers.isVolatile);
             hash_combine(modifiers.isNoexcept);
             hash_combine(modifiers.isPureVirtual);
+            hash_combine(modifiers.isAbstract);
             hash_combine(modifiers.isExplicit);
             hash_combine(modifiers.isInline);
             hash_combine(modifiers.isConstexpr);
@@ -119,4 +123,3 @@ namespace std {
         }
     };
 }
-

@@ -42,6 +42,7 @@ enum class TokenTypes {
     Virtual,         // "virtual"
     Static,          // "static"
     Final,           // "final"
+    Abstract,        // "abstract" (class and method modifier)
     True,            // "true" literal
     Nullptr,
     False,           // "false" literal

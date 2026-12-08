@@ -737,7 +737,24 @@ llvm::Value* IRGenerator::createDelete(const std::shared_ptr<DeleteExpression>& 
         }
         Builder->CreateCall(freeFn, { raw });   // the allocation starts at the header
     } else {
-        if (dtor) {
+        // Step 6e: `delete p` on a class with a virtual destructor calls the MOST DERIVED destructor through the vtable
+        // (which destroys the embedded bases itself). Any other class keeps the static destructor.
+        bool virtualDtor = false;
+        if (elemStruct && elemStruct->hasName()) {
+            int findVTableSlot(const std::string&, const std::string&);
+            llvm::Value* loadVirtualSlot(llvm::IRBuilderBase&, llvm::LLVMContext&, const std::string&, size_t, llvm::Value*);
+            const std::string cls = elemStruct->getName().str();
+            const int dslot = findVTableSlot(cls, "~destructor/0");
+            if (dslot >= 0) {
+                if (llvm::Value* fp = loadVirtualSlot(*Builder, ctx, cls, static_cast<size_t>(dslot), ptr)) {
+                    llvm::FunctionType* dty = dtor ? dtor->getFunctionType()
+                        : llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), { ptrTy }, false);
+                    Builder->CreateCall(dty, fp, { ptr });
+                    virtualDtor = true;
+                }
+            }
+        }
+        if (!virtualDtor && dtor) {
             Builder->CreateCall(dtor, { ptr });
         }
         Builder->CreateCall(freeFn, { ptr });

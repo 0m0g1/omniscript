@@ -30,7 +30,13 @@ bool targetRunsOnHost(TargetOS target) {
 #endif
 }
 } // namespace
+// Step 6c: defined in IRGenFunctions.cpp.
+void fillVTables(llvm::Module* mod, llvm::LLVMContext& ctx);
+
 void IRGenerator::finalize() {
+    // Step 6c: every method function exists now; define the vtable globals (runs in every mode, JIT included).
+    fillVTables(Module.get(), *Context);
+
     // Find the top-level function
     llvm::Function* topFunc = Module->getFunction("__top_level__");
     if (!topFunc) {

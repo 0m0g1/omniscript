@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <unordered_map>
 #include <vector>
 #include <omniscript/Statements/Statement.h>
@@ -298,6 +299,14 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
                 }
             }
         }
+        // A `T&` referent already is the address of its T: yield it as `T*` instead of a `* &T` slot address.
+        if (referentExpr->getType() && referentExpr->getType()->isReference() && referentExpr->getType()->getReferencedType()) {
+            auto ptrType = Type::createPointerType(referentExpr->getType()->getReferencedType());
+            setType(ptrType);
+            setRootType(ptrType);
+            referentExpr->type = ptrType;
+            return referentExpr;
+        }
         setType(refType ? refType : Type::createPointerType(referentExpr->getType()));
         setRootType(type);
         std::string referenceName = name;
@@ -359,6 +368,18 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
             getSpan()
         );
         return nullptr;
+    }
+
+    // `&r` / implicit `this` for a `T&` variable: a reference already holds the address of its referent, so the
+    // result is that stored address typed `T*` (taking the slot's address would give a bogus `* &T`).
+    if (variable->getType() && variable->getType()->isReference() && variable->getType()->getReferencedType()) {
+        auto ptrType = Type::createPointerType(variable->getType()->getReferencedType());
+        setType(ptrType);
+        setRootType(ptrType);
+        auto load = std::make_shared<VariableAccessExpression>(scope->resolveName(name), ptrType);
+        load->value = variable;
+        load->setSpan(this->getSpan());
+        return load;
     }
 
     setType(Type::createPointerType(variable->getType()));
@@ -946,7 +967,15 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     if (type && !isReassign && !isExtern && result && result->getType() && type->isPointer() && result->getType()->isPointer()) {
         auto declaredPtr = std::dynamic_pointer_cast<PointerType>(type);
         auto actualPtr = std::dynamic_pointer_cast<PointerType>(result->getType());
-        if (declaredPtr && actualPtr && declaredPtr->isVolatile && !actualPtr->isVolatile) {
+        // Class upcast (`let a: A* = b;` with b: B*): the variable must carry the declared base pointer type, otherwise
+        // it silently keeps B* and a later `let b2: B* = a;` (a downcast) type-checks. Same pointer value, no-op cast.
+        bool classUpcast = false;
+        if (declaredPtr && actualPtr) {
+            auto dp = std::dynamic_pointer_cast<UserDefinedType>(declaredPtr->getPointeeType());
+            auto ap = std::dynamic_pointer_cast<UserDefinedType>(actualPtr->getPointeeType());
+            classUpcast = dp && ap && !Type::isSame(dp, ap) && ap->derivesFrom(dp->name);
+        }
+        if (declaredPtr && actualPtr && ((declaredPtr->isVolatile && !actualPtr->isVolatile) || classUpcast)) {
             auto cast = std::make_shared<CastExpression>(result, type);
             cast->setSpan(this->getSpan());
             result = cast;

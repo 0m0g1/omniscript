@@ -29,6 +29,7 @@ namespace Omniscript {
 // parseFunctionDeclaration consumes both.
 std::shared_ptr<FunctionType> g_lambdaExprHint;
 bool g_lambdaExprForm = false;
+std::string g_lastParentInitName;   // set by the last `constructor(...) : Parent(args)` parsed; parseClass validates and clears it
 bool g_lambdaExprBuilt = false;   // set when an expression-bodied lambda was just parsed (the typed let must not retype its body)
 
 static std::string spellConstraintForName(const std::vector<std::string>& parts); // defined below
@@ -612,6 +613,27 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
 
     std::vector<std::shared_ptr<Statement>> parameters = parseParameters();
 
+    // `constructor(x: int) : Parent(x) { ... }` (class constructors only). The clause becomes the first statement of
+    // the body, `this.__base.constructor(x);`, so it goes through the normal method-call path (overloads, conversions).
+    bool hasParentInit = false;
+    std::string parentInitName;
+    std::vector<std::shared_ptr<Statement>> parentInitArgs;
+    Token parentInitToken = currentToken;
+    {
+        const std::string ctorSuffix = ".constructor";
+        const bool isCtorName = name.size() > ctorSuffix.size()
+            && name.compare(name.size() - ctorSuffix.size(), ctorSuffix.size(), ctorSuffix) == 0;
+        if (isCtorName && currentToken.getType() == TokenTypes::Colon) {
+            eat(TokenTypes::Colon);
+            parentInitToken = currentToken;
+            parentInitName = currentToken.getValue();
+            eat(TokenTypes::Identifier);
+            parentInitArgs = parseArguments(TokenTypes::LeftParen, TokenTypes::RightParen, TokenTypes::Assign);
+            hasParentInit = true;
+            g_lastParentInitName = parentInitName;
+        }
+    }
+
     if (type) {
         auto param = std::make_shared<ParameterStatement>("this", nullptr, true);
         param->setType(Type::createPointerType(type));
@@ -677,6 +699,14 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
         }
     } else {
         body = BlockStatement::create();
+    }
+
+    if (hasParentInit && body) {
+        auto baseAccess = std::make_shared<MemberAccess>("this", "__base");
+        baseAccess->setPosition(parentInitToken, previousToken);
+        auto initCall = std::make_shared<Call>(std::static_pointer_cast<Statement>(baseAccess), "constructor", parentInitArgs);
+        initCall->setPosition(parentInitToken, previousToken);
+        body->statements.insert(body->statements.begin(), initCall);
     }
 
     span.end.line = previousToken.getLine();

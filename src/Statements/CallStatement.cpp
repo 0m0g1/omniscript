@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #include <omniscript/Semantic/GenericInstantiator.h>
 // CallStatement.cpp
 #include <cstdio>
@@ -80,6 +82,43 @@ bool isClosureToPlainFn(const std::shared_ptr<Type>& from, const std::shared_ptr
     return fs.rfind("closure(", 0) == 0 && ts.rfind("fn(", 0) == 0;
 }
 
+// Derived* -> Base* (single inheritance: the base is embedded at element 0, so the address is unchanged).
+bool isDerivedToBasePointer(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto fromClass = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto toClass = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return fromClass && toClass && fromClass->name != toClass->name &&
+           fromClass->derivesFrom(toClass->name);
+}
+
+// Same as isDerivedToBasePointer, but resolves the class chain through the scope. A type written in a signature
+// (`p: B&`) is a placeholder UserDefinedType without baseTypes, so derivesFrom() alone cannot see the bases.
+bool classDerivesFromInScope(const std::string& derived, const std::string& base, SymbolTableType scope, int depth = 0) {
+    if (depth > 16 || derived.empty() || base.empty()) return false;
+    if (derived == base) return true;
+    // The registered type carries baseTypes; a name written in a signature is only a placeholder.
+    auto cls = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(derived));
+    if (!cls || cls->baseTypes.empty()) {
+        auto expr = scope->get(derived);
+        auto viaSym = expr ? std::dynamic_pointer_cast<UserDefinedType>(expr->getType()) : nullptr;
+        if (viaSym && !viaSym->baseTypes.empty()) cls = viaSym;
+    }
+    if (!cls) return false;
+    for (const auto& b : cls->baseTypes) {
+        auto bu = std::dynamic_pointer_cast<UserDefinedType>(b);
+        if (bu && classDerivesFromInScope(bu->name, base, scope, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool isDerivedToBasePointerInScope(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to, SymbolTableType scope) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto fromClass = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto toClass = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return fromClass && toClass && fromClass->name != toClass->name &&
+           classDerivesFromInScope(fromClass->name, toClass->name, scope);
+}
+
 // Type::isSameOrCastableTo, plus: two alias spellings of the same type are the same type.
 bool isSameOrCastableToAliased(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
     // fn(T) => R converts to closure(T) => R; the reverse never does. Same-flavour pairs fall through.
@@ -95,6 +134,7 @@ bool isSameOrCastableToAliased(const std::shared_ptr<Type>& from, const std::sha
     if (isClosureToPlainFn(from, to)) return false;
     if (Type::isSameOrCastableTo(from, to)) return true;
     if (!from || !to) return false;
+    if (isDerivedToBasePointer(from, to)) return true;
     return canonicalTypeSpelling(from->toString()) == canonicalTypeSpelling(to->toString());
 }
 } // namespace
@@ -148,7 +188,24 @@ bool bindsToReferenceReferent(const std::shared_ptr<Type>& arg, const std::share
     std::shared_ptr<Type> a = arg;
     if (a->isReference()) a = a->getReferencedType();
     else if (a->isPointer()) a = a->getPointeeType();
-    return a && canonicalTypeSpelling(a->toString()) == canonicalTypeSpelling(referent->toString());
+    if (!a) return false;
+    if (canonicalTypeSpelling(a->toString()) == canonicalTypeSpelling(referent->toString())) return true;
+    // Derived -> Base& (base embedded at element 0: same address).
+    auto aCls = std::dynamic_pointer_cast<UserDefinedType>(a);
+    auto rCls = std::dynamic_pointer_cast<UserDefinedType>(referent);
+    return aCls && rCls && aCls->name != rCls->name && aCls->derivesFrom(rCls->name);
+}
+
+// A receiver of type `T&` (or `D&`) passed as the implicit `this` (a Base*): a reference is an address at IR level.
+bool referenceBindsToThisPointer(const std::shared_ptr<Type>& arg, const std::shared_ptr<Type>& param) {
+    if (!arg || !param || !arg->isReference() || !param->isPointer()) return false;
+    auto referent = arg->getReferencedType();
+    auto pointee = param->getPointeeType();
+    if (!referent || !pointee) return false;
+    if (canonicalTypeSpelling(referent->toString()) == canonicalTypeSpelling(pointee->toString())) return true;
+    auto rCls = std::dynamic_pointer_cast<UserDefinedType>(referent);
+    auto pCls = std::dynamic_pointer_cast<UserDefinedType>(pointee);
+    return rCls && pCls && rCls->name != pCls->name && rCls->derivesFrom(pCls->name);
 }
 
 std::shared_ptr<Expression> bindToReferenceParameter(
@@ -488,6 +545,19 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     if (!called) {
         return nullptr;
     }
+
+    // Step 5: access control. A class used as a callee is a constructor call; a method resolved through its
+    // contextual name 'Owner.method' is checked against Owner. Names that are not registered classes are allowed.
+    if (std::dynamic_pointer_cast<ClassExpression>(called)) {
+        if (!checkClassMemberAccess(scope, callee, "constructor", this->getSpan())) return nullptr;
+        if (!checkClassInstantiable(callee, this->getSpan())) return nullptr;   // step 6d: `S()` / `let x = S()` on an abstract class
+    } else if (!calleeIsType && (scope->get(contextualName) || !scope->getOverloads(contextualName).empty())) {
+        const size_t dot = contextualName.rfind('.');
+        if (dot != std::string::npos &&
+            !checkClassMemberAccess(scope, contextualName.substr(0, dot), callee, this->getSpan())) {
+            return nullptr;
+        }
+    }
     
     std::string evaluatedCallee = getEvaluatedCalleeName(called, contextualName);
     DEBUG_LOG("[Call] Found callee '" + evaluatedCallee + "' of type '" + 
@@ -696,6 +766,27 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
         }
     }
 
+    // Step 2: inherited method. The nearest base that declares it wins; its `this` parameter is a Base*,
+    // and the derived address is the same (base embedded at element 0).
+    std::string methodOwnerName = baseTypeName;   // step 5: the class that declares the method
+    if (!method) {
+        const std::string owner = findMethodOwnerInBases(scope, baseTypeName, callee);
+        if (!owner.empty()) {
+            const std::string inheritedName = owner + "." + callee;
+            method = scope->get(inheritedName);
+            if (!method) {
+                auto inheritedOverloads = scope->getOverloads(inheritedName);
+                if (!inheritedOverloads.empty()) method = resolveMethodOverload(inheritedOverloads, memberExpr, scope);
+            }
+            if (method) { methodName = inheritedName; methodOwnerName = owner; }
+        }
+    }
+
+    // Step 5: access check against the declaring class (`this.__base.constructor(x)` is a public ctor: allowed).
+    if (method && !checkClassMemberAccess(scope, methodOwnerName, callee, memberAccess->getSpan())) {
+        return nullptr;
+    }
+
         if (!method) {
         auto userType = std::dynamic_pointer_cast<UserDefinedType>(scope->getType(baseTypeName));
         if (userType) {
@@ -787,8 +878,8 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
     }
 
     std::shared_ptr<Statement> thisArg;
-    if (memberType->isPointer()) {
-        // Already an address: pass the member access itself
+    if (memberType->isPointer() || memberType->isReference()) {
+        // Already an address (a reference is a plain ptr at IR level): pass the member access itself
         thisArg = memberAccess;
     } else {
         // Reference the member access *statement* (not its debug string, which is not a scope key)
@@ -817,7 +908,37 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
         return nullptr;
     }
     
-    auto callResult = createCallExpression(methodName, parameters, localScope, method, collectedArgs);
+    // Step 4: constructors are registered under their mangled name (`A.constructor_i32`...), so the explicit
+    // parent call `this.__base.constructor(x)` must call the resolved overload, not the bare `A.constructor`.
+    std::string emittedName = methodName;
+    if (callee == "constructor") {
+        if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(method)) {
+            if (!fe->mangledName.empty()) emittedName = fe->mangledName;
+        }
+    }
+    auto callResult = createCallExpression(emittedName, parameters, localScope, method, collectedArgs);
+    // Step 6d: a virtual method called through a pointer/reference dispatches through the vtable. A receiver that is a
+    // plain value (`this.__base.m()`, a local object) has a known dynamic type, so it stays a direct call.
+    if (callResult && callee != "constructor" && callee != "destructor" &&
+        (memberType->isPointer() || memberType->isReference())) {
+        const int vslot = virtualDispatchSlot(scope, baseTypeName, callee, originalArgs.size());
+        bool marked = false;
+        if (vslot >= 0) {
+            if (auto ce = std::dynamic_pointer_cast<CallExpression>(callResult)) {
+                ce->virtualClass = baseTypeName;
+                ce->virtualSlot = vslot;
+                marked = true;
+            }
+        }
+        if (std::getenv("OS_TRACE_VCALL")) {
+            std::fprintf(stderr, "[vcall] sema %s.%s argc=%zu slot=%d marked=%d callExpr=%d\n", baseTypeName.c_str(), callee.c_str(),
+                         originalArgs.size(), vslot, marked ? 1 : 0,
+                         std::dynamic_pointer_cast<CallExpression>(callResult) ? 1 : 0);
+        }
+    } else if (std::getenv("OS_TRACE_VCALL")) {
+        std::fprintf(stderr, "[vcall] sema skipped %s.%s result=%d ptr=%d ref=%d\n", baseTypeName.c_str(), callee.c_str(),
+                     callResult ? 1 : 0, memberType->isPointer() ? 1 : 0, memberType->isReference() ? 1 : 0);
+    }
     args = std::move(originalArgs);
     return callResult;
 }
@@ -829,21 +950,40 @@ std::shared_ptr<Expression> Call::resolveMethodOverload(
     
     DEBUG_LOG("[Call] Resolving method overload from " + std::to_string(overloads.size()) + " candidates");
     
-    for (auto& overload : overloads) {
-        auto funcExpr = std::dynamic_pointer_cast<FunctionExpression>(overload);
-        if (!funcExpr) continue;
-        
-        auto paramList = funcExpr->getParameters();
-        if (paramList.empty()) continue;
-        
-        // Check if first parameter matches the base expression type (for 'this')
-        auto firstParam = std::dynamic_pointer_cast<FunctionInputExpression>(paramList[0]);
-        if (!firstParam) continue;
-        
-        if (isSameOrCastableToAliased(baseExpr->getType(), firstParam->getType())) {
-            // This overload is compatible with the base type
-            DEBUG_LOG("[Call] Found compatible method overload: " + funcExpr->mangledName);
-            return funcExpr;
+    // The receiver of `this.__base.constructor(x)` (step 4) is a struct VALUE, while the method's `this` parameter
+    // is a pointer: compare the address of the receiver too. Two passes: first an overload whose parameter count
+    // fits the call (`this` + the written arguments), then any whose `this` fits (the previous behaviour).
+    const auto receiverType = baseExpr->getType();
+    const bool receiverIsValue = receiverType && !receiverType->isPointer() && !receiverType->isReference();
+    const std::shared_ptr<Type> receiverAddrType = receiverIsValue ? Type::createPointerType(receiverType) : nullptr;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        for (auto& overload : overloads) {
+            auto funcExpr = std::dynamic_pointer_cast<FunctionExpression>(overload);
+            if (!funcExpr) continue;
+
+            auto paramList = funcExpr->getParameters();
+            if (paramList.empty()) continue;
+
+            // Check if first parameter matches the base expression type (for 'this')
+            auto firstParam = std::dynamic_pointer_cast<FunctionInputExpression>(paramList[0]);
+            if (!firstParam) continue;
+
+            if (pass == 0) {
+                bool variadic = false;
+                for (const auto& pe : paramList) {
+                    auto in = std::dynamic_pointer_cast<FunctionInputExpression>(pe);
+                    if (in && in->isVariadic) variadic = true;
+                }
+                if (variadic || paramList.size() != args.size() + 1) continue;
+            }
+
+            if (isSameOrCastableToAliased(receiverType, firstParam->getType()) ||
+                (receiverAddrType && isSameOrCastableToAliased(receiverAddrType, firstParam->getType()))) {
+                // This overload is compatible with the base type
+                DEBUG_LOG("[Call] Found compatible method overload: " + funcExpr->mangledName);
+                return funcExpr;
+            }
         }
     }
     
@@ -1177,6 +1317,7 @@ std::shared_ptr<Expression> Call::resolveOverload(
                         if (ps[i]->isVariadic) break;
                         if (!evaluated[i] || !evaluated[i]->getType() || !ps[i]->getType()) continue;
                         if (!bindsToReferenceReferent(evaluated[i]->getType(), ps[i]->getType()) &&
+                            !isDerivedToBasePointerInScope(evaluated[i]->getType(), ps[i]->getType(), scope) &&
                             !isSameOrCastableToAliased(evaluated[i]->getType(), ps[i]->getType())) return false;
                     }
                     return true;
@@ -1864,7 +2005,9 @@ bool Call::processRegularPositionalArgument(
 
     // `T&` parameter: a plain T value is accepted (its address is taken below). Only an exactly matching
     // referent type is added here, so existing conversions behave as before.
-    const bool bindsToReferent = bindsToReferenceReferent(value->getType(), param->getType());
+    const bool bindsToReferent = bindsToReferenceReferent(value->getType(), param->getType()) ||
+                                 referenceBindsToThisPointer(value->getType(), param->getType()) ||
+                                 isDerivedToBasePointerInScope(value->getType(), param->getType(), scope);
 
     // Check type compatibility
     if (!bindsToReferent && !isSameOrCastableToAliased(value->getType(), param->getType())) {
@@ -2195,6 +2338,7 @@ bool Call::matchArgumentsToParameters(
                                matchingArg->defaultValue->getRootType());
         
         if (!bindsToReferenceReferent(matchingArgType, param->getType()) &&
+            !isDerivedToBasePointerInScope(matchingArgType, param->getType(), scope) &&
             !isSameOrCastableToAliased(matchingArgType, param->getType())) {
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"

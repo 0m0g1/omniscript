@@ -13,6 +13,7 @@
 #include <omniscript/Statements/TryStatement.h>
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
+#include <omniscript/Statements/ClassConstructorStatement.h>
 #include <omniscript/FunctionAttributes.h>
 
 namespace Omniscript {
@@ -259,6 +260,21 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             break;
         case TokenTypes::Class:
             statement = parseClass();
+            break;
+        case TokenTypes::Abstract:
+            // Step 6b: `abstract class X { ... }`. `abstract` is only a modifier of a class or of a class member.
+            if (lexer.peekToken(1).getType() == TokenTypes::Class) {
+                eat(TokenTypes::Abstract);
+                statement = parseClass();
+                if (auto cls = std::dynamic_pointer_cast<ConstructClassPrototype>(statement)) {
+                    cls->setAbstract(true);
+                }
+            } else {
+                SYNTAX_ERROR_AT_TOKEN_F("'abstract' must be followed by 'class' here (abstract methods go inside a class body), found '%s'",
+                              getTokenTypeName(lexer.peekToken(1).getType()).c_str());
+                eat(TokenTypes::Abstract);
+                statement = nullptr;
+            }
             break;
         case TokenTypes::Type:
             statement = parseTypeDeclaration();

@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 // src/Backends/llvm/IRGenerator/IRGeneratorCodegen.cpp
 #include <cctype>
 #include <functional>
@@ -1405,6 +1407,83 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         // expressed, i.e. after the block-start drain. Declare it now so the lookup below finds it.
         // Function instances only register a prototype here; bodies are generated later.
         emitAllInstances();
+
+        // Step 6d: virtual call. Load the slot from the receiver's __vptr and call indirectly. The function type comes
+        // from the emitted method (the callee itself, else the static class's slot implementation); an abstract
+        // method has no function, so the type is then built from the argument values and the call's return type.
+        // Step 6d: the semantic pass may not have marked the call (method calls reach codegen by several routes), so
+        // derive it here from the mangled callee "<Class>.<method>(<this type>,...)": a method of a polymorphic class
+        // called with a pointer receiver goes through the vtable unless it is final / not virtual.
+        std::string vcls = call->virtualClass;
+        int vslot = call->virtualSlot;
+        if (vslot < 0 && call->instanceName.empty() && !args.empty()) {
+            int virtualDispatchSlotByName(const std::string&, const std::string&, size_t);
+            const std::string& cn = call->calleeName;
+            const size_t paren = cn.find('(');
+            if (paren != std::string::npos) {
+                const std::string full = cn.substr(0, paren);
+                const size_t dot = full.rfind('.');
+                if (dot != std::string::npos) {
+                    const std::string cls = full.substr(0, dot);
+                    const std::string mth = full.substr(dot + 1);
+                    if (mth.rfind("constructor", 0) != 0 && mth != "destructor") {
+                        const int s = virtualDispatchSlotByName(cls, mth, args.size() - 1);
+                        if (s >= 0) { vcls = cls; vslot = s; }
+                    }
+                }
+            }
+        }
+        const bool traceV = std::getenv("OS_TRACE_VCALL") != nullptr;
+        if (traceV && vslot >= 0) {
+            std::fprintf(stderr, "[vcall] codegen %s slot=%d class=%s inst='%s' argc=%zu arg0ptr=%d\n", call->calleeName.c_str(),
+                         vslot, vcls.c_str(), call->instanceName.c_str(), args.size(),
+                         (!args.empty() && args[0] && args[0]->getType()->isPointerTy()) ? 1 : 0);
+        }
+        if (vslot >= 0 && call->instanceName.empty() && !args.empty() && args[0] && args[0]->getType()->isPointerTy()) {
+            llvm::Value* loadVirtualSlot(llvm::IRBuilderBase&, llvm::LLVMContext&, const std::string&, size_t, llvm::Value*);
+            std::unordered_map<std::string, std::vector<std::string>>& classVTableSlots();
+            llvm::Function* known = Module->getFunction(call->calleeName);
+            if (!known) {
+                auto sit = classVTableSlots().find(vcls);
+                if (sit != classVTableSlots().end() && static_cast<size_t>(vslot) < sit->second.size() &&
+                    !sit->second[vslot].empty()) {
+                    known = Module->getFunction(sit->second[vslot]);
+                }
+            }
+            llvm::FunctionType* vfnTy = known ? known->getFunctionType() : nullptr;
+            if (!vfnTy) {
+                llvm::Type* retTy = (!call->getType() || call->getType()->isVoidLike())
+                    ? llvm::Type::getVoidTy(*Context) : resolveLLVMType(call->getType());
+                if (retTy) {
+                    std::vector<llvm::Type*> pts;
+                    for (auto* a : args) pts.push_back(a->getType());
+                    vfnTy = llvm::FunctionType::get(retTy, pts, false);
+                }
+            }
+            if (vfnTy && args.size() == vfnTy->getNumParams()) {
+                bool castOk = true;
+                for (size_t i = 0; i < args.size(); ++i) {
+                    llvm::Type* want = vfnTy->getParamType(i);
+                    if (args[i]->getType() == want) continue;
+                    llvm::Value* casted = generateCast(args[i], want);
+                    if (!casted) { castOk = false; break; }
+                    args[i] = casted;
+                }
+                if (castOk) {
+                    llvm::Value* fnPtr = loadVirtualSlot(*Builder, *Context, vcls, static_cast<size_t>(vslot), args[0]);
+                    if (fnPtr) {
+                        for (auto* a : args) unsignedValues.erase(a);
+                        return Builder->CreateCall(vfnTy, fnPtr, args);
+                    }
+                    if (traceV) std::fprintf(stderr, "[vcall] fallback: loadVirtualSlot failed for class %s\n", vcls.c_str());
+                } else if (traceV) {
+                    std::fprintf(stderr, "[vcall] fallback: argument cast failed\n");
+                }
+            } else if (traceV) {
+                std::fprintf(stderr, "[vcall] fallback: function type %s (args=%zu)\n", vfnTy ? "param count mismatch" : "unresolved", args.size());
+            }
+            // anything unexpected: fall back to the direct call below
+        }
 
         if (call->instanceName.empty()) {
             DEBUG_LOG("Creating a normal call for " + call->calleeName);
