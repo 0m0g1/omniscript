@@ -38,11 +38,6 @@ bool checkClassMemberAccess(SymbolTableType scope, const std::string& ownerClass
 bool isAbstractClass(const std::string& className);
 bool checkClassInstantiable(const std::string& className, const FileSpan& span);
 
-// Step 6d: the vtable slot a call `recv.method(<paramCount args>)` must dispatch through when the receiver is typed
-// as a pointer/reference to `className`; -1 when the call stays direct (method not virtual, `final`, or the class
-// is not polymorphic). Defined in PrototypeStatements.cpp.
-int virtualDispatchSlot(SymbolTableType scope, const std::string& className, const std::string& method, size_t paramCount);
-
 using GenericParamList = std::vector<std::pair<std::string, std::vector<std::vector<std::string>>>>;
 
 class ClassMember : public Member, public TypedStatement {

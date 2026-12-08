@@ -70,6 +70,8 @@ std::string moduleVariableName(const std::shared_ptr<ModuleExpression>& module, 
 }
 } // namespace
 
+bool isStaticClassMember(const std::string& className, const std::string& member);   // PrototypeStatements.cpp
+
 // Nearest base class (not `className` itself) that declares the method `method`; empty when none does.
 std::string findMethodOwnerInBases(SymbolTableType scope, const std::string& className, const std::string& method) {
     std::unordered_set<std::string> seen{ className };
@@ -164,6 +166,74 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
         }
     }
     
+    // Step 7: `Class.method(args)` on a class NAME calls a static method: no receiver, no `this`. An instance method
+    // called this way is an error; anything that is not a member of the class falls through to the normal paths.
+    {
+        std::string clsName;
+        if (!object) {
+            clsName = objectName;
+        } else if (auto getter = std::dynamic_pointer_cast<GetVariable>(object)) {
+            clsName = getter->getName();
+        }
+        const bool isClassName = !clsName.empty() && std::dynamic_pointer_cast<ClassExpression>(scope->get(clsName));
+
+        // Step 7b: `Class.field` / `Class.field = v` reads or writes the static field's hidden global "Owner.field"
+        // (Owner = the class or the nearest base that declares it).
+        if (isClassName && !isMethodCall() && arguments.empty()) {
+            std::string fieldOwner;
+            std::string cur = clsName;
+            for (int depth = 0; depth < 64 && !cur.empty(); ++depth) {
+                if (isStaticClassMember(cur, memberName) && scope->get(cur + "." + memberName)) { fieldOwner = cur; break; }
+                auto b = getBaseClassType(scope, cur);
+                cur = b ? b->name : std::string();
+            }
+            if (!fieldOwner.empty()) {
+                const std::string full = fieldOwner + "." + memberName;
+                if (!checkClassMemberAccess(scope, fieldOwner, memberName, getSpan())) return nullptr;
+                if (assignmentValue) {
+                    std::shared_ptr<Type> existingType;
+                    if (auto existing = scope->get(full)) existingType = existing->getType();
+                    auto assign = std::make_shared<AssignVariable>(full, existingType, assignmentValue, /*isReassign=*/true);
+                    assign->setSpan(this->getSpan());
+                    return assign->express(scope);
+                }
+                auto fieldGet = std::make_shared<GetVariable>(full);
+                fieldGet->setSpan(this->getSpan());
+                auto fieldResult = fieldGet->express(scope);
+                if (fieldResult && fieldResult->getType()) this->type = fieldResult->getType();
+                return fieldResult;
+            }
+        }
+
+        if (isClassName && (isMethodCall() || !arguments.empty()) &&
+            memberName != "constructor" && memberName != "destructor") {
+            std::string owner = clsName;
+            const std::string qualified = clsName + "." + memberName;
+            bool found = scope->get(qualified) || !scope->getOverloads(qualified).empty();
+            if (!found) {
+                owner = findMethodOwnerInBases(scope, clsName, memberName);
+                found = !owner.empty();
+            }
+            if (found) {
+                if (!isStaticClassMember(owner, memberName)) {
+                    console.reportError(
+                        Console::SEMANTIC_ERROR,
+                        "Method '" + owner + "." + memberName + "' is not static, so it cannot be called on the class name '" + clsName + "'",
+                        "To resolve this:\n1. Call it on an instance: `obj." + memberName + "(...)`\n"
+                        "2. Or declare it `static` in '" + owner + "'",
+                        getSpan());
+                    return nullptr;
+                }
+                if (!checkClassMemberAccess(scope, owner, memberName, getSpan())) return nullptr;
+                auto staticCall = std::make_shared<Call>(owner + "." + memberName, arguments);
+                staticCall->setSpan(this->getSpan());
+                auto staticResult = staticCall->express(scope);
+                if (staticResult && staticResult->getType()) this->type = staticResult->getType();
+                return staticResult;
+            }
+        }
+    }
+
     // Get base expression and type info using public methods
     std::shared_ptr<Expression> baseExpr;
     std::string baseTypeName;

@@ -1,5 +1,3 @@
-#include <cstdio>
-#include <cstdlib>
 #include <omniscript/Semantic/GenericInstantiator.h>
 // CallStatement.cpp
 #include <cstdio>
@@ -917,28 +915,7 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
         }
     }
     auto callResult = createCallExpression(emittedName, parameters, localScope, method, collectedArgs);
-    // Step 6d: a virtual method called through a pointer/reference dispatches through the vtable. A receiver that is a
-    // plain value (`this.__base.m()`, a local object) has a known dynamic type, so it stays a direct call.
-    if (callResult && callee != "constructor" && callee != "destructor" &&
-        (memberType->isPointer() || memberType->isReference())) {
-        const int vslot = virtualDispatchSlot(scope, baseTypeName, callee, originalArgs.size());
-        bool marked = false;
-        if (vslot >= 0) {
-            if (auto ce = std::dynamic_pointer_cast<CallExpression>(callResult)) {
-                ce->virtualClass = baseTypeName;
-                ce->virtualSlot = vslot;
-                marked = true;
-            }
-        }
-        if (std::getenv("OS_TRACE_VCALL")) {
-            std::fprintf(stderr, "[vcall] sema %s.%s argc=%zu slot=%d marked=%d callExpr=%d\n", baseTypeName.c_str(), callee.c_str(),
-                         originalArgs.size(), vslot, marked ? 1 : 0,
-                         std::dynamic_pointer_cast<CallExpression>(callResult) ? 1 : 0);
-        }
-    } else if (std::getenv("OS_TRACE_VCALL")) {
-        std::fprintf(stderr, "[vcall] sema skipped %s.%s result=%d ptr=%d ref=%d\n", baseTypeName.c_str(), callee.c_str(),
-                     callResult ? 1 : 0, memberType->isPointer() ? 1 : 0, memberType->isReference() ? 1 : 0);
-    }
+    // (Virtual dispatch is decided in codegen from the mangled callee, see IRGeneratorCodegen.cpp.)
     args = std::move(originalArgs);
     return callResult;
 }

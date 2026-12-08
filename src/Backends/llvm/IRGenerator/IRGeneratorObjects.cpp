@@ -41,6 +41,19 @@ std::unordered_map<std::string, std::vector<unsigned>>& classVptrPaths() {
     return m;
 }
 
+// Global instances are built from constants and never run a constructor, so their hidden __vptr is set in the
+// initializer: returns `c` with the element at `path` (indices through nested structs, as for the GEP) replaced by `vt`.
+static llvm::Constant* constantWithVptr(llvm::Constant* c, const std::vector<unsigned>& path, size_t depth, llvm::Constant* vt) {
+    auto* st = llvm::dyn_cast<llvm::StructType>(c->getType());
+    if (!st || depth >= path.size()) return c;
+    std::vector<llvm::Constant*> elems;
+    for (unsigned i = 0; i < st->getNumElements(); ++i) elems.push_back(c->getAggregateElement(i));
+    const unsigned idx = path[depth];
+    if (idx >= elems.size() || !elems[idx]) return c;
+    elems[idx] = (depth + 1 == path.size()) ? vt : constantWithVptr(elems[idx], path, depth + 1, vt);
+    return llvm::ConstantStruct::get(st, elems);
+}
+
 // Step 6d/6e: slot of `key` ("method/paramCount", destructor "~destructor/0") in class `cls`'s vtable; -1 when absent.
 int findVTableSlot(const std::string& cls, const std::string& key) {
     auto it = classVTableKeys().find(cls);
@@ -252,6 +265,16 @@ llvm::Value* IRGenerator::createStructInstance(
         }
 
         llvm::Constant* initializer = llvm::ConstantStruct::get(structType, initVals);
+        {
+            // A polymorphic class: point the hidden __vptr at this class's vtable (no constructor runs for a global).
+            auto pit = classVptrPaths().find(structName);
+            if (pit != classVptrPaths().end() && !pit->second.empty()) {
+                llvm::GlobalVariable* getOrCreateVTableGlobal(llvm::Module*, const std::string&);
+                if (llvm::GlobalVariable* vt = getOrCreateVTableGlobal(module, structName)) {
+                    initializer = constantWithVptr(initializer, pit->second, 0, vt);
+                }
+            }
+        }
 
         llvm::GlobalVariable* globalVar = new llvm::GlobalVariable(
             *module,

@@ -1,5 +1,3 @@
-#include <cstdio>
-#include <cstdlib>
 // src/Backends/llvm/IRGenerator/IRGeneratorCodegen.cpp
 #include <cctype>
 #include <functional>
@@ -1411,11 +1409,10 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         // Step 6d: virtual call. Load the slot from the receiver's __vptr and call indirectly. The function type comes
         // from the emitted method (the callee itself, else the static class's slot implementation); an abstract
         // method has no function, so the type is then built from the argument values and the call's return type.
-        // Step 6d: the semantic pass may not have marked the call (method calls reach codegen by several routes), so
-        // derive it here from the mangled callee "<Class>.<method>(<this type>,...)": a method of a polymorphic class
-        // called with a pointer receiver goes through the vtable unless it is final / not virtual.
-        std::string vcls = call->virtualClass;
-        int vslot = call->virtualSlot;
+        // Which calls are virtual is derived here from the mangled callee "<Class>.<method>(<this type>,...)": a method
+        // of a polymorphic class called with a pointer receiver goes through the vtable unless it is final / not virtual.
+        std::string vcls;
+        int vslot = -1;
         if (vslot < 0 && call->instanceName.empty() && !args.empty()) {
             int virtualDispatchSlotByName(const std::string&, const std::string&, size_t);
             const std::string& cn = call->calleeName;
@@ -1432,12 +1429,6 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                     }
                 }
             }
-        }
-        const bool traceV = std::getenv("OS_TRACE_VCALL") != nullptr;
-        if (traceV && vslot >= 0) {
-            std::fprintf(stderr, "[vcall] codegen %s slot=%d class=%s inst='%s' argc=%zu arg0ptr=%d\n", call->calleeName.c_str(),
-                         vslot, vcls.c_str(), call->instanceName.c_str(), args.size(),
-                         (!args.empty() && args[0] && args[0]->getType()->isPointerTy()) ? 1 : 0);
         }
         if (vslot >= 0 && call->instanceName.empty() && !args.empty() && args[0] && args[0]->getType()->isPointerTy()) {
             llvm::Value* loadVirtualSlot(llvm::IRBuilderBase&, llvm::LLVMContext&, const std::string&, size_t, llvm::Value*);
@@ -1475,12 +1466,7 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                         for (auto* a : args) unsignedValues.erase(a);
                         return Builder->CreateCall(vfnTy, fnPtr, args);
                     }
-                    if (traceV) std::fprintf(stderr, "[vcall] fallback: loadVirtualSlot failed for class %s\n", vcls.c_str());
-                } else if (traceV) {
-                    std::fprintf(stderr, "[vcall] fallback: argument cast failed\n");
                 }
-            } else if (traceV) {
-                std::fprintf(stderr, "[vcall] fallback: function type %s (args=%zu)\n", vfnTy ? "param count mismatch" : "unresolved", args.size());
             }
             // anything unexpected: fall back to the direct call below
         }
@@ -1613,6 +1599,21 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
     }
 
     if (auto classExpr = std::dynamic_pointer_cast<ClassExpression>(value)) {
+        // Step 7b: the class's static fields are module-level globals ("Class.field"); declare each once, BEFORE the
+        // struct is generated (its method bodies are emitted with it and refer to them).
+        {
+            std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& classStaticInits();
+            auto sit = classStaticInits().find(classExpr->structExpr ? classExpr->structExpr->name : std::string());
+            if (sit != classStaticInits().end()) {
+                llvm::Module* staticMod = currentModule ? &*currentModule : &*Module;
+                for (const auto& decl : sit->second) {
+                    auto va = std::dynamic_pointer_cast<VariableAssignment>(decl);
+                    if (!va || staticMod->getNamedGlobal(va->variableName)) continue;
+                    va->isGlobal = true;
+                    codegen(va, scope);
+                }
+            }
+        }
         return codegen(classExpr->structExpr, scope);
     }
 

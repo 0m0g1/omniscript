@@ -22,6 +22,7 @@
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/EntityExpressions.h>   // EnumExpression
 #include <omniscript/Expressions/BlockExpression.h>
+#include <omniscript/Expressions/AssignmentExpression.h>   // VariableAssignment (step 7b static fields)
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/Expressions/CallableExpression.h>
@@ -481,6 +482,11 @@ std::unordered_map<std::string, std::unordered_map<std::string, AccessLevel>>& c
     static std::unordered_map<std::string, std::unordered_map<std::string, AccessLevel>> table;
     return table;
 }
+// Step 7: class -> names of its static members (methods; static fields are not implemented yet).
+std::unordered_map<std::string, std::unordered_set<std::string>>& classStaticTable() {
+    static std::unordered_map<std::string, std::unordered_set<std::string>> table;
+    return table;
+}
 int accessRank(AccessLevel a) { return a == AccessLevel::Public ? 2 : (a == AccessLevel::Protected ? 1 : 0); }
 
 // The class whose code is being compiled in `scope`: a method body runs in a scope named 'Class.method' (nested blocks,
@@ -510,6 +516,19 @@ std::string enclosingClassName(SymbolTableType scope) {
     return "";
 }
 } // namespace
+
+// Step 7b: class -> the hidden global declarations (VariableAssignment "Class.field") of its static fields.
+// IRGeneratorCodegen.cpp emits them right after the class's struct.
+std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>>& classStaticInits() {
+    static std::unordered_map<std::string, std::vector<std::shared_ptr<Expression>>> m;
+    return m;
+}
+
+bool isStaticClassMember(const std::string& className, const std::string& member) {
+    auto& t = classStaticTable();
+    auto it = t.find(className);
+    return it != t.end() && it->second.count(member) > 0;
+}
 
 void registerClassMemberAccess(const std::string& className, const std::string& member, MemberModifiers::AccessModifier access) {
     auto& entry = classAccessTable()[className];
@@ -636,32 +655,8 @@ bool checkClassInstantiable(const std::string& className, const FileSpan& span) 
     return false;
 }
 
-int virtualDispatchSlot(SymbolTableType scope, const std::string& className, const std::string& method, size_t paramCount) {
-    auto kit = classVTableKeys().find(className);
-    if (kit == classVTableKeys().end()) return -1;
-    const std::string key = method + "/" + std::to_string(paramCount);
-    int slot = -1;
-    for (size_t i = 0; i < kit->second.size(); ++i) {
-        if (kit->second[i] == key) { slot = static_cast<int>(i); break; }
-    }
-    if (slot < 0) return -1;
-    // The nearest declaration (own class first, then up the chain) decides: `final` or non-virtual stays direct.
-    std::unordered_set<std::string> seen;
-    std::string current = className;
-    while (!current.empty() && seen.insert(current).second) {
-        auto it = classMethodTable().find(current);
-        if (it != classMethodTable().end()) {
-            for (const auto& m : it->second) {
-                if (m.name == method && m.paramCount == paramCount) return (m.isFinal || !m.isVirtual) ? -1 : slot;
-            }
-        }
-        auto base = getBaseClassType(scope, current);
-        current = base ? base->name : std::string();
-    }
-    return -1;
-}
-
-// Step 6d: same decision as virtualDispatchSlot, but without a scope (used by codegen, which only has the class names):
+// Step 6d: the vtable slot a call `recv.method(<paramCount args>)` dispatches through, or -1 for a direct call (method not
+// virtual, `final`, or the class not polymorphic). Used by codegen, which only has the class names:
 // the chain is walked through classBaseNames(). `final` / non-virtual methods and non-polymorphic classes give -1.
 int virtualDispatchSlotByName(const std::string& className, const std::string& method, size_t paramCount) {
     std::unordered_map<std::string, std::string>& classBaseNames();
@@ -767,6 +762,8 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     // Step 5: register the access level of every member BEFORE any body is compiled (a method body is checked against
     // it). A class member is private unless marked; constructors and destructors without a keyword stay public.
     classAccessTable().erase(name);
+    classStaticTable().erase(name);
+    classStaticInits().erase(name);
     {
         classAccessTable()[name];   // an empty entry still marks the class, so scope names resolve to it
         for (const auto& member : body) {
@@ -776,6 +773,7 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
             const bool special = mname == "constructor" || mname == "destructor" || mname == name;
             AccessLevel level = mods.accessExplicit ? mods.access : (special ? AccessLevel::Public : AccessLevel::Private);
             registerClassMemberAccess(name, mname == name ? std::string("constructor") : mname, level);
+            if (mods.isStatic && !special) classStaticTable()[name].insert(mname);
         }
     }
 
@@ -814,15 +812,15 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
                 continue;
             }
             if (isCtor) {
-                if (mods.isVirtual || mods.isOverride || mods.isAbstract || mods.isFinal) {
-                    report("The constructor of class '" + name + "' cannot be virtual, override, abstract or final",
+                if (mods.isVirtual || mods.isOverride || mods.isAbstract || mods.isFinal || mods.isStatic) {
+                    report("The constructor of class '" + name + "' cannot be virtual, override, abstract, final or static",
                            "Remove the modifier from the constructor.", at);
                 }
                 continue;
             }
             if (isDtor) {
-                if (mods.isOverride || mods.isAbstract) {
-                    report("The destructor of class '" + name + "' cannot be override or abstract",
+                if (mods.isOverride || mods.isAbstract || mods.isStatic) {
+                    report("The destructor of class '" + name + "' cannot be override, abstract or static",
                            "Use `virtual ~destructor()` in the base class; the derived destructor needs no modifier.", at);
                 }
                 {
@@ -839,6 +837,20 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
                 continue;
             }
 
+            if (mods.isStatic) {
+                // Step 7: a static method has no receiver, so it never takes part in dispatch. It is recorded as a
+                // non-virtual method: virtualDispatchSlotByName then stops here instead of reaching a base virtual.
+                if (mods.isVirtual || mods.isOverride || mods.isAbstract) {
+                    report("Static method '" + mname + "' in class '" + name + "' cannot be virtual, override or abstract",
+                           "A static method belongs to the class, not to an instance: remove the modifier or remove `static`.", at);
+                }
+                VirtualMethodInfo sinfo;
+                sinfo.name = mname;
+                sinfo.paramCount = func->parameters.size();
+                sinfo.isFinal = mods.isFinal;
+                own.push_back(sinfo);
+                continue;
+            }
             const size_t pc = methodParamCountWithoutThis(func);
             std::string baseOwner;
             const VirtualMethodInfo* baseMethod = findBaseMethod(scope, name, mname, pc, baseOwner);
@@ -970,6 +982,39 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
         if (auto method = std::dynamic_pointer_cast<FunctionDeclaration>(member->getDefaultValue())) {
             continue;
         }
+        if (member->getModifiers().isStatic) {
+            // Step 7b: a static field is NOT part of the instance layout. It is a module-level global named
+            // "Class.field", declared here (before any method body is compiled) and emitted by codegen after the struct.
+            const std::string fieldName = member->getName();
+            const std::string fullName = name + "." + fieldName;
+            const FileSpan at = member->getSpan().start.line > 0 ? member->getSpan() : getSpan();
+            std::shared_ptr<Type> declared = member->getType();
+            std::shared_ptr<Expression> init;
+            if (member->getDefaultValue()) {
+                init = member->getDefaultValue()->express(localScope);
+                if (!init) {
+                    console.reportError(Console::RUNTIME_ERROR,
+                        "Failed to evaluate the initial value of static field '" + fieldName + "' in class '" + name + "'",
+                        "To resolve this:\n1. Check the initializer expression\n2. A static initializer must not use `this`", at);
+                    return nullptr;
+                }
+            }
+            if (!declared && init) declared = init->getType();
+            if (!declared) {
+                console.reportError(Console::SYNTAX_ERROR,
+                    "Static field '" + fieldName + "' in class '" + name + "' needs a type (': Type') or an initial value.", "", at);
+                return nullptr;
+            }
+            if (!init) init = std::make_shared<NullExpression>(declared);
+            auto decl = std::make_shared<VariableAssignment>(fullName, init, true, false);
+            decl->type = declared;
+            decl->isGlobal = true;
+            decl->isConstant = member->getModifiers().isConst;
+            decl->setSpan(at);
+            scope->setVariable(fullName, decl);
+            classStaticInits()[name].push_back(decl);
+            continue;
+        }
         auto param = std::make_shared<ParameterStatement>(
             member->getName(),
             member->getDefaultValue(),
@@ -1027,9 +1072,11 @@ std::shared_ptr<Expression> ConstructClassPrototype::express(SymbolTableType sco
     for (const auto& member : body) {
         if (auto func = std::dynamic_pointer_cast<FunctionDeclaration>(member->getDefaultValue())) {
             // Add implicit 'this' parameter before registration
-            auto thisParam = std::make_shared<ParameterStatement>("this");
-            thisParam->setType(Type::createPointerType(classType));
-            func->parameters.insert(func->parameters.begin(), std::dynamic_pointer_cast<Statement>(thisParam));
+            if (!member->getModifiers().isStatic) {   // step 7: a static method has no `this`
+                auto thisParam = std::make_shared<ParameterStatement>("this");
+                thisParam->setType(Type::createPointerType(classType));
+                func->parameters.insert(func->parameters.begin(), std::dynamic_pointer_cast<Statement>(thisParam));
+            }
 
             func->registerInScope(scope); // Register prototype in the current scope
         }

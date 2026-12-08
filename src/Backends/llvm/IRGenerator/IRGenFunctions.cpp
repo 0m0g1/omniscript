@@ -48,6 +48,19 @@ std::map<std::pair<llvm::Module*, std::string>, llvm::GlobalVariable*>& vtableGl
     return m;
 }
 } // namespace
+
+// The vtable global of `cls` in `mod` (declaration only until fillVTables defines its initializer); nullptr when `cls`
+// has no vtable. Used by constructors (vptr store) and by global instances (constant initializer).
+llvm::GlobalVariable* getOrCreateVTableGlobal(llvm::Module* mod, const std::string& cls) {
+    auto sit = classVTableSlots().find(cls);
+    if (!mod || sit == classVTableSlots().end() || sit->second.empty()) return nullptr;
+    llvm::GlobalVariable*& gv = vtableGlobals()[{ mod, cls }];
+    if (!gv) {
+        auto* arrTy = llvm::ArrayType::get(llvm::PointerType::getUnqual(mod->getContext()), sit->second.size());
+        gv = new llvm::GlobalVariable(*mod, arrTy, true, llvm::GlobalValue::ExternalLinkage, nullptr, "vtable." + cls);
+    }
+    return gv;
+}
 void IRGenerator::createEntryFunction() {
     DEBUG_LOG("creating the entry function '__top_level'.");
     // CHANGE: Always create __top_level__ as returning i32 (process exit code)
@@ -1847,12 +1860,8 @@ void IRGenerator::generateFunctionBody(
         if (sit == classVTableSlots().end() || pit == classVptrPaths().end() || sit->second.empty()) return;
         auto* st = llvm::StructType::getTypeByName(*Context, cls);
         if (!st) return;
-        llvm::Module* mod = function->getParent();
-        auto* arrTy = llvm::ArrayType::get(llvm::PointerType::getUnqual(*Context), sit->second.size());
-        llvm::GlobalVariable*& gv = vtableGlobals()[{ mod, cls }];
-        if (!gv) {
-            gv = new llvm::GlobalVariable(*mod, arrTy, true, llvm::GlobalValue::ExternalLinkage, nullptr, "vtable." + cls);
-        }
+        llvm::GlobalVariable* gv = getOrCreateVTableGlobal(function->getParent(), cls);
+        if (!gv) return;
         std::vector<llvm::Value*> idx{ Builder->getInt32(0) };
         for (unsigned i : pit->second) idx.push_back(Builder->getInt32(i));
         llvm::Value* slot = Builder->CreateInBoundsGEP(st, function->getArg(0), idx, "vptr.slot");
