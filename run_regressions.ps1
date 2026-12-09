@@ -1,3 +1,4 @@
+# C:\dev\omniscript\omniscript\run_regressions.ps1
 # run_regressions.ps1 - run the OmniScript regression probes with the current build.
 # Usage (from the repo root):  .\run_regressions.ps1
 #        .\run_regressions.ps1 -SaveBaseline   (record current outputs; later runs report any CHANGE)
@@ -35,7 +36,9 @@ $negative = @(
     # Known-limitation probes (enum shift value, private/const field, return-only overload).
     # EXACT names, matched case-SENSITIVELY (-cmatch below): the lowercase c02_liveness etc. are positive tests.
     '^C02_enum_shift_value$', '^C04_private_field$', '^C05_const_field_assign$',
-    '^C07_return_only_overload$'
+    '^C07_return_only_overload$',
+    # `can as` probes that must be rejected (names start with c05/c06/c08, so they also match the positive c0N rule).
+    '^c05_missing_hook$', '^c06_wrong_return$', '^c08_parameter_given$'
 )
 
 $errPattern = 'syntax error|type error|semantic error|runtime error|Engine execution failed|Not executing|uncaught exception'

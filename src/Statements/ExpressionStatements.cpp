@@ -35,7 +35,19 @@ static int fixedIntWidth(const std::shared_ptr<Type>& t) {
 
 std::string canonicalTypeName(const std::string& name);
 
+// C2b (ParseObjects.cpp)
+bool isInterfaceName(const std::string& n);
+bool typePromisesInterface(const std::string& type, const std::string& iface);
+
 namespace {
+// `T*` to `I*` where T promises I (`T can I`): an `==` / `!=` between them compares the object pointers.
+bool isInterfaceUpcastPtr(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto f = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto t = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return f && t && f->name != t->name && isInterfaceName(t->name) && !isInterfaceName(f->name) &&
+           typePromisesInterface(f->name, t->name);
+}
 // `can <op>` methods are ordinary methods named '<Type>.operator<op>' (see Parser::parseStruct).
 const char* operatorSuffix(TokenTypes t) {
     switch (t) {
@@ -669,6 +681,9 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
                 } else {
                     if (leftTyped) leftTyped->setType(rightType);
                 }
+            } else if (isInterfaceUpcastPtr(rightType, leftType) || isInterfaceUpcastPtr(leftType, rightType)) {
+                // C2b: `s == &c` with s `Shape*` and Circle promising Shape: types stay as they are, the IR
+                // compares the object pointers.
             } else {
                 std::string suggestion = Console::formatString(
                     "To resolve this:\n"

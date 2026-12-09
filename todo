@@ -1,3 +1,6 @@
+logging objects, structs and classes
+
+
 - text for private members [[private("Use that instead")]]
 - no mangle macro
 - templates for lambdas

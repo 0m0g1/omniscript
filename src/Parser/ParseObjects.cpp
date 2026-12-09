@@ -90,6 +90,23 @@ extern std::shared_ptr<Type> g_canAsShortReturn;   // ParseFunctions.cpp (short 
 extern bool g_canAsNoParams;                       // ParseFunctions.cpp (full form: no parameters allowed)
 std::map<std::string, InterfaceInfo>& interfaceRegistry() { static std::map<std::string, InterfaceInfo> m; return m; }
 std::map<std::string, std::vector<std::string>>& typeInterfaces() { static std::map<std::string, std::vector<std::string>> m; return m; }
+// ---- Stage C2a accessors (used by the IR generator and the conformance pass) ----
+std::map<std::string, std::string>& interfaceSlotImpl() { static std::map<std::string, std::string> m; return m; }   // "Type|Iface|slot" -> mangled implementation
+bool isInterfaceName(const std::string& n) { return interfaceRegistry().count(n) != 0; }
+size_t interfaceMethodCount(const std::string& n) {
+    auto it = interfaceRegistry().find(n);
+    return it == interfaceRegistry().end() ? 0 : it->second.methods.size();
+}
+bool typePromisesInterface(const std::string& type, const std::string& iface) {
+    auto it = typeInterfaces().find(type);
+    if (it == typeInterfaces().end()) return false;
+    for (const auto& i : it->second) if (i == iface) return true;
+    return false;
+}
+std::string interfaceSlotImplName(const std::string& type, const std::string& iface, size_t slot) {
+    auto it = interfaceSlotImpl().find(type + "|" + iface + "|" + std::to_string(slot));
+    return it == interfaceSlotImpl().end() ? std::string() : it->second;
+}
 bool g_anyImplicitConversion = false;              // set when any `can implicit as T` was parsed (CallStatement.cpp checks it)
 std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);   // ExpressionStatements.cpp
 
@@ -567,6 +584,7 @@ bool Parser::isInterfaceAhead() {
 std::shared_ptr<Statement> Parser::parseInterface() {
     eat(TokenTypes::Identifier);                       // `interface`
     InterfaceInfo info;
+    std::vector<std::vector<std::shared_ptr<Statement>>> methodParams;   // C2a: parameters per method, for the dispatch thunks
     info.name = currentToken.getValue();
     eat(TokenTypes::Identifier);
     eat(TokenTypes::LeftBrace);
@@ -583,9 +601,12 @@ std::shared_ptr<Statement> Parser::parseInterface() {
             console.reportError(Console::SYNTAX_ERROR, "Expected '(' after interface method '" + sig.name + "'.", errorSpanAtCurrentToken());
             return nullptr;
         }
+        std::vector<std::shared_ptr<Statement>> thisMethodParams;
         for (const auto& p : parseParameters()) {
             if (auto ps = std::dynamic_pointer_cast<ParameterStatement>(p)) sig.paramTypes.push_back(ps->getType());
+            thisMethodParams.push_back(p);
         }
+        methodParams.push_back(thisMethodParams);
         sig.returnType = resolveType({"void"});
         if (currentToken.getType() == TokenTypes::Arrow || currentToken.getType() == TokenTypes::Lambda) {
             eat(currentToken.getType());
@@ -606,7 +627,27 @@ std::shared_ptr<Statement> Parser::parseInterface() {
         return nullptr;
     }
     reg[info.name] = info;
-    return BlockStatement::create();
+
+    // C2a: one dispatch thunk per method, `intrinsic fn Shape.area(this: Shape*, ...) => R`. The body is built in IR
+    // (defineAtomicIntrinsic, "iface_dispatch:<slot>"): load the slot of the method table and call it with the object.
+    const FileSpan thunkSpan = errorSpanAtCurrentToken();
+    std::vector<std::shared_ptr<Statement>> thunks;
+    for (size_t slot = 0; slot < info.methods.size() && slot < methodParams.size(); ++slot) {
+        std::vector<std::shared_ptr<Statement>> ps;
+        auto self = std::make_shared<ParameterStatement>("this");
+        self->setType(Type::createPointerType(resolveType({info.name})));
+        self->setSpan(thunkSpan);
+        ps.push_back(self);
+        for (const auto& q : methodParams[slot]) ps.push_back(q);
+        auto decl = std::make_shared<FunctionDeclaration>(info.name + "." + info.methods[slot].name, ps,
+                                                          BlockStatement::create(), info.methods[slot].returnType);
+        decl->isIntrinsic = true;
+        decl->intrinsicName = "iface_dispatch:" + std::to_string(slot);
+        decl->setSpan(thunkSpan);
+        thunks.push_back(decl);
+    }
+    if (thunks.empty()) return BlockStatement::create();
+    return std::make_shared<BlockStatement>(thunks);
 }
 
 // Statement-level lookahead at an identifier: `A can I`, `A.B can I, J` (not `can as`, `can implicit as`, `can <op>`).

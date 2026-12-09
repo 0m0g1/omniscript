@@ -1425,6 +1425,8 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
 
 // ---- Stage C1b: interface conformance (deferred pass; called by the backends after every top-level statement
 // has been expressed, so free-form `T can I;` and free-form methods that come after the type are already known).
+std::map<std::string, std::string>& interfaceSlotImpl();   // ParseObjects.cpp (C2a: slot -> implementation)
+
 namespace {
 std::string interfaceSigTypeText(SymbolTableType scope, const std::shared_ptr<Type>& t) {
     if (!t) return "void";
@@ -1481,6 +1483,7 @@ void checkInterfaceConformance(SymbolTableType scope) {
 
             std::string problems;
             for (const auto& sig : ifaceIt->second.methods) {
+                const size_t sigIdx = static_cast<size_t>(&sig - ifaceIt->second.methods.data());
                 const std::string want = interfaceSigText(scope, sig);
                 const std::string wantRet = interfaceSigTypeText(scope, sig.returnType);
 
@@ -1514,7 +1517,11 @@ void checkInterfaceConformance(SymbolTableType scope) {
                     if (!same) continue;
                     paramsMatched = true;
                     const std::string have = interfaceSigTypeText(scope, fe->getReturnType());
-                    if (have == wantRet) { satisfied = true; break; }
+                    if (have == wantRet) {
+                        satisfied = true;
+                        interfaceSlotImpl()[typeName + "|" + interfaceName + "|" + std::to_string(sigIdx)] = fe->mangledName;   // C2a: itable slot
+                        break;
+                    }
                     wrongReturn = have;
                 }
                 if (satisfied) continue;

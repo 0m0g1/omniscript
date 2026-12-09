@@ -1,3 +1,4 @@
+// AssignmentsAndGetterStatements.cpp (v51: interface upcast of a variable decided from the variable's own type)
 #include <algorithm>
 #include <cstdio>
 #include <unordered_map>
@@ -28,6 +29,35 @@ std::string findStaticFieldOwner(SymbolTableType scope, const std::string& membe
 bool checkClassMemberAccess(SymbolTableType scope, const std::string& ownerClass, const std::string& member, const FileSpan& span);
 
 std::string canonicalTypeName(const std::string& name);   // defined elsewhere (see CallStatement.cpp)
+
+// C2b (ParseObjects.cpp)
+bool isInterfaceName(const std::string& n);
+bool typePromisesInterface(const std::string& type, const std::string& iface);
+
+namespace {
+// `I*` where I is a declared interface.
+bool isInterfacePointerType(const std::shared_ptr<Type>& t) {
+    if (!t || !t->isPointer()) return false;
+    auto u = std::dynamic_pointer_cast<UserDefinedType>(t->getPointeeType());
+    return u && isInterfaceName(u->name);
+}
+// `T*` to `I*` where T promises I (`T can I`): converted without `as`.
+bool isInterfaceUpcastPtr(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto f = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto t = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return f && t && f->name != t->name && isInterfaceName(t->name) && !isInterfaceName(f->name) &&
+           typePromisesInterface(f->name, t->name);
+}
+// v50: an initializer that is not a null literal must keep its OWN type when the declared type is `I*`,
+// otherwise the declared `* Shape` is stamped onto a variable (`let s: Shape* = c;`) and the upcast check
+// below sees `* Shape` vs `* Shape` (no CastExpression, raw Circle* reaches the fat slot).
+bool keepsOwnTypeForUpcast(const std::shared_ptr<Statement>& v) {
+    if (!v) return false;
+    if (std::dynamic_pointer_cast<Null>(v) || std::dynamic_pointer_cast<Nullptr>(v)) return false;
+    return v->toString() != "NullLiteralStatement";
+}
+} // namespace
 
 // ---- "used before declared" detection ----------------------------------------------------------------
 // Expression passes run top to bottom, so when a name is looked up its LATER declaration has not been
@@ -843,7 +873,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             // Without this, `let i: u64 = 1;` produces `IntegerLiteral(1)` with type
             // == nullptr, and `IntegerLiteral::express` defaults to Int32 — so any
             // literal > 2^31 silently truncates into a 4-byte value in an 8-byte slot.
-            if (type) {
+            if (type && !(isInterfacePointerType(type) && keepsOwnTypeForUpcast(value))) {
                 if (auto typedValue = std::dynamic_pointer_cast<TypedStatement>(value)) {
                     if (!typedValue->getType() || typedValue->getType()->isInvalid()) {
                         typedValue->setType(type);
@@ -904,7 +934,30 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
             // `Json.JsonValue*`; type equality is by name, so rebind it the same way.
             rebindUserTypeName(result->getType(), scope);
 
-            if (!functionPointerInit && !Type::isSameOrCastableTo(result->getType(), type)) {
+            // C2b: `let s: Shape* = &c;` (Circle promises Shape) builds the fat pointer, like `&c as Shape*`;
+            // `let s: Shape* = null;` gets the declared (fat) type.
+            // v51: decide from the initializer's OWN type (naturalTypeOf). If something upstream stamped the declared
+            // `* Shape` onto a variable read (so result->getType() already says `* Shape`), restore the variable's own
+            // type on the operand first; otherwise the cast would see `Shape*` -> `Shape*` and codegen would put a raw
+            // object pointer into the fat slot.
+            bool interfaceInit = false;
+            {
+                auto naturalInit = naturalTypeOf(result);
+                if (isInterfaceUpcastPtr(naturalInit, type)) {
+                    if (naturalInit && result->getType() != naturalInit) {
+                        DEBUG_LOG("[Assign] '" + variable + "': restoring the operand's own type '" + naturalInit->toString() +
+                                  "' before the interface upcast (it was '" + (result->getType() ? result->getType()->toString() : std::string("<none>")) + "').");
+                        result->type = naturalInit;
+                    }
+                    auto up = std::make_shared<CastExpression>(result, type);
+                    up->setSpan(getSpan());
+                    result = up;
+                    interfaceInit = true;
+                } else if (isInterfacePointerType(type) && std::dynamic_pointer_cast<NullExpression>(result)) {
+                    result = std::make_shared<NullExpression>(type);
+                }
+            }
+            if (!functionPointerInit && !interfaceInit && !Type::isSameOrCastableTo(result->getType(), type)) {
                 std::string suggestion = "To resolve this:\n"
                                        "1. Check type requirements\n"
                                        "2. Available conversions:\n"
@@ -995,6 +1048,19 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     if (isReassign) {
         std::shared_ptr<Expression> prevValue = scope->get(variable);
         if (prevValue) { rebindUserTypeName(result->getType(), scope); rebindUserTypeName(prevValue->getType(), scope); }
+        // C2b: `s = &c;` where s is `Shape*` and Circle promises Shape: fat-pointer upcast; `s = null` keeps the fat type.
+        // v51: same rule as the declared-type `let`: decide from the initializer's own type, restoring it on the operand
+        // if the declared/target type was stamped onto it.
+        if (prevValue && isInterfaceUpcastPtr(naturalTypeOf(result), prevValue->getType())) {
+            auto naturalNew = naturalTypeOf(result);
+            if (naturalNew && result->getType() != naturalNew) result->type = naturalNew;
+            auto up = std::make_shared<CastExpression>(result, prevValue->getType());
+            up->setSpan(this->getSpan());
+            result = up;
+        } else if (prevValue && isInterfacePointerType(prevValue->getType()) &&
+                   std::dynamic_pointer_cast<NullExpression>(result)) {
+            result = std::make_shared<NullExpression>(prevValue->getType());
+        }
         // A function-typed variable is stored as a function pointer, so `fn(...)` and `* fn(...)` with the
         // same signature are interchangeable here (e.g. `glFoo = getProc(...) as fn(u32) => void;`).
         auto sameFunctionSignature = [](const std::shared_ptr<Type>& a, const std::shared_ptr<Type>& b) {

@@ -14,6 +14,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/SafeRegions.h>
+#include <omniscript/Expressions/CastExpression.h>
 
 #include <omniscript/Core.h>
 #include <omniscript/utils.h>
@@ -44,6 +45,10 @@
 #endif
 
 namespace Omniscript {
+
+// Stage C2a/C2b (ParseObjects.cpp)
+bool isInterfaceName(const std::string& n);
+bool typePromisesInterface(const std::string& type, const std::string& iface);
 
 std::string instanceAliasTarget(const std::string& name);
 std::string canonicalTypeName(const std::string& name);
@@ -115,8 +120,19 @@ bool classDerivesFromInScope(const std::string& derived, const std::string& base
     return false;
 }
 
+// C2b: `T*` where `I*` is expected, T promising interface I (`T can I`): converted without `as`.
+bool isInterfaceUpcastPointer(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto fromClass = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto toClass = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return fromClass && toClass && fromClass->name != toClass->name &&
+           isInterfaceName(toClass->name) && !isInterfaceName(fromClass->name) &&
+           typePromisesInterface(fromClass->name, toClass->name);
+}
+
 bool isDerivedToBasePointerInScope(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to, SymbolTableType scope) {
     if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    if (isInterfaceUpcastPointer(from, to)) return true;
     auto fromClass = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
     auto toClass = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
     return fromClass && toClass && fromClass->name != toClass->name &&
@@ -1563,6 +1579,15 @@ void Call::coerceArgumentTypes(const std::vector<std::shared_ptr<FunctionInputEx
                 auto probe = argClone->express(probeScope);
                 if (probe && hasImplicitConversion(g_coerceScope, probe->getType(), param->getType())) continue;
             }
+            // v50: an argument bound to an interface pointer `I*` keeps its OWN type (a variable `c` of type `Circle*`
+            // must not be stamped `* Shape`, or the upcast is never seen). Null literals still take the parameter type.
+            if (auto ifacePt = param->getType(); ifacePt && ifacePt->isPointer()) {
+                auto ifaceU = std::dynamic_pointer_cast<UserDefinedType>(ifacePt->getPointeeType());
+                if (ifaceU && isInterfaceName(ifaceU->name) &&
+                    !std::dynamic_pointer_cast<Null>(matchingArg) && !std::dynamic_pointer_cast<Nullptr>(matchingArg)) {
+                    continue;
+                }
+            }
             // A lambda argument keeps its own types: stamping the parameter's function type on it would retype the
             // expressions inside its body (`apply((x: int) => int { return x * 2; }, 4)`).
             if (auto typedArg = std::dynamic_pointer_cast<TypedStatement>(matchingArg);
@@ -2066,6 +2091,15 @@ bool Call::processRegularPositionalArgument(
         return false;
     }
 
+    // C2b: `T*` passed where `I*` is expected and T promises I: build the fat pointer (same as `x as I*`).
+    if (isInterfaceUpcastPointer(value->getType(), param->getType())) {
+        auto upcast = std::make_shared<CastExpression>(value, param->getType());
+        upcast->setSpan(reportSpan);
+        localScope->set(param->name, upcast);
+        collectedArgs[paramIndex] = upcast;
+        return true;
+    }
+
     // `T&` parameter: a plain T value is accepted (its address is taken below). Only an exactly matching
     // referent type is added here, so existing conversions behave as before.
     const bool bindsToReferent = bindsToReferenceReferent(value->getType(), param->getType()) ||
@@ -2091,6 +2125,18 @@ bool Call::processRegularPositionalArgument(
         localScope->set(param->name, converted);
         collectedArgs[paramIndex] = converted;
         return true;
+    }
+
+    // C2b: a user type passed to `I*` without promising I gets the interface message, not the generic mismatch.
+    if (!bindsToReferent && value->getType() && value->getType()->isPointer() && param->getType() && param->getType()->isPointer()) {
+        auto fromU = std::dynamic_pointer_cast<UserDefinedType>(value->getType()->getPointeeType());
+        auto toU = std::dynamic_pointer_cast<UserDefinedType>(param->getType()->getPointeeType());
+        if (fromU && toU && isInterfaceName(toU->name) && !isInterfaceName(fromU->name) && !typePromisesInterface(fromU->name, toU->name)) {
+            console.reportError(Console::TYPE_ERROR,
+                "Type '" + fromU->name + "' does not promise interface '" + toU->name + "'",
+                "To resolve this:\n1. Add `" + fromU->name + " can " + toU->name + ";`\n2. Or pass a type that does", reportSpan);
+            return false;
+        }
     }
 
     // Check type compatibility
@@ -2436,6 +2482,18 @@ bool Call::matchArgumentsToParameters(
             !isDerivedToBasePointerInScope(matchingArgType, param->getType(), scope) &&
             !isSameOrCastableToAliased(matchingArgType, param->getType()) &&
             !hasImplicitConversion(scope, matchingArgType, param->getType())) {
+            // C2b: a user type passed to `I*` without promising I gets the interface message (g03/g03b).
+            if (matchingArgType->isPointer() && param->getType()->isPointer()) {
+                auto fromU = std::dynamic_pointer_cast<UserDefinedType>(matchingArgType->getPointeeType());
+                auto toU = std::dynamic_pointer_cast<UserDefinedType>(param->getType()->getPointeeType());
+                if (fromU && toU && isInterfaceName(toU->name) && !isInterfaceName(fromU->name) &&
+                    !typePromisesInterface(fromU->name, toU->name)) {
+                    console.reportError(Console::TYPE_ERROR,
+                        "Type '" + fromU->name + "' does not promise interface '" + toU->name + "'",
+                        "To resolve this:\n1. Add `" + fromU->name + " can " + toU->name + ";`\n2. Or pass a type that does");
+                    return false;
+                }
+            }
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"
                 "1. Check type requirements\n"

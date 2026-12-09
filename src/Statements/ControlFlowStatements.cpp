@@ -1,4 +1,5 @@
 // ControlFlowStatements.cpp
+#include <cstdio>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/ControlFlowStatements.h>
@@ -9,10 +10,32 @@
 #include <omniscript/Expressions/ControlFlowExpressions.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/Types.h>
+#include <omniscript/Types/DerivedTypes.h>
+#include <omniscript/Expressions/CastExpression.h>
+#include <omniscript/Expressions/LiteralExpressions.h>
 
 namespace Omniscript {
 
+// C2b (ParseObjects.cpp)
+void rebindUserTypeName(const std::shared_ptr<Type>& type, const SymbolTableType& scope);   // AssignmentsAndGetterStatements.cpp
+bool isInterfaceName(const std::string& n);
+bool typePromisesInterface(const std::string& type, const std::string& iface);
+
 namespace {
+// `I*` where I is a declared interface.
+bool isInterfacePointerType(const std::shared_ptr<Type>& t) {
+    if (!t || !t->isPointer()) return false;
+    auto u = std::dynamic_pointer_cast<UserDefinedType>(t->getPointeeType());
+    return u && isInterfaceName(u->name);
+}
+// `T*` to `I*` where T promises I (`T can I`): converted without `as`.
+bool isInterfaceUpcastPtr(const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || !from->isPointer() || !to->isPointer()) return false;
+    auto f = std::dynamic_pointer_cast<UserDefinedType>(from->getPointeeType());
+    auto t = std::dynamic_pointer_cast<UserDefinedType>(to->getPointeeType());
+    return f && t && f->name != t->name && isInterfaceName(t->name) && !isInterfaceName(f->name) &&
+           typePromisesInterface(f->name, t->name);
+}
 // `if` bodies receive the enclosing function's return type through setType(). Loop bodies did
 // not, so a `return` inside a loop had no type and fell back to 'void'. This gives a loop body
 // the type its own statement was given. Written with casts so it compiles whether or not the
@@ -37,15 +60,25 @@ std::shared_ptr<Expression> ReturnStatement::express(SymbolTableType scope) {
 
     std::shared_ptr<Expression> result = nullptr;
     if (returnValue) {
-        if (type) {
+        // C2b: a value returned from a function returning `I*` must keep its OWN type, otherwise the
+        // declared `Shape*` is stamped onto `c` and the upcast check (valueType != declaredType) never fires
+        // (h03d: valueType='* Shape' declaredType='* Shape'). Stamp only if the unstamped express fails.
+        const bool stampType = type && !isInterfacePointerType(type);
+        auto stampReturnValue = [&]() {
+            if (!type) return;
             if (auto typedValue = std::dynamic_pointer_cast<TypedStatement>(returnValue)) {
                 if (!typedValue->getType() || typedValue->getType()->isInvalid()) {
                     typedValue->setType(type);
                     typedValue->setRootType(type);
                 }
             }
-        }
+        };
+        if (stampType) stampReturnValue();
         result = returnValue->express(scope);
+        if (!stampType && (!result || !result->getType() || result->getType()->isInvalid())) {
+            stampReturnValue();   // e.g. `return null;` needs the declared type
+            result = returnValue->express(scope);
+        }
 
         if (!result) {
             console.reportError(
@@ -68,6 +101,23 @@ std::shared_ptr<Expression> ReturnStatement::express(SymbolTableType scope) {
         // NEW: If the type was lost (Void) but the value has a real type, adopt it
         if (type->isVoidLike() && result->getType() && !result->getType()->isVoidLike()) {
             type = result->getType();
+        }
+
+        // C2b: `return &c;` from a function returning `Shape*` (Circle promises Shape) builds the fat pointer;
+        // `return null;` gets the declared (fat) type.
+        // Placeholders (`Shape`, `Circle`) must carry the names the scope knows them by, or the promise lookup misses
+        // (the `let` and assignment paths rebind first for the same reason).
+        rebindUserTypeName(result->getType(), scope);
+        rebindUserTypeName(type, scope);
+        if (isInterfaceUpcastPtr(result->getType(), type)) {
+            auto up = std::make_shared<CastExpression>(result, type);
+            up->setSpan(returnValue->getSpan());
+            result = up;
+        } else if (isInterfacePointerType(type) &&
+                   (std::dynamic_pointer_cast<NullExpression>(result) ||
+                    std::dynamic_pointer_cast<NullPointerExpression>(result))) {
+            // v50: `return nullptr;` expresses as a NullPointerExpression (plain `ptr`); it must become the fat null.
+            result = std::make_shared<NullExpression>(type);
         }
 
         DEBUG_LOG("[Return] The result of the return value is '" + result->toString() + "' of kind '" + result->getType()->toString() + "'.");

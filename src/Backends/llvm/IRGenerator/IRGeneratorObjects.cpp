@@ -8,6 +8,9 @@
 
 namespace Omniscript {
 
+// C2b (IRGeneratorTypes.cpp)
+llvm::StructType* interfaceFatType(llvm::LLVMContext& context);
+
 // Field default-value expressions per struct / class name, in field (LLVM element) order; a null entry means
 // "no default". Filled by ConstructStructPrototype / ConstructClassPrototype, read by generateFunctionBody
 // so every constructor stores the defaults at entry (K02, Y07).
@@ -587,6 +590,12 @@ llvm::Value* IRGenerator::generateCast(llvm::Value* src, llvm::Type* destType, b
     if (srcType->isFunctionTy() && destType->isPointerTy()) {
         llvm::PointerType* srcPtrType = llvm::PointerType::getUnqual(*Context);
         return Builder->CreateBitCast(src, destType, "func_to_void_ptrcast");
+    }
+
+    // C2b: a null pointer (`nullptr`, `null`) becomes a null interface pointer { null, null }.
+    if (srcType->isPointerTy() && llvm::isa<llvm::ConstantPointerNull>(src) &&
+        destType == interfaceFatType(*Context)) {
+        return llvm::ConstantAggregateZero::get(destType);
     }
 
     // Aggregates evaluate to their address (e.g. `ptr[i]` yields a GEP, a local struct yields its alloca).

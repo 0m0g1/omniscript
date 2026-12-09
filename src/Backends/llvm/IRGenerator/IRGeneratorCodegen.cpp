@@ -1,5 +1,6 @@
 // src/Backends/llvm/IRGenerator/IRGeneratorCodegen.cpp
 #include <cctype>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <set>
@@ -25,6 +26,12 @@
 namespace Omniscript { std::string canonicalTypeName(const std::string& name); }
 
 namespace Omniscript {
+
+// ---- Stage C2a (ParseObjects.cpp / IRGeneratorTypes.cpp / IRGenFunctions.cpp)
+bool isInterfaceName(const std::string& n);
+bool typePromisesInterface(const std::string& type, const std::string& iface);
+llvm::StructType* interfaceFatType(llvm::LLVMContext& context);
+llvm::GlobalVariable* getOrCreateInterfaceTable(llvm::Module* mod, const std::string& type, const std::string& iface);
 // Nullable<T> is lowered as an *unnamed* literal struct { i1 hasValue, T value } (see resolveLLVMType).
 // Checked structurally here so this does not depend on isNullableStruct()'s exact rules.
 static bool looksNullable(llvm::Type* t) {
@@ -107,6 +114,40 @@ static llvm::Function* defineAtomicIntrinsic(
             if (retTy->isVoidTy()) vb.CreateRetVoid(); else vb.CreateRet(vval);
         }
         return vfn;
+    }
+    // C2a: interface dispatch thunk `iface_dispatch:<slot>`: (self: I*, args...) -> R. `self` is the fat pointer
+    // { object, method table }: load the slot and call it with the object as the first argument.
+    if (mod && intrinsicName.rfind("iface_dispatch:", 0) == 0) {
+        const unsigned slot = static_cast<unsigned>(std::stoul(intrinsicName.substr(15)));
+        if (paramTys.empty() || !paramTys[0] || !paramTys[0]->isStructTy()) {
+            console.reportError(Console::INTERNAL_ERROR, "Interface dispatch '" + mangledName + "' needs the interface pointer as its first parameter", FileSpan{});
+            return nullptr;
+        }
+        llvm::Function* dfn = mod->getFunction(mangledName);
+        if (dfn && !dfn->empty()) return dfn;   // already defined
+        if (!dfn) {
+            auto* dTy = llvm::FunctionType::get(retTy, paramTys, false);
+            dfn = llvm::Function::Create(dTy, llvm::GlobalValue::InternalLinkage, mangledName, mod);
+        }
+        llvm::LLVMContext& dctx = mod->getContext();
+        auto* dentry = llvm::BasicBlock::Create(dctx, "entry", dfn);
+        llvm::IRBuilder<> db(dentry);
+        llvm::Type* dptrTy = llvm::PointerType::getUnqual(dctx);
+        auto dit = dfn->arg_begin();
+        llvm::Value* self = &*dit++;
+        llvm::Value* obj = db.CreateExtractValue(self, 0, "iface.obj");
+        llvm::Value* table = db.CreateExtractValue(self, 1, "iface.table");
+        llvm::Value* slotAddr = db.CreateInBoundsGEP(dptrTy, table, { db.getInt64(slot) }, "iface.slot");
+        llvm::Value* target = db.CreateLoad(dptrTy, slotAddr, "iface.fn");
+        std::vector<llvm::Type*> calleeParams{ dptrTy };
+        std::vector<llvm::Value*> callArgs{ obj };
+        for (size_t i = 1; i < paramTys.size(); ++i) {
+            calleeParams.push_back(paramTys[i]);
+            callArgs.push_back(&*dit++);
+        }
+        llvm::Value* result = db.CreateCall(llvm::FunctionType::get(retTy, calleeParams, false), target, callArgs);
+        if (retTy->isVoidTy()) db.CreateRetVoid(); else db.CreateRet(result);
+        return dfn;
     }
     const std::string atomicPrefix = "atomic_";
     if (!mod || intrinsicName.rfind(atomicPrefix, 0) != 0) return nullptr;
@@ -535,6 +576,59 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
 
     if (auto castExpr = std::dynamic_pointer_cast<CastExpression>(value)) {
         DEBUG_LOG("Generating cast from type " + castExpr->targetExpr->getType()->toString() + " to " + castExpr->type->toString());
+
+        // C2a: interface fat pointers. `T* as I*` (T promises I) builds { object, itable.T.I }; `I* as T*` (unchecked)
+        // takes the object pointer back. Both come before the `safe` rule below: the upcast is allowed in `safe`.
+        {
+            auto pointeeName = [](const std::shared_ptr<Type>& t) -> std::string {
+                if (!t || !t->isPointer()) return std::string();
+                auto u = std::dynamic_pointer_cast<UserDefinedType>(t->getPointeeType());
+                return u ? u->getName() : std::string();
+            };
+            const std::string fromName = pointeeName(castExpr->targetExpr->getType());
+            const std::string toName = pointeeName(castExpr->type);
+            const bool fromIface = !fromName.empty() && isInterfaceName(fromName);
+            const bool toIface = !toName.empty() && isInterfaceName(toName);
+            if (toIface && !fromIface && !fromName.empty()) {
+                if (!typePromisesInterface(fromName, toName)) {
+                    console.reportError(Console::TYPE_ERROR,
+                        "Type '" + fromName + "' does not promise interface '" + toName + "'",
+                        "To resolve this:\n1. Add `" + fromName + " can " + toName + ";`\n2. Or cast to a type that does", castExpr->getSpan());
+                    return nullptr;
+                }
+                llvm::Value* obj = codegen(castExpr->targetExpr, scope);
+                if (!obj) return nullptr;
+                if (!obj->getType()->isPointerTy()) {
+                    console.reportError(Console::INTERNAL_ERROR, "Interface upcast expected a pointer operand", castExpr->getSpan());
+                    return nullptr;
+                }
+                llvm::Module* ifMod = currentModule ? &*currentModule : &*Module;
+                llvm::GlobalVariable* table = getOrCreateInterfaceTable(ifMod, fromName, toName);
+                if (!table) return nullptr;
+                llvm::Value* fat = llvm::UndefValue::get(interfaceFatType(*Context));
+                fat = Builder->CreateInsertValue(fat, obj, 0, "iface.set.obj");
+                fat = Builder->CreateInsertValue(fat, table, 1, "iface.set.table");
+                return fat;
+            }
+            if (toIface && fromIface && toName != fromName) {
+                console.reportError(Console::TYPE_ERROR,
+                    "Cannot convert interface pointer '" + fromName + "*' to '" + toName + "*'",
+                    "Interface-to-interface conversion is not supported yet", castExpr->getSpan());
+                return nullptr;
+            }
+            if (fromIface && !toIface && castExpr->type && castExpr->type->isPointer()) {
+                if (SafeRegions::contains(castExpr->getSpan())) {
+                    console.reportError(Console::TYPE_ERROR,
+                        "Casting '" + fromName + "*' to '" + castExpr->type->toString() + "' is not allowed inside `safe`",
+                        "To resolve this:\n1. Call a method through the interface instead\n2. Or move this cast out of the safe block", castExpr->getSpan());
+                    return nullptr;
+                }
+                llvm::Value* fat = codegen(castExpr->targetExpr, scope);
+                if (!fat) return nullptr;
+                if (fat->getType()->isPointerTy()) fat = Builder->CreateLoad(interfaceFatType(*Context), fat, "iface.load");
+                return Builder->CreateExtractValue(fat, 0, "iface.downcast");
+            }
+        }
 
         // Rule 3: no pointer-to-pointer casts and no integer-to-pointer casts inside `safe`.
         if (SafeRegions::contains(castExpr->getSpan())) {
@@ -1130,6 +1224,41 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                     return binary->op.getType() == TokenTypes::Equals
                         ? Builder->CreateNot(hasValue, "isnull")
                         : hasValue;
+                }
+            }
+        }
+
+        // C2b: `==` / `!=` with an interface pointer compares the object pointers only (the table is not
+        // part of identity). Works against another `I*`, a `T*`, or null.
+        if (binary->op.getType() == TokenTypes::Equals || binary->op.getType() == TokenTypes::NotEquals) {
+            auto isIfacePtr = [](const std::shared_ptr<Type>& t) {
+                if (!t || !t->isPointer()) return false;
+                auto u = std::dynamic_pointer_cast<UserDefinedType>(t->getPointeeType());
+                return u && isInterfaceName(u->name);
+            };
+            llvm::StructType* fat = interfaceFatType(*Context);
+            // Decide from the LLVM values too: the front end may have retyped one operand to the pointee type
+            // (`s == t` gives `t` the type `Shape`), so the Omniscript type alone misses it.
+            if (lhs && rhs && (lhs->getType() == fat || rhs->getType() == fat ||
+                               isIfacePtr(binary->left->getType()) || isIfacePtr(binary->right->getType()))) {
+                auto objOf = [&](llvm::Value* v, const std::shared_ptr<Type>& t) -> llvm::Value* {
+                    if (v->getType() == fat) return Builder->CreateExtractValue(v, {0}, "iface.obj");
+                    if (!isIfacePtr(t)) return v;
+                    // `x == nullptr`: the front end retypes the null operand to `Shape*`, but it is a plain null
+                    // `ptr`, not the address of a fat pointer. Loading a fat struct from it crashed (h05b/h05c).
+                    if (llvm::isa<llvm::ConstantPointerNull>(v)) return v;
+                    if (v->getType()->isPointerTy()) {   // aggregates may arrive as their address
+                        llvm::Value* loaded = Builder->CreateLoad(fat, v, "iface.load");
+                        return Builder->CreateExtractValue(loaded, {0}, "iface.obj");
+                    }
+                    return v;
+                };
+                llvm::Value* ao = objOf(lhs, binary->left->getType());
+                llvm::Value* bo = objOf(rhs, binary->right->getType());
+                if (ao->getType()->isPointerTy() && bo->getType()->isPointerTy()) {
+                    return binary->op.getType() == TokenTypes::Equals
+                        ? Builder->CreateICmpEQ(ao, bo, "iface.eq")
+                        : Builder->CreateICmpNE(ao, bo, "iface.ne");
                 }
             }
         }

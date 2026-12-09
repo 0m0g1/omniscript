@@ -25,6 +25,8 @@ std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHoo
 void rebindUserTypeName(const std::shared_ptr<Type>& type, const SymbolTableType& scope);
 
     
+bool isInterfaceName(const std::string& n);   // ParseObjects.cpp
+
 std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
     DEBUG_LOG("");
@@ -101,7 +103,14 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
 
     // Rule 3: inside `safe`, no cast to a pointer type from a pointer or an integer. The operand's own span is
     // tried too, in case this node carries none.
-    if (type && type->isPointer() && (SafeRegions::contains(getSpan()) || SafeRegions::contains(value->getSpan()))) {
+    // v50: a cast TO an interface pointer is the interface upcast, allowed inside `safe` (the IR cast checks the
+    // promise and still rejects an integer or an unrelated pointer source).
+    bool toInterfacePtr = false;
+    if (type && type->isPointer()) {
+        auto ifaceU = std::dynamic_pointer_cast<UserDefinedType>(type->getPointeeType());
+        toInterfacePtr = ifaceU && isInterfaceName(ifaceU->name);
+    }
+    if (type && type->isPointer() && !toInterfacePtr && (SafeRegions::contains(getSpan()) || SafeRegions::contains(value->getSpan()))) {
         auto fromTyped = std::dynamic_pointer_cast<TypedStatement>(value);
         auto fromT = fromTyped ? fromTyped->getType() : nullptr;
         if (!std::dynamic_pointer_cast<Null>(value) && !std::dynamic_pointer_cast<Nullptr>(value)) {

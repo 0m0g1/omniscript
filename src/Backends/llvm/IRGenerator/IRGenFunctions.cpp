@@ -62,6 +62,28 @@ llvm::GlobalVariable* getOrCreateVTableGlobal(llvm::Module* mod, const std::stri
     }
     return gv;
 }
+// ---- Stage C2a: interface method tables. One constant global `itable.<Type>.<Interface>` per (type, interface) promise,
+// slots in interface declaration order. Created as a declaration by the first upcast; filled by fillVTables once every
+// method function exists. The implementation of each slot was recorded by checkInterfaceConformance.
+size_t interfaceMethodCount(const std::string& iface);                                                // ParseObjects.cpp
+std::string interfaceSlotImplName(const std::string& type, const std::string& iface, size_t slot);   // ParseObjects.cpp
+namespace {
+std::map<std::pair<llvm::Module*, std::string>, llvm::GlobalVariable*>& interfaceTableGlobals() {
+    static std::map<std::pair<llvm::Module*, std::string>, llvm::GlobalVariable*> m;   // key: "Type|Iface"
+    return m;
+}
+} // namespace
+
+llvm::GlobalVariable* getOrCreateInterfaceTable(llvm::Module* mod, const std::string& type, const std::string& iface) {
+    if (!mod) return nullptr;
+    llvm::GlobalVariable*& gv = interfaceTableGlobals()[{ mod, type + "|" + iface }];
+    if (!gv) {
+        auto* arrTy = llvm::ArrayType::get(llvm::PointerType::getUnqual(mod->getContext()), interfaceMethodCount(iface));
+        gv = new llvm::GlobalVariable(*mod, arrTy, true, llvm::GlobalValue::ExternalLinkage, nullptr, "itable." + type + "." + iface);
+    }
+    return gv;
+}
+
 void IRGenerator::createEntryFunction() {
     DEBUG_LOG("creating the entry function '__top_level'.");
     // CHANGE: Always create __top_level__ as returning i32 (process exit code)
@@ -142,6 +164,28 @@ void fillGlobalDtors(llvm::Module* mod, llvm::LLVMContext& ctx);
 void fillVTables(llvm::Module* mod, llvm::LLVMContext& ctx) {
     if (!mod) return;
     fillGlobalDtors(mod, ctx);   // same timing as the vtables: every global and destructor exists by now
+    for (auto& entry : interfaceTableGlobals()) {   // C2a
+        llvm::GlobalVariable* gv = entry.second;
+        if (entry.first.first != mod || !gv || gv->hasInitializer()) continue;
+        const std::string& key = entry.first.second;
+        const size_t bar = key.find('|');
+        if (bar == std::string::npos) continue;
+        const std::string typeName = key.substr(0, bar), ifaceName = key.substr(bar + 1);
+        auto* arrTy = llvm::cast<llvm::ArrayType>(gv->getValueType());
+        llvm::Constant* nullPtr = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+        std::vector<llvm::Constant*> elems;
+        for (size_t slot = 0; slot < arrTy->getNumElements(); ++slot) {
+            const std::string impl = interfaceSlotImplName(typeName, ifaceName, slot);
+            llvm::Function* fn = impl.empty() ? nullptr : mod->getFunction(impl);
+            if (!fn) {
+                console.reportWarning("interface table of '" + typeName + "' for '" + ifaceName + "': slot " + std::to_string(slot) +
+                                      " has no generated implementation" + (impl.empty() ? std::string(" (conformance did not record one)") : " ('" + impl + "')"), FileSpan{});
+            }
+            elems.push_back(fn ? static_cast<llvm::Constant*>(fn) : nullPtr);
+        }
+        gv->setInitializer(llvm::ConstantArray::get(arrTy, elems));
+        gv->setConstant(true);
+    }
     for (auto& entry : vtableGlobals()) {
         llvm::GlobalVariable* gv = entry.second;
         if (entry.first.first != mod || !gv || gv->hasInitializer()) continue;

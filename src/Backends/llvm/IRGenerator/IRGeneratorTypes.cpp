@@ -4,6 +4,17 @@
 namespace Omniscript { std::string instanceAliasTarget(const std::string& name); std::string canonicalTypeName(const std::string& name); }
 
 namespace Omniscript {
+bool isInterfaceName(const std::string& n);   // ParseObjects.cpp
+
+// C2a: `I*` for an interface I is a fat pointer { object, method table }.
+llvm::StructType* interfaceFatType(llvm::LLVMContext& context) {
+    llvm::StructType* t = llvm::StructType::getTypeByName(context, "omni.iface");
+    if (!t) {
+        t = llvm::StructType::create(context, { llvm::PointerType::get(context, 0), llvm::PointerType::get(context, 0) }, "omni.iface");
+    }
+    return t;
+}
+
 llvm::Type* IRGenerator::resolveLLVMType(std::shared_ptr<Type> type) {
     // Resolve the base type kind
     llvm::Type* llvmType = nullptr;
@@ -172,6 +183,11 @@ llvm::Type* IRGenerator::resolveLLVMType(std::shared_ptr<Type> type) {
     if (type->isPointer()) {
         if (auto nullpointer = std::dynamic_pointer_cast<NullPointerType>(type)) {
             return llvm::PointerType::getUnqual(context);
+        }
+        if (auto pointee = type->getPointeeType()) {
+            if (auto udt = std::dynamic_pointer_cast<UserDefinedType>(pointee)) {
+                if (isInterfaceName(udt->getName())) return interfaceFatType(context);
+            }
         }
         return llvm::PointerType::get(context, 0);
     }
