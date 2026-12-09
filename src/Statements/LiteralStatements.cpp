@@ -18,7 +18,7 @@ namespace Omniscript {
 
 // ExpressionStatements.cpp: `can as T` conversion hook lookup (user struct/class VALUE types only).
 bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, const std::string& suffix);
-std::string castHookSuffix(const std::shared_ptr<Type>& target);
+std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);
 
 // AssignmentsAndGetterStatements.cpp: re-points a parser-made UserDefinedType ("Closure") at the name the
 // scope knows the type by ("I.Closure"), in place, through pointers/references/nullables.
@@ -133,11 +133,16 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
     // `x as T` where x is a user type with `can as T`: call the hook (same probe as the operator overloads:
     // learn the operand's type on a clone in a temp scope, then lower to a method call on the real operand).
     {
-        const std::string hookSuffix = castHookSuffix(targetType);
+        // An explicit `as` may use either an explicit hook (`can as T`) or an implicit one (`can implicit as T`).
+        std::string hookSuffix = castHookSuffix(targetType, false);
         auto tempScope = scope->createChildScope("temp");
         auto valueClone = value->clone();
         extendContextOf(valueClone);
         auto probe = valueClone->express(tempScope);
+        if (probe && !hasOperatorMethod(scope, probe->getType(), hookSuffix) &&
+            hasOperatorMethod(scope, probe->getType(), castHookSuffix(targetType, true))) {
+            hookSuffix = castHookSuffix(targetType, true);
+        }
         if (probe && hasOperatorMethod(scope, probe->getType(), hookSuffix)) {
             auto access = std::make_shared<MemberAccess>(value, "operator" + hookSuffix);
             access->setArguments({});
@@ -160,7 +165,7 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
         // No hook: a struct/class VALUE cast to a number used to fall through to a raw CastExpression.
         if (probe && probe->getType() && !probe->getType()->isPointer() && !targetType->isPointer() &&
             std::dynamic_pointer_cast<UserDefinedType>(probe->getType()) &&
-            (probe->getType()->getKind() == Kind::Struct || probe->getType()->getKind() == Kind::Class) &&
+            probe->getType()->getKind() != Kind::Enum &&
             (isIntegerKind(targetType->getKind()) || isFloatKind(targetType->getKind()) || targetType->getKind() == Kind::Bool)) {
             console.reportError(Console::TYPE_ERROR,
                 "Cannot cast '" + probe->getType()->toString() + "' to '" + targetType->toString() +

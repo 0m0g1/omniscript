@@ -1,0 +1,12 @@
+﻿PROBE  : i01_implicit_argument
+TITLE  : i01 - implicit conversion of a call argument
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.34
+
+----- stdout -----
+OK 42
+
+----- stderr -----
+

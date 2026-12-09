@@ -70,6 +70,8 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             const std::string w = currentToken.getValue();
             simpleStatement = !(w == "do" || w == "switch" || w == "match" || w == "defer" || w == "arena" || w == "try" ||
                                 w == "naked" || w == "interrupt" || w == "packed" ||
+                                (w == "interface" && lexer.peekToken(1).getType() == TokenTypes::Identifier &&
+                                                     lexer.peekToken(2).getType() == TokenTypes::LeftBrace) ||
                                 (w == "safe" && (lexer.peekToken(1).getType() == TokenTypes::LeftBrace ||
                                                  lexer.peekToken(1).getType() == TokenTypes::Function)));
             break;
@@ -206,6 +208,15 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
                 lexer.peekToken(1).getType() == TokenTypes::Identifier &&
                 lexer.peekToken(2).getType() == TokenTypes::LeftBrace) {
                 statement = parseArena();
+                break;
+            }
+            // `interface Shape { area() => f64; }` and `Circle can Shape;` (Stage C1).
+            if (isInterfaceAhead()) {
+                statement = parseInterface();
+                break;
+            }
+            if (isCanInterfaceAhead()) {
+                statement = parseCanInterface();
                 break;
             }
             // `T can + (...) => R { ... }` / `Box<T> can [] (...) => R { ... }`: operator for an already declared type.

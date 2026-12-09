@@ -33,6 +33,7 @@ std::string g_lastParentInitName;   // set by the last `constructor(...) : Paren
 // `Type can as T { body }` (short form): set by the parser right before parseLambdaFunction. parseFunctionDeclaration then
 // takes no parameter list, no `=>`, and uses this as the return type. Consumed (cleared) on entry.
 std::shared_ptr<Type> g_canAsShortReturn;
+bool g_canAsNoParams = false;   // set by the parser for the full form `can as T () => T { }`: the parameter list must be empty
 bool g_lambdaExprBuilt = false;   // set when an expression-bodied lambda was just parsed (the typed let must not retype its body)
 
 static std::string spellConstraintForName(const std::vector<std::string>& parts); // defined below
@@ -618,6 +619,17 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
     g_canAsShortReturn = nullptr;
     std::vector<std::shared_ptr<Statement>> parameters;
     if (!canAsShortReturn) parameters = parseParameters();
+    if (g_canAsNoParams) {
+        g_canAsNoParams = false;
+        if (!parameters.empty()) {
+            console.reportError(Console::SYNTAX_ERROR,
+                "A 'can as' conversion takes no parameters (the value being converted is `this`)",
+                "To resolve this:\n1. Write `can as T () => T { ... }` or the short form `can as T { ... }`\n"
+                "2. Read the value through `this`",
+                span);
+            return nullptr;
+        }
+    }
 
     // `constructor(x: int) : Parent(x) { ... }` (class constructors only). The clause becomes the first statement of
     // the body, `this.__base.constructor(x);`, so it goes through the normal method-call path (overloads, conversions).

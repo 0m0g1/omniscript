@@ -1,0 +1,13 @@
+﻿PROBE  : m06_duplicate_promise
+TITLE  : m06 - same interface listed twice
+MODE   : jit
+STATUS : FAIL
+EXIT   : 0
+SECONDS: 0.24
+FAILED : expected exit 1, got 0
+
+----- stdout -----
+should not run
+
+----- stderr -----
+

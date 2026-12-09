@@ -87,7 +87,11 @@ std::shared_ptr<Statement> Parser::parseObject() {
 
 extern std::string g_lastParentInitName;   // ParseFunctions.cpp
 extern std::shared_ptr<Type> g_canAsShortReturn;   // ParseFunctions.cpp (short form of `can as T { }`)
-std::string castHookSuffix(const std::shared_ptr<Type>& target);   // ExpressionStatements.cpp
+extern bool g_canAsNoParams;                       // ParseFunctions.cpp (full form: no parameters allowed)
+std::map<std::string, InterfaceInfo>& interfaceRegistry() { static std::map<std::string, InterfaceInfo> m; return m; }
+std::map<std::string, std::vector<std::string>>& typeInterfaces() { static std::map<std::string, std::vector<std::string>> m; return m; }
+bool g_anyImplicitConversion = false;              // set when any `can implicit as T` was parsed (CallStatement.cpp checks it)
+std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);   // ExpressionStatements.cpp
 
 std::shared_ptr<Statement> Parser::parseClass() {
     Token startToken = currentToken;
@@ -103,7 +107,8 @@ std::shared_ptr<Statement> Parser::parseClass() {
     std::vector<std::string> parentClasses;
     if (currentToken.getType() == TokenTypes::Colon) {
         eat(TokenTypes::Colon);
-        while (currentToken.getType() != TokenTypes::LeftBrace) {
+        while (currentToken.getType() != TokenTypes::LeftBrace &&
+               !(currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can")) {
             if (currentToken.getType() == TokenTypes::Comma) eat(TokenTypes::Comma);
             if (currentToken.getType() == TokenTypes::Public || currentToken.getType() == TokenTypes::Private)
                 eat(currentToken.getType()); // Ignore for now
@@ -122,6 +127,12 @@ std::shared_ptr<Statement> Parser::parseClass() {
             }
             parentClasses.push_back(parent);
         }
+    }
+
+    {   // `class C : Base can A, B {`
+        const auto promised = parseCanInterfaceList();
+        auto& list = typeInterfaces()[className];
+        list.insert(list.end(), promised.begin(), promised.end());
     }
 
     std::shared_ptr<Type> thisType = Type::createUserDefinedType(className, Kind::Class);
@@ -460,6 +471,8 @@ bool Parser::isOutOfStructOperatorAhead() {
     const Token canTok = lexer.peekToken(k);
     if (canTok.getType() != TokenTypes::Identifier || canTok.getValue() != "can") return false;
     if (lexer.peekToken(k + 1).getType() == TokenTypes::As) return true;     // `T can as U ...`
+    if (lexer.peekToken(k + 1).getType() == TokenTypes::Identifier && lexer.peekToken(k + 1).getValue() == "implicit" &&
+        lexer.peekToken(k + 2).getType() == TokenTypes::As) return true;       // `T can implicit as U ...`
     std::string opName;
     int opTokens = 0;
     return matchOperatorAfterCan(k, opName, opTokens);
@@ -492,8 +505,11 @@ std::shared_ptr<Statement> Parser::parseOutOfStructOperator() {
 
     std::string opName;
     int opTokens = 0;
-    const bool isCanAs = currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
-                         lexer.peekToken(1).getType() == TokenTypes::As;
+    const bool isImplicitCanAs = currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+                                 lexer.peekToken(1).getType() == TokenTypes::Identifier &&
+                                 lexer.peekToken(1).getValue() == "implicit" && lexer.peekToken(2).getType() == TokenTypes::As;
+    const bool isCanAs = isImplicitCanAs || (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+                         lexer.peekToken(1).getType() == TokenTypes::As);
     if (!isCanAs && (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "can" ||
         !matchOperatorAfterCan(0, opName, opTokens))) {
         console.reportError(Console::SYNTAX_ERROR,
@@ -504,15 +520,18 @@ std::shared_ptr<Statement> Parser::parseOutOfStructOperator() {
     eat(TokenTypes::Identifier);                       // `can`
     std::string methodName;
     if (isCanAs) {
+        if (isImplicitCanAs) eat(TokenTypes::Identifier);          // `implicit`
         eat(TokenTypes::As);
         std::shared_ptr<Type> target = resolveType(parseType());
         if (!target) {
             console.reportError(Console::SYNTAX_ERROR, "Expected a type after 'can as'.", errorSpanAtCurrentToken());
             return nullptr;
         }
-        methodName = typeName + ".operator" + castHookSuffix(target);
+        methodName = typeName + ".operator" + castHookSuffix(target, isImplicitCanAs);
         // Short form `can as T { ... }`: no parameter list and no `=>`; the return type is T.
         if (currentToken.getType() == TokenTypes::LeftBrace) g_canAsShortReturn = target;
+        else if (currentToken.getType() == TokenTypes::LeftParen) g_canAsNoParams = true;
+        if (isImplicitCanAs) g_anyImplicitConversion = true;
     } else {
         for (int i = 0; i < opTokens; ++i) eat(currentToken.getType());
         methodName = typeName + ".operator" + opName;
@@ -536,6 +555,113 @@ std::shared_ptr<Statement> Parser::parseOutOfStructOperator() {
     return func;
 }
 
+// ---- interfaces (Stage C1) ----
+bool Parser::isInterfaceAhead() {
+    return currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "interface" &&
+           lexer.peekToken(1).getType() == TokenTypes::Identifier &&
+           lexer.peekToken(2).getType() == TokenTypes::LeftBrace;
+}
+
+// interface Shape { area() => f64; scale(f: f64) => void; }
+// v1: signatures only. Records the signatures in interfaceRegistry(); emits nothing.
+std::shared_ptr<Statement> Parser::parseInterface() {
+    eat(TokenTypes::Identifier);                       // `interface`
+    InterfaceInfo info;
+    info.name = currentToken.getValue();
+    eat(TokenTypes::Identifier);
+    eat(TokenTypes::LeftBrace);
+    while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
+        if (currentToken.getType() != TokenTypes::Identifier) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected a method signature in interface '" + info.name + "'.",
+                "To resolve this:\n1. Write `name(params) => type;`", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+        InterfaceMethodSig sig;
+        sig.name = currentToken.getValue();
+        eat(TokenTypes::Identifier);
+        if (currentToken.getType() != TokenTypes::LeftParen) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected '(' after interface method '" + sig.name + "'.", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+        for (const auto& p : parseParameters()) {
+            if (auto ps = std::dynamic_pointer_cast<ParameterStatement>(p)) sig.paramTypes.push_back(ps->getType());
+        }
+        sig.returnType = resolveType({"void"});
+        if (currentToken.getType() == TokenTypes::Arrow || currentToken.getType() == TokenTypes::Lambda) {
+            eat(currentToken.getType());
+            sig.returnType = resolveType(parseType());
+        }
+        if (currentToken.getType() == TokenTypes::LeftBrace) {
+            console.reportError(Console::SYNTAX_ERROR, "Interface members are signatures only: '" + sig.name + "' cannot have a body.",
+                "To resolve this:\n1. End the signature with `;`\n2. Write the body in the type that implements the interface", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+        if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);
+        info.methods.push_back(sig);
+    }
+    eat(TokenTypes::RightBrace);
+    auto& reg = interfaceRegistry();
+    if (reg.count(info.name)) {
+        console.reportError(Console::SYNTAX_ERROR, "Interface '" + info.name + "' is already declared.", errorSpanAtCurrentToken());
+        return nullptr;
+    }
+    reg[info.name] = info;
+    return BlockStatement::create();
+}
+
+// Statement-level lookahead at an identifier: `A can I`, `A.B can I, J` (not `can as`, `can implicit as`, `can <op>`).
+bool Parser::isCanInterfaceAhead() {
+    int k = 1;
+    while (lexer.peekToken(k).getValue() == ".") {
+        if (lexer.peekToken(k + 1).getType() != TokenTypes::Identifier) return false;
+        k += 2;
+    }
+    const Token canTok = lexer.peekToken(k);
+    if (canTok.getType() != TokenTypes::Identifier || canTok.getValue() != "can") return false;
+    const Token next = lexer.peekToken(k + 1);
+    return next.getType() == TokenTypes::Identifier && next.getValue() != "implicit";
+}
+
+// `can A, B` (current token = `can`). Interface names may be module-qualified (`M.Shape`).
+std::vector<std::string> Parser::parseCanInterfaceList() {
+    std::vector<std::string> names;
+    if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "can") return names;
+    eat(TokenTypes::Identifier);
+    while (true) {
+        if (currentToken.getType() != TokenTypes::Identifier) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected an interface name after 'can'.", errorSpanAtCurrentToken());
+            return names;
+        }
+        std::string n = currentToken.getValue();
+        eat(TokenTypes::Identifier);
+        while (currentToken.getValue() == "." && lexer.peekToken(1).getType() == TokenTypes::Identifier) {
+            eat(currentToken.getType());
+            n += "." + currentToken.getValue();
+            eat(TokenTypes::Identifier);
+        }
+        names.push_back(n);
+        if (currentToken.getType() == TokenTypes::Comma) { eat(TokenTypes::Comma); continue; }
+        break;
+    }
+    return names;
+}
+
+// `Circle can Shape, Printable` after the type (the caller handles the terminating `;`).
+std::shared_ptr<Statement> Parser::parseCanInterface() {
+    std::string typeName = currentToken.getValue();
+    eat(TokenTypes::Identifier);
+    while (currentToken.getValue() == ".") {
+        eat(currentToken.getType());
+        typeName += "." + currentToken.getValue();
+        eat(TokenTypes::Identifier);
+    }
+    const auto promised = parseCanInterfaceList();
+    if (promised.empty()) return nullptr;
+    auto& list = typeInterfaces()[typeName];
+    list.insert(list.end(), promised.begin(), promised.end());
+    return BlockStatement::create();
+}
+
 std::shared_ptr<Statement> Parser::parseStruct() {
     Token startToken = currentToken;
     eat(TokenTypes::Struct);
@@ -545,6 +671,12 @@ std::shared_ptr<Statement> Parser::parseStruct() {
     parameterType typeParams;
     if (currentToken.getType() == TokenTypes::LessThan) {
         typeParams = parseTypeParametersForDeclaration();
+    }
+
+    {   // `struct S can A, B {`
+        const auto promised = parseCanInterfaceList();
+        auto& list = typeInterfaces()[structName];
+        list.insert(list.end(), promised.begin(), promised.end());
     }
 
     std::shared_ptr<Type> thisType = Type::createUserDefinedType(structName, Kind::Struct);
@@ -660,9 +792,13 @@ std::shared_ptr<Statement> Parser::parseStruct() {
         }
 
         // ---- CONVERSION HOOK: `can as T { body }` or `can as T () => T { body }` ----
-        if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
-            lexer.peekToken(1).getType() == TokenTypes::As) {
+        const bool inStructImplicit = currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+                                      lexer.peekToken(1).getType() == TokenTypes::Identifier &&
+                                      lexer.peekToken(1).getValue() == "implicit" && lexer.peekToken(2).getType() == TokenTypes::As;
+        if (inStructImplicit || (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+            lexer.peekToken(1).getType() == TokenTypes::As)) {
             eat(TokenTypes::Identifier);                       // `can`
+            if (inStructImplicit) eat(TokenTypes::Identifier); // `implicit`
             eat(TokenTypes::As);
             std::shared_ptr<Type> target = resolveType(parseType());
             if (!target) {
@@ -671,8 +807,11 @@ std::shared_ptr<Statement> Parser::parseStruct() {
                 continue;
             }
             if (currentToken.getType() == TokenTypes::LeftBrace) g_canAsShortReturn = target;
-            auto func = parseLambdaFunction(structName + ".operator" + castHookSuffix(target));
+            else if (currentToken.getType() == TokenTypes::LeftParen) g_canAsNoParams = true;
+            if (inStructImplicit) g_anyImplicitConversion = true;
+            auto func = parseLambdaFunction(structName + ".operator" + castHookSuffix(target, inStructImplicit));
             g_canAsShortReturn = nullptr;
+            g_canAsNoParams = false;
             if (!func) { skipBadMember(); continue; }
             body.push_back(func);
             if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);

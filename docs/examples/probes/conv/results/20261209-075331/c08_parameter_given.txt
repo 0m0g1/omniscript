@@ -1,0 +1,12 @@
+﻿PROBE  : c08_parameter_given
+TITLE  : c08 - hook declared with a parameter
+MODE   : jit
+STATUS : FAIL
+EXIT   : 0
+SECONDS: 0.24
+FAILED : output lacks: argument
+
+----- stdout -----
+
+----- stderr -----
+

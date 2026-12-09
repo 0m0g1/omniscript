@@ -39,6 +39,9 @@
 
 namespace Omniscript {
 
+void checkInterfaceConformance(SymbolTableType scope);   // PrototypeStatements.cpp
+
+
 #if defined(_MSC_VER)
 namespace {
 // Runs fn(ctx) and converts a hardware exception (access violation etc.) into
@@ -399,6 +402,8 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         irTime += Clock::now() - phaseStart;
         trackMemoryUsage(config);
     }
+
+    guard("checking interface conformance", [&] { checkInterfaceConformance(scope); });
 
     auto phaseStart = Clock::now();
     guard("compiling function bodies", [&] { irGen->compileAllFunctionBodies(scope); });

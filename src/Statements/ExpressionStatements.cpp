@@ -68,10 +68,17 @@ bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, co
 
 // `can as T` hook: stored as the method 'Type.operatoras:<T>' (no spaces, so it is a safe symbol name).
 // Parser (ParseObjects.cpp) and ASTCast::express (LiteralStatements.cpp) both build the name with this function.
-std::string castHookSuffix(const std::shared_ptr<Type>& target) {
+// `can implicit as T` hooks are stored under 'implicit-as:<T>' so the compiler knows it may call them on its own.
+std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook) {
     std::string s = target ? target->toString() : std::string();
     s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
-    return "as:" + s;
+    return (implicitHook ? "implicit-as:" : "as:") + s;
+}
+
+// True when `from` is a user struct/class VALUE type with `can implicit as <to>` (calls and arguments use this).
+bool hasImplicitConversion(SymbolTableType scope, const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to) {
+    if (!from || !to || to->isPointer()) return false;
+    return hasOperatorMethod(scope, from, castHookSuffix(to, true));
 }
 
 std::shared_ptr<Expression> ASTTernaryExpression::express(SymbolTableType scope) {

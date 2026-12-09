@@ -1,0 +1,12 @@
+﻿PROBE  : m08_params_match
+TITLE  : m08 - method with parameters matches exactly
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.23
+
+----- stdout -----
+OK
+
+----- stderr -----
+

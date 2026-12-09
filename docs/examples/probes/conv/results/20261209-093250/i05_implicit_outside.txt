@@ -1,0 +1,12 @@
+﻿PROBE  : i05_implicit_outside
+TITLE  : i05 - implicit hook written outside the struct, short form
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.21
+
+----- stdout -----
+OK 42
+
+----- stderr -----
+

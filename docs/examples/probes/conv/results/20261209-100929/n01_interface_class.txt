@@ -1,0 +1,12 @@
+﻿PROBE  : n01_interface_class
+TITLE  : n01 - interface declared, class promises it (header form)
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.39
+
+----- stdout -----
+OK
+
+----- stderr -----
+

@@ -1,0 +1,17 @@
+﻿PROBE  : m06_duplicate_promise
+TITLE  : m06 - same interface listed twice
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.14
+DIAGNOSTICS:
+L? semantic error: Type 'Sq' promises interface 'Shape' more than once
+
+----- stdout -----
+semantic error: Type 'Sq' promises interface 'Shape' more than once
+help: To resolve this:
+1. Keep a single `can Shape` for 'Sq'
+Not executing: 1 error(s) reported during IR generation
+
+----- stderr -----
+

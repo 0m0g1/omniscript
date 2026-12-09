@@ -1,0 +1,12 @@
+﻿PROBE  : e04_imported_type
+TITLE  : e04 - hook on a type from an imported module
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.24
+
+----- stdout -----
+OK
+
+----- stderr -----
+

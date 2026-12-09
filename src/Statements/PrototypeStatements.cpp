@@ -14,6 +14,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
 #include <omniscript/Core.h>
+#include <omniscript/Parser.h>   // interfaceRegistry(), typeInterfaces()
 #include <omniscript/Semantic/GenericInstantiator.h>
 #include <omniscript/utils.h>
 #include <omniscript/omniscript_pch.h>
@@ -1421,5 +1422,123 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
     // No constructor: any arguments were applied to the fields above.
     return instance;
 }
+
+// ---- Stage C1b: interface conformance (deferred pass; called by the backends after every top-level statement
+// has been expressed, so free-form `T can I;` and free-form methods that come after the type are already known).
+namespace {
+std::string interfaceSigTypeText(SymbolTableType scope, const std::shared_ptr<Type>& t) {
+    if (!t) return "void";
+    std::shared_ptr<Type> r = t;
+    if (r->isUnresolved()) {
+        if (auto u = std::dynamic_pointer_cast<UnresolvedType>(r)) {
+            auto found = scope->getType(u->joinedTypeString);
+            if (found) r = found;
+            else return u->joinedTypeString;
+        }
+    }
+    if (auto p = std::dynamic_pointer_cast<PrimitiveType>(r)) {
+        if (p->getKind() == Kind::Void) return "void";
+    }
+    return r->toString();
+}
+std::string interfaceSigText(SymbolTableType scope, const InterfaceMethodSig& sig) {
+    std::string s = sig.name + "(";
+    for (size_t i = 0; i < sig.paramTypes.size(); ++i) {
+        if (i) s += ", ";
+        s += interfaceSigTypeText(scope, sig.paramTypes[i]);
+    }
+    return s + ") => " + interfaceSigTypeText(scope, sig.returnType);
+}
+} // namespace
+
+void checkInterfaceConformance(SymbolTableType scope) {
+    if (!scope || typeInterfaces().empty()) return;
+
+    for (const auto& entry : typeInterfaces()) {
+        const std::string& typeName = entry.first;
+        const bool typeKnown = static_cast<bool>(scope->getType(typeName));   // unknown: generic / qualified spelling, not checked yet
+        std::unordered_set<std::string> promisedOnce;
+
+        for (const auto& interfaceName : entry.second) {
+            if (!promisedOnce.insert(interfaceName).second) {
+                console.reportError(
+                    Console::SEMANTIC_ERROR,
+                    "Type '" + typeName + "' promises interface '" + interfaceName + "' more than once",
+                    "To resolve this:\n1. Keep a single `can " + interfaceName + "` for '" + typeName + "'",
+                    FileSpan{});
+                continue;
+            }
+            auto ifaceIt = interfaceRegistry().find(interfaceName);
+            if (ifaceIt == interfaceRegistry().end()) {
+                console.reportError(
+                    Console::SEMANTIC_ERROR,
+                    "Type '" + typeName + "' promises interface '" + interfaceName + "', which is not declared",
+                    "To resolve this:\n1. Declare `interface " + interfaceName + " { ... }`\n2. Or fix the interface name after `can`",
+                    FileSpan{});
+                continue;
+            }
+            if (!typeKnown) continue;
+
+            std::string problems;
+            for (const auto& sig : ifaceIt->second.methods) {
+                const std::string want = interfaceSigText(scope, sig);
+                const std::string wantRet = interfaceSigTypeText(scope, sig.returnType);
+
+                // The type's own methods, then those of its base classes (an inherited method counts).
+                std::vector<std::shared_ptr<FunctionExpression>> candidates;
+                {
+                    std::unordered_set<std::string> seen{ typeName };
+                    std::string current = typeName;
+                    while (!current.empty()) {
+                        for (const auto& o : scope->getOverloads(current + "." + sig.name)) {
+                            if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(o)) candidates.push_back(fe);
+                        }
+                        auto base = getBaseClassType(scope, current);
+                        if (!base || !seen.insert(base->name).second) break;
+                        current = base->name;
+                    }
+                }
+
+                bool satisfied = false;
+                bool paramsMatched = false;
+                std::string wrongReturn;
+                for (const auto& fe : candidates) {
+                    const size_t skip = (!fe->parameters.empty() && fe->parameters.front() &&
+                                         fe->parameters.front()->name == "this") ? 1 : 0;
+                    if (fe->paramTypes.size() < skip || fe->paramTypes.size() - skip != sig.paramTypes.size()) continue;
+                    bool same = true;
+                    for (size_t i = 0; i < sig.paramTypes.size() && same; ++i) {
+                        same = interfaceSigTypeText(scope, fe->paramTypes[skip + i]) ==
+                               interfaceSigTypeText(scope, sig.paramTypes[i]);
+                    }
+                    if (!same) continue;
+                    paramsMatched = true;
+                    const std::string have = interfaceSigTypeText(scope, fe->getReturnType());
+                    if (have == wantRet) { satisfied = true; break; }
+                    wrongReturn = have;
+                }
+                if (satisfied) continue;
+
+                if (candidates.empty()) {
+                    problems += "\n  - missing method `" + want + "`";
+                } else if (!paramsMatched) {
+                    problems += "\n  - `" + sig.name + "` exists but its parameters differ; the interface requires `" + want + "`";
+                } else {
+                    problems += "\n  - `" + sig.name + "` returns '" + wrongReturn + "' but the interface requires '" + wantRet + "'";
+                }
+            }
+
+            if (!problems.empty()) {
+                console.reportError(
+                    Console::SEMANTIC_ERROR,
+                    "Type '" + typeName + "' does not implement interface '" + interfaceName + "':" + problems,
+                    "To resolve this:\n1. Add or fix the listed method(s) in '" + typeName + "'\n"
+                    "2. Or remove `can " + interfaceName + "` from '" + typeName + "'",
+                    FileSpan{});
+            }
+        }
+    }
+}
+
 
 } // namespace Omniscript

@@ -177,8 +177,23 @@ void FunctionDeclaration::registerInScope(SymbolTableType scope) {
         auto key = std::make_pair(static_cast<const void*>(scope.get()), mangledName);
         const std::string retStr = returnType->toString();
         auto prior = declaredReturnTypes.find(key);
+        // A conversion hook (`can as T` / `can implicit as T`) is named "<Type>.operatoras:<T>" or
+        // "<Type>.operatorimplicit-as:<T>": a second declaration with the same name and `this` type is a duplicate hook.
+        const size_t hookAt = name.find(".operator");
+        const bool isCastHook = hookAt != std::string::npos &&
+            (name.compare(hookAt + 9, 3, "as:") == 0 || name.compare(hookAt + 9, 12, "implicit-as:") == 0);
         if (prior == declaredReturnTypes.end()) {
             declaredReturnTypes[key] = retStr;
+        } else if (isCastHook) {
+            const bool implicitHook = name.compare(hookAt + 9, 12, "implicit-as:") == 0;
+            console.reportError(
+                Console::SEMANTIC_ERROR,
+                "Type '" + name.substr(0, hookAt) + "' already has a conversion 'can " + std::string(implicitHook ? "implicit as " : "as ") +
+                    name.substr(name.find(':', hookAt) + 1) + "'",
+                "To resolve this:\n1. Keep one `can as T` per target type\n2. Remove or merge the duplicate",
+                getSpan()
+            );
+            mangledName += "$dup";   // keep it distinct so its body does not overwrite the first hook's
         } else if (prior->second != retStr) {
             console.reportError(
                 Console::TYPE_ERROR,

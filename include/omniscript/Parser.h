@@ -6,6 +6,7 @@
 #include <omniscript/Tokens.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Symboltable.h>
+#include <map>
 
 using parameterType = std::vector<std::pair<std::string, std::vector<std::vector<std::string>>>>;
 
@@ -192,6 +193,16 @@ class Parser {
         // `T can <op> (params) => ret { body }`  and  `T<U> can <op> (params) => ret { body }`
         std::shared_ptr<Statement> parseOutOfStructOperator();
 
+        // Interfaces (Stage C1: parsing and registration only; no conformance check or codegen yet).
+        // `interface` is a soft keyword: only at `interface Name {`.
+        bool isInterfaceAhead();
+        std::shared_ptr<Statement> parseInterface();       // interface Shape { area() => f64; }
+        // `T can I, J` (statement level, `;` terminated, dotted type names allowed, no generics yet).
+        bool isCanInterfaceAhead();
+        std::shared_ptr<Statement> parseCanInterface();
+        // `can A, B` after a type header; the current token must be `can`. Returns the interface names.
+        std::vector<std::string> parseCanInterfaceList();
+
         
         std::shared_ptr<Statement> parseTernaryExpression();   
         std::shared_ptr<Statement> parseBinaryExpression();   
@@ -210,6 +221,19 @@ class Parser {
         void eat(TokenTypes expectedType, const std::string& errorMessage = "");
         void eat(TokenTypes expectedType, const std::function<void()>& errorHandler);
 };
+
+// Interface registry (filled by the parser, read by the semantic checks; defined in ParseObjects.cpp).
+struct InterfaceMethodSig {
+    std::string name;
+    std::vector<std::shared_ptr<Type>> paramTypes;   // without `this`
+    std::shared_ptr<Type> returnType;
+};
+struct InterfaceInfo {
+    std::string name;
+    std::vector<InterfaceMethodSig> methods;
+};
+std::map<std::string, InterfaceInfo>& interfaceRegistry();                      // interface name -> signatures
+std::map<std::string, std::vector<std::string>>& typeInterfaces();              // type name -> interfaces it promises
 
 // Parses `source` silently (no diagnostics printed or logged) and returns the statement ranges.
 // Returns false if the text did not parse cleanly; `out` is then empty and must not be trusted.

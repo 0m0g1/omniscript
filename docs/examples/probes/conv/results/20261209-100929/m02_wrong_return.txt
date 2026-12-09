@@ -1,0 +1,19 @@
+﻿PROBE  : m02_wrong_return
+TITLE  : m02 - method has the wrong return type
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.15
+DIAGNOSTICS:
+L? semantic error: Type 'Sq' does not implement interface 'Shape':
+
+----- stdout -----
+semantic error: Type 'Sq' does not implement interface 'Shape':
+  - `area` returns 'Int64' but the interface requires 'Double'
+help: To resolve this:
+1. Add or fix the listed method(s) in 'Sq'
+2. Or remove `can Shape` from 'Sq'
+Not executing: 1 error(s) reported during IR generation
+
+----- stderr -----
+

@@ -47,6 +47,11 @@ namespace Omniscript {
 
 std::string instanceAliasTarget(const std::string& name);
 std::string canonicalTypeName(const std::string& name);
+// ExpressionStatements.cpp: `can implicit as T` (a user struct/class VALUE converts to T where a T is expected).
+bool hasImplicitConversion(SymbolTableType scope, const std::shared_ptr<Type>& from, const std::shared_ptr<Type>& to);
+std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);
+extern bool g_anyImplicitConversion;                 // ParseObjects.cpp: true once a `can implicit as T` was parsed
+static SymbolTableType g_coerceScope;                // scope of the call being resolved (read by coerceArgumentTypes)
 
 namespace {
 // Rewrites every identifier in a printed type ("* L.List_Json__JsonValue_ptr") to its canonical
@@ -1489,7 +1494,9 @@ std::shared_ptr<Expression> Call::resolveOverload(
         }
 
         // Coerce argument types and evaluate
+        g_coerceScope = scope;
         coerceArgumentTypes(inputParams);
+        g_coerceScope = nullptr;
         auto evaluatedArgs = evaluateArguments(scope);
         if (evaluatedArgs.size() != args.size()) {
             // An argument failed to evaluate (already reported). No overload can match.
@@ -1546,6 +1553,16 @@ void Call::coerceArgumentTypes(const std::vector<std::shared_ptr<FunctionInputEx
         
         if (matchingArg) {
             if (param->getType() && param->getType()->isReference()) continue;   // T& takes the address later
+            // `can implicit as T`: stamping T on the argument would make a user value look like a T, and the
+            // conversion would never be seen. Learn the argument's real type on a clone and leave it untouched.
+            if (g_anyImplicitConversion && g_coerceScope && param->getType() && !param->getType()->isPointer() &&
+                !std::dynamic_pointer_cast<FunctionDeclaration>(matchingArg)) {
+                auto probeScope = g_coerceScope->createChildScope("temp");
+                auto argClone = matchingArg->clone();
+                extendContextOf(argClone);
+                auto probe = argClone->express(probeScope);
+                if (probe && hasImplicitConversion(g_coerceScope, probe->getType(), param->getType())) continue;
+            }
             // A lambda argument keeps its own types: stamping the parameter's function type on it would retype the
             // expressions inside its body (`apply((x: int) => int { return x * 2; }, 4)`).
             if (auto typedArg = std::dynamic_pointer_cast<TypedStatement>(matchingArg);
@@ -2055,6 +2072,27 @@ bool Call::processRegularPositionalArgument(
                                  referenceBindsToThisPointer(value->getType(), param->getType()) ||
                                  isDerivedToBasePointerInScope(value->getType(), param->getType(), scope);
 
+    // `can implicit as T`: a user value passed where a T is expected is converted by calling the hook on it.
+    if (!bindsToReferent && !isSameOrCastableToAliased(value->getType(), param->getType()) &&
+        hasImplicitConversion(scope, value->getType(), param->getType())) {
+        auto access = std::make_shared<MemberAccess>(arg->clone(), "operator" + castHookSuffix(param->getType(), true));
+        access->setArguments({});
+        access->setSpan(reportSpan);
+        auto converted = access->express(scope);
+        if (!converted || !converted->getType()) return false;
+        if (!Type::isSame(converted->getType(), param->getType())) {
+            console.reportError(Console::TYPE_ERROR,
+                "The implicit conversion of '" + value->getType()->toString() + "' to '" + param->getType()->toString() +
+                "' returns '" + converted->getType()->toString() + "'",
+                "To resolve this:\n1. Make `can implicit as " + param->getType()->toString() + "` return exactly that type",
+                reportSpan);
+            return false;
+        }
+        localScope->set(param->name, converted);
+        collectedArgs[paramIndex] = converted;
+        return true;
+    }
+
     // Check type compatibility
     if (!bindsToReferent && !isSameOrCastableToAliased(value->getType(), param->getType())) {
         std::string suggestion = Console::formatString(
@@ -2396,7 +2434,8 @@ bool Call::matchArgumentsToParameters(
         
         if (!bindsToReferenceReferent(matchingArgType, param->getType()) &&
             !isDerivedToBasePointerInScope(matchingArgType, param->getType(), scope) &&
-            !isSameOrCastableToAliased(matchingArgType, param->getType())) {
+            !isSameOrCastableToAliased(matchingArgType, param->getType()) &&
+            !hasImplicitConversion(scope, matchingArgType, param->getType())) {
             std::string suggestion = Console::formatString(
                 "To resolve this:\n"
                 "1. Check type requirements\n"

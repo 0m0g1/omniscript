@@ -1,0 +1,12 @@
+﻿PROBE  : n03_free_form_and_base
+TITLE  : n03 - promise after the type, and `class D : Base can I`
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.56
+
+----- stdout -----
+OK
+
+----- stderr -----
+

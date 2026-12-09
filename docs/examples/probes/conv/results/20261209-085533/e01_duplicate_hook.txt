@@ -1,0 +1,13 @@
+﻿PROBE  : e01_duplicate_hook
+TITLE  : e01 - duplicate hook
+MODE   : jit
+STATUS : FAIL
+EXIT   : 0
+SECONDS: 0.06
+FAILED : expected exit 1, got 0
+
+----- stdout -----
+should not run
+
+----- stderr -----
+

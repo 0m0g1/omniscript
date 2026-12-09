@@ -1,0 +1,21 @@
+﻿PROBE  : c08_parameter_given
+TITLE  : c08 - hook declared with a parameter
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.04
+
+----- stdout -----
+syntax error: A 'can as' conversion takes no parameters (the value being converted is `this`)
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\c08_parameter_given.os:8:19
+   7 | 
+   8 | Meters can as i64 (x: i64) => i64 { return x; }
+     |                   ^
+   9 | 
+help: To resolve this:
+1. Write `can as T () => T { ... }` or the short form `can as T { ... }`
+2. Read the value through `this`
+Engine execution failed: Parsing failed with 1 error(s); nothing was compiled or executed.
+
+----- stderr -----
+

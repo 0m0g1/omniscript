@@ -1,0 +1,13 @@
+﻿PROBE  : m07_undeclared_interface
+TITLE  : m07 - promised interface does not exist
+MODE   : jit
+STATUS : FAIL
+EXIT   : 0
+SECONDS: 0.24
+FAILED : expected exit 1, got 0
+
+----- stdout -----
+should not run
+
+----- stderr -----
+

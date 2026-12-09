@@ -1,0 +1,40 @@
+﻿PROBE  : e03_generic_hook
+TITLE  : e03 - generic type with a hook
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 1
+SECONDS: 0.08
+DIAGNOSTICS:
+L11 type error: Cannot cast 'Box_i64' to 'Int64': no conversion 'can as Int64' is defined for it
+L12 type error: Symbol 'n' could not be resolved in scope 'temp'
+L12 runtime error: Failed to evaluate if condition 1
+
+----- stdout -----
+type error: Cannot cast 'Box_i64' to 'Int64': no conversion 'can as Int64' is defined for it
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\e03_generic_hook.os:11:13-18
+  10 |     b.v = 42;
+  11 |     let n = b as i64;
+     |             ^^^^^
+  12 |     if (n == 42) { Console.println("OK"); return 0; }
+help: To resolve this:
+1. Add `Box_i64 can as Int64 { return ...; }`
+2. Or read a field and cast that instead
+type error: Symbol 'n' could not be resolved in scope 'temp'
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\e03_generic_hook.os:12:9-11
+  11 |     let n = b as i64;
+  12 |     if (n == 42) { Console.println("OK"); return 0; }
+     |         ^^
+  13 |     Console.println("wrong value");
+help: To resolve this:
+1. Check spelling of 'n'
+2. Verify symbol is declared
+3. Check import/namespace requirements
+runtime error: Failed to evaluate if condition 1
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\e03_generic_hook.os:12:11-12
+  11 |     let n = b as i64;
+  12 |     if (n == 42) { Console.println("OK"); return 0; }
+     |           ^
+  13 |     Console.println("wrong value");
+
+----- stderr -----
+

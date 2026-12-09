@@ -1,0 +1,22 @@
+﻿PROBE  : i06_implicit_wrong_return
+TITLE  : i06 - implicit hook with a different return type
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.1
+DIAGNOSTICS:
+L14 type error: The implicit conversion of 'Meters' to 'Int64' returns 'Double'
+
+----- stdout -----
+type error: The implicit conversion of 'Meters' to 'Int64' returns 'Double'
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\i06_implicit_wrong_return.os:14:7
+  13 |     let m: Meters;
+  14 |     f(m);
+     |       ^
+  15 |     return 0;
+help: To resolve this:
+1. Make `can implicit as Int64` return exactly that type
+Not executing: 1 error(s) reported during IR generation
+
+----- stderr -----
+

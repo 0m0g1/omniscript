@@ -1,0 +1,12 @@
+﻿PROBE  : c09_pointer_source
+TITLE  : c09 - pointer source keeps the ordinary cast
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.24
+
+----- stdout -----
+OK pointer
+
+----- stderr -----
+

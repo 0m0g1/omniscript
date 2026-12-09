@@ -221,6 +221,23 @@ std::string GenericInstantiator::applyNameSubstitution(const std::string& name,
     return out;
 }
 
+// A conversion hook's method name embeds the text of its target type (`Box.operatoras:T`). An instance such as
+// Box<i64> must be found by `b as i64`, which looks for `Box_i64.operatoras:Int64`, so the name is rebuilt from the
+// already substituted return type (for a hook the return type IS the target).
+std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);   // ExpressionStatements.cpp
+static void renameCastHookForInstance(const std::shared_ptr<FunctionDeclaration>& fn, const std::string& instName) {
+    if (!fn || !fn->returnType) return;
+    const std::string prefix = instName + ".operator";
+    const std::string name = fn->getName();
+    if (name.rfind(prefix, 0) != 0) return;
+    const std::string rest = name.substr(prefix.size());
+    bool implicitHook = false;
+    if (rest.rfind("as:", 0) == 0) implicitHook = false;
+    else if (rest.rfind("implicit-as:", 0) == 0) implicitHook = true;
+    else return;
+    fn->setName(prefix + castHookSuffix(fn->returnType, implicitHook));
+}
+
 void GenericInstantiator::substituteInStatement(const std::shared_ptr<Statement>& stmt,
                                                 const std::vector<GenericBinding>& bindings) {
     if (!stmt || bindings.empty()) return;
@@ -694,6 +711,7 @@ bool GenericInstantiator::ensureInstance(const std::shared_ptr<UserDefinedType>&
                     }
                     fn->returnType = substituteAll(method->returnType);
                     fn->setType(fn->returnType);
+                    renameCastHookForInstance(fn, instName);
                     for (size_t i = 0; i < tmpl.typeParams.size(); ++i) {
                         fn->addGenericParam(tmpl.typeParams[i].first);
                         fn->bindGeneric(tmpl.typeParams[i].first, udt->typeArgs[i]);
@@ -778,6 +796,7 @@ bool GenericInstantiator::ensureInstance(const std::shared_ptr<UserDefinedType>&
             }
             fn->returnType = substituteAll(method->returnType);
             fn->setType(fn->returnType);
+            renameCastHookForInstance(fn, instName);
 
             // Bodies resolve T / sizeof(T) / `as T*` through the same generic binding that
             // parse-time generic functions use.

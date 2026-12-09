@@ -1,0 +1,12 @@
+﻿PROBE  : c07_two_targets
+TITLE  : c07 - two conversions on one type
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.23
+
+----- stdout -----
+OK both
+
+----- stderr -----
+

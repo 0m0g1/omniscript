@@ -1,0 +1,18 @@
+﻿PROBE  : i06_implicit_wrong_return
+TITLE  : i06 - implicit hook with a different return type
+MODE   : jit
+STATUS : FAIL
+EXIT   : 1
+SECONDS: 0.09
+FAILED : output lacks: returns
+DIAGNOSTICS:
+L? type error: Unsupported cast from '%Meters = type { i64 }' to 'i64'
+L? type error: Argument 0 type mismatch
+
+----- stdout -----
+type error: Unsupported cast from '%Meters = type { i64 }' to 'i64'
+type error: Argument 0 type mismatch
+Not executing: 2 error(s) reported during IR generation
+
+----- stderr -----
+

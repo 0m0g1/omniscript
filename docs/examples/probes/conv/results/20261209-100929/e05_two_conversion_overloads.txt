@@ -1,0 +1,12 @@
+﻿PROBE  : e05_two_conversion_overloads
+TITLE  : e05 - two overloads that both fit only through conversion
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.37
+
+----- stdout -----
+i64
+
+----- stderr -----
+
