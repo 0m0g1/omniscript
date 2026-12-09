@@ -1,0 +1,38 @@
+﻿PROBE  : j04b_downcast_outside_safe
+TITLE  : 
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.47
+FAILED : expected exit 0, got 1
+DIAGNOSTICS:
+L? type error: Symbol 'c' was not found in the scope
+L21 semantic error: Callable 'down' not found
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04b_downcast_outside_safe.os:9:1-6
+   8 | 
+   9 | class Circle can Shape {
+     | ^^^^^
+  10 |     public r: i64;
+type error: Symbol 'c' was not found in the scope
+help: To resolve this:
+1. Check spelling of 'c'
+2. Verify variable exists in scope
+3. Check declaration order
+semantic error: Callable 'down' not found
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04b_downcast_outside_safe.os:21:17-23
+  20 | let s: Shape* = &c;
+  21 | Console.println(down(s));
+     |                 ^^^^^^
+  22 | <line not found>
+help: To resolve this:
+1. Verify function 'down' is defined
+2. Check for correct scope or namespace
+3. Ensure proper import or module inclusion
+AOT Compilation completed.
+Engine execution failed: Compilation reported 3 error(s); output is not valid.
+
+----- stderr -----
+

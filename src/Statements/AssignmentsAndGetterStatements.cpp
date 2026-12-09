@@ -531,7 +531,7 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
                         std::string suggestion = "To resolve this:\n"
                                                "1. Check type requirements\n"
                                                "2. Available conversions:\n"
-                                               " - Explicit cast: `(%s)value`\n"
+                                               " - Explicit cast: `value as " + type->toString() + "`\n"
                                                " - Null check: `value ?? defaultValue`";
                         console.reportError(
                             Console::TYPE_ERROR,
@@ -961,8 +961,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
                 std::string suggestion = "To resolve this:\n"
                                        "1. Check type requirements\n"
                                        "2. Available conversions:\n"
-                                       " - Explicit cast: `(%s)value`\n"
-                                       " - Conversion method: `value.to_%s()`";
+                                       " - Explicit cast: `value as " + type->toString() + "`";
                 console.reportError(
                     Console::TYPE_ERROR,
                     "Type mismatch for variable '" + variable + "'\n"

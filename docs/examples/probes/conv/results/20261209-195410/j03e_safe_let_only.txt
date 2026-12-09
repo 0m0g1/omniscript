@@ -1,0 +1,12 @@
+﻿PROBE  : j03e_safe_let_only
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.24
+
+----- stdout -----
+16
+
+----- stderr -----
+

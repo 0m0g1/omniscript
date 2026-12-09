@@ -1,0 +1,12 @@
+﻿PROBE  : g01_implicit_arg
+TITLE  : g01 - implicit upcast in a call argument (no `as`)
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+27
+
+----- stderr -----
+

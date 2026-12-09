@@ -6,17 +6,33 @@
 //! - A `String` made with an `Arena` (`Str.String(a)`) takes its memory from the arena and never frees it;
 //!   the arena releases everything at once.
 //! - Passing a `String` by value runs the copy constructor (a deep copy into the same arena, or the heap).
-//!   Never assign one `String` to another with `=`: that copies the pointer. Use `a.clone(&b)`.
+//!   Never assign one `String` to another with `=`: that copies the pointer. Use `a.clone(&b)` or `let b = a.copy();`.
 //! - Methods that can fail return `bool`.
 //!
 //! ## Usage
 //!
 //! ```
-//! let s: String;
-//! s.set("hello");
+//! module Str = import "standard/1/String.os";
+//!
+//! let s = Str.String("hello");        // made from a C string
 //! s.append(", world");
-//! printf("%s (%llu bytes)\n", s.cstr(), s.length());
+//! s += "!";                           // same as append
+//! s.toUpper();
 //! // freed automatically at the end of the scope
+//! ```
+//!
+//! ## Text to numbers
+//!
+//! ```
+//! let line = Str.String("  42 ");
+//! let n = line.toInt();               // 42   (surrounding spaces are fine)
+//! let bad = Str.String("abc");
+//! let m = bad.toInt(-1);              // -1   (the fallback, because "abc" is not a number)
+//!
+//! let v: i64 = 0;
+//! if (line.parseInt(&v)) { }          // when you must tell "0" apart from "not a number"
+//!
+//! let x = line as i32;                // `can as` conversion, same as line.toInt()
 //! ```
 
 module A = import "standard/1/Arena.os";
@@ -34,13 +50,26 @@ extern "C" fn strlen(s: char*) => u64;
 extern "C" fn strcmp(a: char*, b: char*) => int;
 extern "C" fn strstr(hay: char*, needle: char*) => char*;
 extern "C" fn strtoll(s: char*, end: char**, base: int) => i64;
+extern "C" fn strtod(s: char*, end: char**) => f64;
 extern "C" fn snprintf(buf: char*, size: u64, fmt: char*, ...) => int;
 extern "C" fn toupper(c: int) => int;
 extern "C" fn tolower(c: int) => int;
 
+// strtoll clamps to these two values when the text is too big, so they are treated as "out of range".
+const I64_MAX: i64 = 9223372036854775807;
+const I64_MIN: i64 = -9223372036854775807 - 1;
+// Bounds of `int` (i32), used by `toInt`.
+const I32_MAX: i64 = 2147483647;
+const I32_MIN: i64 = -2147483647 - 1;
+
 /// `true` if `c` is a space, tab, newline or carriage return.
 function isSpaceChar(c: int) => bool {
     return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+/// The byte `c` as 0..255, so the C `toupper`/`tolower` never see a negative value.
+function byteOf(c: char) => int {
+    return (c as int) & 255;
 }
 
 /// An owned, growable, NUL-terminated byte string. See the ownership rules at the top of this page.
@@ -60,6 +89,15 @@ struct String {
         this.len = 0;
         this.cap = 0;
         this.arena = a;
+    }
+
+    /// Makes a heap string that starts as a copy of `src`: `let s = Str.String("hello");`
+    constructor(src: char*) {
+        this.data = nullptr;
+        this.len = 0;
+        this.cap = 0;
+        this.arena = nullptr;
+        if (src != nullptr) this.append(src);
     }
 
     /// Copy constructor: a deep copy into the same arena (or the heap when `o` is a heap string).
@@ -127,6 +165,14 @@ struct String {
 
     /// `true` if the string has no bytes.
     isEmpty() => bool { return this.len == 0; }
+
+    /// `true` if the string is empty or holds only spaces, tabs and line breaks.
+    isBlank() => bool {
+        for (i in 0..<this.len) {
+            if (!isSpaceChar(this.data[i] as int)) return false;
+        }
+        return true;
+    }
 
     /// Returns the contents as a C string. Always valid, even for an empty or unallocated `String`.
     cstr() => char* {
@@ -196,10 +242,41 @@ struct String {
         return this.append((&tmp) as char*);
     }
 
+    /// Appends `v` as text with up to 10 significant digits (`3`, `0.5`, `1234567`, never `3.000000`).
+    appendDouble(v: f64) => bool {
+        let tmp: [64]char;
+        snprintf((&tmp) as char*, 64, "%.10g", v);
+        return this.append((&tmp) as char*);
+    }
+
+    /// Appends `v` with exactly `decimals` digits after the point (0 to 30): `appendDouble(2.5, 2)` gives `2.50`.
+    appendDouble(v: f64, decimals: int) => bool {
+        let d: int = decimals;
+        if (d < 0) d = 0;
+        if (d > 30) d = 30;
+        let tmp: [128]char;
+        snprintf((&tmp) as char*, 128, "%.*f", d, v);
+        return this.append((&tmp) as char*);
+    }
+
+    /// Appends `true` or `false`.
+    appendBool(v: bool) => bool {
+        if (v) return this.append("true");
+        return this.append("false");
+    }
+
     /// Copies this string into `out`, replacing its contents. Use this instead of `=`.
     clone(out: String*) => bool {
         out.clear();
         return out.appendN(this.cstr(), this.len);
+    }
+
+    /// Returns a new, independent copy: `let b = a.copy();`. Use this instead of `=`.
+    copy() => String {
+        let out: String;
+        out.arena = this.arena;
+        if (this.data != nullptr) out.appendN(this.data, this.len);
+        return out;
     }
 
     // ---- querying ----
@@ -212,6 +289,16 @@ struct String {
 
     /// `true` if the string equals the C string `s`.
     equalsC(s: char*) => bool { return strcmp(this.cstr(), s) == 0; }
+
+    /// Like `equalsC`, but `A` and `a` count as the same letter (ASCII).
+    /// `answer.equalsIgnoreCase("yes")` accepts `yes`, `YES` and `Yes`.
+    equalsIgnoreCase(s: char*) => bool {
+        if (strlen(s) != this.len) return false;
+        for (i in 0..<this.len) {
+            if (tolower(byteOf(this.data[i])) != tolower(byteOf(s[i]))) return false;
+        }
+        return true;
+    }
 
     /// `true` if the string begins with `prefix`.
     startsWith(prefix: char*) => bool {
@@ -248,16 +335,90 @@ struct String {
         return out.appendN(&this.data[start], n);
     }
 
-    /// Parses the whole string as a base-10 integer into `out[0]`.
-    /// Returns `false` if the string is empty or has trailing characters.
+    /// Like `substring`, but returns the piece as a new `String`: `let first3 = s.substr(0, 3);`.
+    /// A `start` past the end gives an empty string.
+    substr(start: u64, count: u64) => String {
+        let out: String;
+        out.arena = this.arena;
+        this.substring(start, count, &out);
+        return out;
+    }
+
+    // ---- text to numbers ----
+
+    /// Parses the whole string as a base-10 whole number into `out[0]`.
+    /// Spaces around the number are allowed (`" 42 "` is 42); anything else is not (`"4 2"`, `"4.5"`, `"abc"`).
+    /// Returns `false` if the string is empty, is not a whole number, or is too big for `i64`
+    /// (the two extreme `i64` values are also refused). `out[0]` is only written on success.
     parseInt(out: i64*) => bool {
         if (this.len == 0) return false;
         let end: char* = nullptr;
         let v: i64 = strtoll(this.cstr(), &end, 10);
         if (end == this.cstr()) return false;
+        while (isSpaceChar(*end as int)) end = end + 1;
         if ((*end as int) != 0) return false;
+        if (v == I64_MAX || v == I64_MIN) return false;
         out[0] = v;
         return true;
+    }
+
+    /// Parses the whole string as a decimal number (`3`, `-2.5`, `.5`, `1e3`) into `out[0]`.
+    /// Spaces around it are allowed. Returns `false` for empty text, junk, hex (`0x10`),
+    /// `nan`, `inf` and values too big for `f64`. `out[0]` is only written on success.
+    parseDouble(out: f64*) => bool {
+        if (this.len == 0) return false;
+        if (this.contains("x") || this.contains("X")) return false;
+        let end: char* = nullptr;
+        let v: f64 = strtod(this.cstr(), &end);
+        if (end == this.cstr()) return false;
+        while (isSpaceChar(*end as int)) end = end + 1;
+        if ((*end as int) != 0) return false;
+        if (v - v != 0.0) return false;    // nan and infinity: v - v is not 0
+        out[0] = v;
+        return true;
+    }
+
+    /// `true` if the whole string is a whole number that `parseInt` accepts.
+    isInt() => bool {
+        let v: i64 = 0;
+        return this.parseInt(&v);
+    }
+
+    /// `true` if the whole string is a number that `parseDouble` accepts.
+    isNumber() => bool {
+        let v: f64 = 0.0;
+        return this.parseDouble(&v);
+    }
+
+    /// The text as an `i64`, or 0 if it is not a whole number.
+    toLong() => i64 { return this.toLong(0); }
+
+    /// The text as an `i64`, or `fallback` if it is not a whole number.
+    toLong(fallback: i64) => i64 {
+        let v: i64 = fallback;
+        this.parseInt(&v);        // leaves v alone on failure
+        return v;
+    }
+
+    /// The text as an `int`, or 0 if it is not a whole number that fits in an `int`.
+    toInt() => int { return this.toInt(0); }
+
+    /// The text as an `int`, or `fallback` if it is not a whole number that fits in an `int`.
+    toInt(fallback: int) => int {
+        let v: i64 = 0;
+        if (!this.parseInt(&v)) return fallback;
+        if (v < I32_MIN || v > I32_MAX) return fallback;
+        return v as int;
+    }
+
+    /// The text as an `f64`, or 0 if it is not a number.
+    toDouble() => f64 { return this.toDouble(0.0); }
+
+    /// The text as an `f64`, or `fallback` if it is not a number.
+    toDouble(fallback: f64) => f64 {
+        let v: f64 = fallback;
+        this.parseDouble(&v);     // leaves v alone on failure
+        return v;
     }
 
     // ---- editing in place ----
@@ -279,12 +440,12 @@ struct String {
 
     /// Converts every byte to uppercase, in place (ASCII).
     toUpper() => void {
-        for (let i: u64 = 0; i < this.len; i++) this.data[i] = toupper(this.data[i] as int) as char;
+        for (i in 0..<this.len) this.data[i] = toupper(byteOf(this.data[i])) as char;
     }
 
     /// Converts every byte to lowercase, in place (ASCII).
     toLower() => void {
-        for (let i: u64 = 0; i < this.len; i++) this.data[i] = tolower(this.data[i] as int) as char;
+        for (i in 0..<this.len) this.data[i] = tolower(byteOf(this.data[i])) as char;
     }
 
     /// Replaces every occurrence of `find` with `with`, in place.
@@ -318,4 +479,17 @@ struct String {
         result.cap = 0;
         return true;
     }
+
+    // ---- conversions: `x as i32`, `x as i64`, `x as f64` (user-defined `can as`) ----
+    // These only forward to the methods above. They return 0 when the text is not a number,
+    // so use `parseInt` / `parseDouble` when you need to know.
+
+    /// `s as i64` is `s.toLong()`.
+    can as i64 { return this.toLong(); }
+
+    /// `s as i32` (or `s as int`) is `s.toInt()`.
+    can as i32 { return this.toInt(); }
+
+    /// `s as f64` is `s.toDouble()`.
+    can as f64 { return this.toDouble(); }
 }

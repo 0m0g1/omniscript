@@ -1,0 +1,19 @@
+﻿PROBE  : m02_wrong_return
+TITLE  : m02 - method has the wrong return type
+MODE   : aot
+STATUS : PASS BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.45
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\m02_wrong_return.os:7:1-7
+   6 | interface Shape { area() => f64; }
+   7 | struct Sq can Shape { side: f64; area() => i64 { return 1; } }
+     | ^^^^^^
+   8 | 
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

@@ -1,0 +1,12 @@
+﻿PROBE  : j04b_downcast_outside_safe
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.26
+
+----- stdout -----
+4
+
+----- stderr -----
+

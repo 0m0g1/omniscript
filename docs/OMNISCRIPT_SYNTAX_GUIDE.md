@@ -1,11 +1,11 @@
 <!-- OMNISCRIPT_SYNTAX_GUIDE.md -->
 # OmniScript syntax guide (v0, compact; syntax frozen, compiler in beta)
 
-Status (2026-12-08): compiler patches 1-23 verified; everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected, before the class work (§7); re-run it.
+Status (2026-12-09): compiler patches 1-23 verified; interfaces and `can as` (v1) verified on the 77 `conv` probes (JIT and AOT); everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected before the class work (§7); the author reported it OK on 2026-12-09 after the interface work (count not recorded).
 
 **This file holds only what is verified or stated by the author.** Anything unverified lives in `OMNISCRIPT_OPEN_PROBES.md` under a `P<n>` id; this guide points to it where it matters. Do not depend on a `P<n>` item until its probe has a recorded result. Safety work in progress (plan, open decisions, next steps) lives in `OMNISCRIPT_SAFETY_CONTEXT.txt`, which points back to this guide for verified behaviour; probe ids `sNN` (e.g. `S04g`, `s15b`) are safety probes recorded there.
 
-Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built [test, P25]. Interfaces and `can as` are approved additions, not built yet (§7) [author].
+Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built [test, P25]. Interfaces and `can as` (v1) are built [test, conv probes, JIT and AOT] (§7).
 
 ## 0. What OmniScript is
 
@@ -28,7 +28,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Wrapping a C library: §11 (header form first).
 - Targeting bare metal: §14.
 - Using or checking `safe` blocks: §18.
-- Interfaces and `can as` conversions (approved, not built): §7 and `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
+- Interfaces and `can as` conversions (built, v1): §7 and `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
 - Editor setup, formatting, debugging in VS Code: §17.
 - You are an AI: §1, §13, then the section for the task.
 
@@ -42,7 +42,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Tell the user how to run what you wrote (§2), including `--watch` for servers.
 - C libraries: import the C header with `extern "lib.h", "lib.dll" { }`. Hand-write `extern` declarations only when no header exists. Do not retype prototypes from documentation (§11).
 - `safe` blocks and functions exist but are only partly implemented (§18). Never tell the user that code inside `safe` is memory-safe; check the §18 lists before claiming a check exists.
-- Interfaces and `can as` are approved but NOT built (§7). Do not use them in code the user will run. When asked about them, say which parts the author approved and which are still open questions; do not present a draft spelling as final.
+- Interfaces and `can as` v1 are built (§7). Use only the forms listed there. Interface inheritance, generic interfaces, statics, default bodies and generic bounds (`T can I`) are NOT built; say so instead of guessing. A downcast `I*` to `T*` is unchecked.
 - Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
 
 **Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[draft]` spelling sketched with the author, not final and not built · `[bug]` probe-confirmed compiler defect or silent footgun · `P<n>` unverified, see `OMNISCRIPT_OPEN_PROBES.md`.
@@ -279,33 +279,48 @@ class Counter {
 
 **Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`.
 
-### Interfaces and `can as` (approved 2026-12-09 [author]; NOT built; no probe yet)
+### Interfaces and `can as` (v1 built 2026-12-09 [author]; verified by `conv` probes, JIT and AOT)
 
-Two additions to the `can` family. They are additive, so the syntax freeze (§0) stands. **Do not write runnable code that uses them until §16 no longer lists them under "Not yet built".** A beginner's walkthrough is in `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
+Two additions to the `can` family, additive to the frozen syntax (§0). Probe ids (`c`, `e`, `i`, `f`, `g`, `h`, `j`, `m`, `n`) are in `docs\examples\probes\conv`. A beginner's walkthrough is in `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
 
-- **`can as T`** [author]: a user-defined conversion, declared the way `can <op>` is (inside the type or free-form). It makes `x as T` work for a type that has no built-in conversion to `T`. `as` is an operator, so this is the same pattern as `can +`.
-- **Compiler-chosen use** [author, intent]: where a `T` is expected, the compiler may pick a matching `can as T`, the way it picks an overloaded operator. How far this goes is open (question 1).
-- **`interface`** [author]: the keyword for a named list of methods a type promises to have. A type declares the promise with `can`.
-
-Draft spelling [draft], not final:
+**`can as T`: user-defined conversion** [test, c01-c10, e01-e06]
 ```
-Str.String can as i64 { return atoll(this.cstr()); }   // conversion hook (atoll is an extern "C", §11)
-let n = s as i64;                                      // explicit use
-
-interface Shape { area() => f64; }                     // the promise
-class Circle can Shape { public area() => f64 { ... } }
-function show(s: Shape*) => void { Console.println(s.area()); }
+Meters can as i64 { return this.v; }              // short form, free-form
+Meters can as i64 () => i64 { return this.v; }    // full form; also allowed inside the struct as `can as i64 { ... }`
+let n = m as i64;                                 // explicit use
+Meters can implicit as i64 { return this.v; }     // also chosen by the compiler (below)
 ```
+- No parameters (the value is `this`); a parameter is a syntax error. The return type must equal `T`, else a type error. One hook per (type, target): a duplicate is an error, inside or outside the struct.
+- Applies to values only. Pointer casts keep their meaning (a pointer source works, c09). A hook whose target is a pointer type is rejected inside `safe` (§18).
+- No hook for the target: error "no conversion `can as T` is defined for it".
+- `can implicit as T` is the only form the compiler picks by itself, and only for **call arguments** (not assignments, `let`, `return` or operands) [author; test, i01-i07]. It also works with explicit `as`. A plain `can as T` is never used implicitly (error). An exact overload match beats a conversion. A wrong return type is an error.
+- Failure: the hook decides what it returns; there is no language feature for a failing conversion [author].
 
-Open questions (design decisions, not bugs; ask the author before assuming):
-1. Compiler-chosen use: does every `can as` act implicitly, or only one marked `implicit`? Proposal, not decided: marked only, one hop, and two equal candidates is a compile error naming both.
-2. Failure: can a conversion fail (text that is not a number)? Candidates: `can as i64?` (empty on failure), or return 0 like `atoll`.
-3. Spelling: `can as i64 { }` (draft) or like operators, `can as i64 () => i64 { }`; whether `this` is available in a free-form hook.
-4. `interface` versus the existing `trait` draft: keep both, merge, or replace. Today's `trait` has known defects (`OMNISCRIPT_SAFETY_CONTEXT.txt` §9).
-5. Interface members: signatures only, or default bodies too; how `class C can I, J` combines with `class C : Base` (single inheritance only, above).
-6. Dispatch: a generic bound (`T can I`, resolved at compile time), a pointer to an interface (`I*`, through a vtable), or both.
+**`interface` and `can I`: promise a method list** [test, f, m, n probes; the snippet below follows the probes' shape but is not itself a probe]
+```
+interface Shape { area() => i64; }                // signatures only; `interface` is a soft keyword
+class Circle can Shape { public r: i64; public area() => i64 { return this.r * 3; } }
+Dog can Shape;                                    // free-form promise, after the type
+class Sq : Base can A, B { ... }                  // base class plus several interfaces
+```
+- Members are signatures only: a body is a syntax error (n04). Not in v1: interface inheritance, generic interfaces, statics, default bodies.
+- Works for structs and classes. Conformance is exact: method name, parameter types and return type. Inherited methods count. Errors: missing method, wrong return type, wrong parameters, duplicate promise, undeclared interface (m01-m07).
+- `trait` stays as it is (untested, known defects); interfaces have their own checker [author].
 
-A conformance check must compare names, parameter types and the return type. Today's `override` check matches only name and parameter count (above).
+**`I*`: pointer to an interface** [test, f01-f06, g, h, j]
+- Only `I*` exists; there are no interface values. It is a fat pointer { object pointer, method table }; `s.area()` dispatches through the table.
+- Upcast `Circle*` to `I*` is implicit when the type promises `I`, in call arguments, `let`, reassignment and `return`, from `&c`, a variable or a parameter (g, h, j01-j03). `(&c) as Shape*` always works. A type that does not promise `I` gives "does not promise interface" (f05, g03, h07). Upcast is allowed inside `safe` (j03b).
+- `nullptr` converts to `I*` (`return nullptr;` too, j01). `==` and `!=` work between `I*`, `T*` and `nullptr` (h05, h06). Calling through a null `I*` is undefined, as for any null pointer today.
+- Downcast `s as Circle*` is an unchecked `as` (j04b) and is rejected inside `safe` (j04).
+
+**Known gaps** (design decisions are made; these are unbuilt or unpolished):
+- Not built: interface inheritance, generic interfaces, static members, default bodies, generic bound `T can I`.
+- Two overloads that each need a conversion: the first is taken silently, no ambiguity error (e05).
+- Module-qualified and generic type names are not matched by the interface registry. Generic hooks and imported types were only recorded as running (e03, e04). Struct by-value parameters through `I*` are untested.
+- `return null;` compiles from `I*` functions (j01b) and from plain `T*` functions (author's probe, prints the expected `1`), although `null` is otherwise only for `T?` and `let p: T* = null` is an error (§4). So `return` does not apply the rule to any pointer; this is not specific to interfaces. Whether to reject `return null;` for pointers or leave it is undecided.
+- The "Type mismatch" help text prints literal `%s` (h03d, h07). After the first error, follow-on errors can appear (f05, h07, j04).
+
+The older `override` check still matches only name and parameter count (above); the interface conformance check is stricter.
 
 ## 8. Enums
 
@@ -499,12 +514,13 @@ Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-010 (fixed [test, P25]): classes did not inherit base members. What is built and what remains is in §7.
 - BUG-012: return-only overloads accepted.
 - Open safety-related defects (no BUG ids yet; tracked in `OMNISCRIPT_SAFETY_CONTEXT.txt`): `let o: int? = null;` types `o` as `Int32` [test, S04c]; `.value` on an empty `T?` returns 0 silently [test, S04g]; no escape check for pointers to locals (§4, S10); constant UB folds silently outside `safe` (§4, S08).
+- Interface diagnostics (no BUG ids yet): literal `%s` in the "Type mismatch" help text; follow-on errors after the first error (§7).
 - Backtick templates share 8 rotating 512-byte buffers (§4).
 - AOT exit codes (`main`'s return value, an uncaught throw) are not probed yet; under the JIT both reach the exit code (§5).
 
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, interfaces and `can as` conversions (§7), smart pointer library types, untyped lambda parameters `(x) => ...`, `private`/`protected` inheritance (§7), runtime safety checks (bounds, null, divide, overflow) and most of the static `safe` rules (§18). `try/catch` is experimental (§5). Ranges, `match`, `for-in` and classes are built (§5, §7).
+**Not yet built**: traits, interface inheritance / generics / statics / default bodies / generic bounds (§7; interfaces and `can as` v1 are built), smart pointer library types, untyped lambda parameters `(x) => ...`, `private`/`protected` inheritance (§7), runtime safety checks (bounds, null, divide, overflow) and most of the static `safe` rules (§18). `try/catch` is experimental (§5). Ranges, `match`, `for-in` and classes are built (§5, §7).
 
 Everything else that is unverified is in `OMNISCRIPT_OPEN_PROBES.md`.
 
@@ -562,7 +578,8 @@ safe { let x: u8 = 5; }                          // block
 | Raw memory | `malloc`/`calloc`/`realloc`/`free` (extern or `CMem.*`) | s14a |
 | `volatile` | a `volatile` variable or pointer declaration | s14a |
 | Pointer arithmetic | `p + n`, `p - n`, `p += n`, `p++`, `p--` | s15a, e, g, h |
-| Pointer casts | `as T*` from any source except `null`/`nullptr` | s15b, s15q |
+| Pointer casts | `as T*` from any source except `null`/`nullptr`, and except an upcast to `I*` from a type that promises `I`; an `I*` downcast is rejected (§7) | s15b, s15q, j03b, j04 |
+| Conversion hook to a pointer | `x as T*` that would use a `can as T*` hook | e02 |
 | `asm` | any inline `asm` | s15c |
 
 Valid constant and variable indexes in `safe` produce no error [test, s13]. `CMem.malloc` inside `safe` is not separately verified.
@@ -571,6 +588,6 @@ Valid constant and variable indexes in `safe` produce no error [test, s13]. `CMe
 - Narrowing is NOT yet an error in call arguments, `return`, array elements, ternaries and struct-field initialisers; those still warn and wrap.
 - `match`: bare patterns (`Red =>`) are skipped silently, range patterns do not count as covering, `switch` is not checked.
 
-**Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds, null dereference, divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
+**Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds, null dereference (including a call through a null `I*`), divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
 
 **Planned, not decided or built** (details in the context file): abort protocol for failed checks (flush stdout, message, nonzero exit); runtime bounds/null/divide/shift checks; a library `Slice<T>` with checked indexing; audit mode `--safe-audit` that treats all code as `safe`, logs would-be errors and would-be runtime-check sites as warnings, and changes no code generation.

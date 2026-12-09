@@ -1,5 +1,6 @@
 // src/Modules/PackageManifest.cpp
 #include <omniscript/Modules/PackageManifest.h>
+#include <omniscript/BuildCache.h>
 
 #include <cctype>
 #include <cstdint>
@@ -380,8 +381,12 @@ std::optional<PackageManifest> findManifest(const std::string& startDir, std::st
     JsonManifestReader reader;
     for (;;) {
         const fs::path candidate = dir / "omni.json";
-        if (reader.canRead(candidate.string()) && fs::is_regular_file(candidate, ec))
+        if (reader.canRead(candidate.string()) && fs::is_regular_file(candidate, ec)) {
+            // A cached build must be rebuilt when omni.json changes (e.g. a dependency re-pointed).
+            BuildCache::global().record(candidate.string());
             return reader.read(candidate.string(), error);
+        }
+        BuildCache::global().recordMissing(candidate.string());   // a nearer omni.json appearing also invalidates
         const fs::path parent = dir.parent_path();
         if (parent.empty() || parent == dir) break;   // reached the root
         dir = parent;

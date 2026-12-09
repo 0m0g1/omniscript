@@ -1515,6 +1515,7 @@ Engine::runImpl(const Config& config) noexcept {
         return std::unexpected("Package manifest (omni.json) is invalid: " + moduleError);
     }
 
+    resetInterfaceRegistries();   // process-wide parser registries: start every program from empty (once, not per source file)
     const auto parseStart = std::chrono::steady_clock::now();
     std::vector<std::shared_ptr<Statement>> statements;
     {   // scope so parseTimer is destroyed exactly once, at the closing brace

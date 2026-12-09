@@ -1,0 +1,12 @@
+﻿PROBE  : j03b_safe_upcast_explicit
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+16
+
+----- stderr -----
+

@@ -109,6 +109,7 @@ struct FunctionInputExpression : public Expression {
     EvaluationStrategy evaluationStrategy = EvaluationStrategy::Eager;
     
     // Core parameter data
+    bool hasDefault = false;
     std::shared_ptr<Expression> defaultValue;
     std::shared_ptr<Expression> initializer;
     std::vector<std::shared_ptr<Expression>> constraints;
@@ -345,6 +346,7 @@ struct FunctionInputExpression : public Expression {
         
         // Copy all flags and properties
         input->isVariadic = isVariadic;
+        input->hasDefault = hasDefault;
         input->isReference = isReference;
         input->isPointer = isPointer;
         input->isMutable = isMutable;

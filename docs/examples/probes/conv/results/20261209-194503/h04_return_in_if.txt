@@ -1,0 +1,13 @@
+﻿PROBE  : h04_return_in_if
+TITLE  : h04 - `return` upcast inside an `if` body
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+75
+12
+
+----- stderr -----
+

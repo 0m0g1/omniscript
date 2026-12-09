@@ -1,0 +1,20 @@
+﻿PROBE  : g03b_class_no_promise
+TITLE  : g03b - same as g03 but Dog is a class
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.5
+FAILED : output lacks: does not promise interface
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\g03b_class_no_promise.os:9:1-6
+   8 | 
+   9 | class Dog { public n: i64; public area() => i64 { return 1; } }
+     | ^^^^^
+  10 | 
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

@@ -1,0 +1,12 @@
+﻿PROBE  : m04_inherited_counts
+TITLE  : m04 - a method inherited from the base class satisfies the interface
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.3
+
+----- stdout -----
+OK
+
+----- stderr -----
+

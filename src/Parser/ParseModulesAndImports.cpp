@@ -412,27 +412,8 @@ std::shared_ptr<Statement> Parser::parseModuleImport() {
     const bool isHeaderImport = moduleName.empty() && alias.empty() && !importAll &&
                                 importedAliases.empty() && hasHeaderExtension(path);
 
-    if (isHeaderImport) {
-        // Be lenient here: allow a missing ';' when the statement ends at a newline
-        expectSemicolonOrNewLine();
-    } else {
-        eat(TokenTypes::Semicolon, [&]() {
-            std::string suggestion = Console::formatString(
-                "To resolve this:\n"
-                "1. End import statement with ';'\n"
-                "2. Check for proper termination\n"
-                "3. Expected token: ';', found '%s'",
-                getTokenTypeName(currentToken.getType()).c_str()
-            );
-            console.reportError(
-                Console::SYNTAX_ERROR,
-                Console::formatString("Expected ';' after import, found '%s'", 
-                    getTokenTypeName(currentToken.getType()).c_str()),
-                suggestion,
-                span
-            );
-        });
-    }
+    // Like every other statement, the terminating ';' is optional when the statement ends at a newline.
+    expectSemicolonOrNewLine();
 
     span.end.line = previousToken.getLine();
     span.end.col = previousToken.getColumn();
@@ -493,36 +474,43 @@ std::shared_ptr<Statement> Parser::parseModule() {
         );
     });
 
-    // --- NEW: Handle top-level aliases: `module Str = import "path.os";` ---
+    // `module X = import ...` means the same as `import ... as X`. Every import form is accepted
+    // (dotted name, quoted path, `{ a, b } from ...`, `* from ...`): parseModuleImport() reads it,
+    // then X becomes the alias. The terminating ';' is optional (handled by parseModuleImport()).
     if (currentToken.getType() == TokenTypes::Assign) {
         eat(TokenTypes::Assign);
-        eat(TokenTypes::Import, [&]() {
+        if (currentToken.getType() != TokenTypes::Import) {
             console.reportError(Console::SYNTAX_ERROR, "Expected 'import' after '=' in module alias", "", span);
-        });
-        
-        if (currentToken.getType() != TokenTypes::StringLiteral) {
-            console.reportError(Console::SYNTAX_ERROR, "Expected string literal path after 'import'", "", span);
             return nullptr;
         }
-        
-        std::string modulePath = currentToken.getValue();
-        eat(TokenTypes::StringLiteral);
-        eat(TokenTypes::Semicolon, [&]() {
-            console.reportError(Console::SYNTAX_ERROR, "Expected ';' after module alias", "", span);
-        });
 
-        span.end.line = previousToken.getLine();
-        span.end.col = previousToken.getColumn();
-        span.end.filePath = previousToken.getFilePath();
-
-        // Return an ImportModule that binds the file's contents to `moduleName`
-        auto importStmt = std::make_shared<ImportModule>(
-            moduleName, moduleName, 
-            std::unordered_map<std::string, std::string>{}, 
-            modulePath, false   // importAll=false: keep contents namespaced under the alias
-        );
-        importStmt->isPathImport = true;
-        importStmt->setSpan(span);
+        auto parsed = parseModuleImport();
+        if (!parsed) return nullptr;   // parseModuleImport() already reported why
+        auto importStmt = std::dynamic_pointer_cast<ImportModule>(parsed);
+        if (!importStmt) {             // `import "x.h"` is turned into an include there
+            console.reportError(Console::SYNTAX_ERROR,
+                "'module " + moduleName + " = import ...' cannot import a C header",
+                "To resolve this:\n1. Use `include \"file.h\";` or `import \"file.h\";` without 'module " + moduleName + " ='",
+                span);
+            return nullptr;
+        }
+        if (!importStmt->alias.empty()) {
+            console.reportError(Console::SYNTAX_ERROR,
+                "Module alias given twice: 'module " + moduleName + " = import ... as " + importStmt->alias + "'",
+                "To resolve this:\n1. Keep either 'module " + moduleName + " =' or 'as " + importStmt->alias + "', not both",
+                span);
+            return nullptr;
+        }
+        importStmt->alias = moduleName;
+        if (importStmt->moduleName.empty()) {
+            // Quoted path: as before, prefer a module named X in the file, else the single declared module,
+            // and always treat the string as a file path.
+            importStmt->moduleName = moduleName;
+            importStmt->isPathImport = true;
+        }
+        FileSpan full = span;          // from the 'module' keyword to the end of the import
+        full.end = importStmt->getSpan().end;
+        importStmt->setSpan(full);
         return importStmt;
     }
     // --- END NEW ---
@@ -637,22 +625,7 @@ std::shared_ptr<Statement> Parser::parseModule() {
             }
             std::string modulePath = currentToken.getValue();
             eat(TokenTypes::StringLiteral);
-            eat(TokenTypes::Semicolon, [&]() {
-                std::string suggestion = Console::formatString(
-                    "To resolve this:\n"
-                    "1. End module import with ';'\n"
-                    "2. Check for proper termination\n"
-                    "3. Expected token: ';', found '%s'",
-                    getTokenTypeName(currentToken.getType()).c_str()
-                );
-                console.reportError(
-                    Console::SYNTAX_ERROR,
-                    Console::formatString("Expected ';' after module import, found '%s'", 
-                        getTokenTypeName(currentToken.getType()).c_str()),
-                    suggestion,
-                    span
-                );
-            });
+            expectSemicolonOrNewLine();
 
             std::string sourceCode;
             try {

@@ -1,0 +1,18 @@
+﻿PROBE  : i02_explicit_only_no_implicit
+TITLE  : i02 - a plain 'can as' is NOT used on its own
+MODE   : aot
+STATUS : PASS BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.45
+DIAGNOSTICS:
+L? type error: Unsupported cast from '%Meters = type { i64 }' to 'i64'
+L? type error: Argument 0 type mismatch
+
+----- stdout -----
+type error: Unsupported cast from '%Meters = type { i64 }' to 'i64'
+type error: Argument 0 type mismatch
+AOT Compilation completed.
+Engine execution failed: Compilation reported 2 error(s); output is not valid.
+
+----- stderr -----
+

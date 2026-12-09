@@ -1,0 +1,20 @@
+﻿PROBE  : f04_downcast_back
+TITLE  : f04 - unchecked downcast I* to T*
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.43
+FAILED : expected exit 0, got 1; stdout lacks: 3
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f04_downcast_back.os:9:1-6
+   8 | 
+   9 | class Circle can Shape {
+     | ^^^^^
+  10 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

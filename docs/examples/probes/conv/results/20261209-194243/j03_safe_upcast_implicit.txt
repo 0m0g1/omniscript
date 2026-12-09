@@ -1,0 +1,65 @@
+﻿PROBE  : j03_safe_upcast_implicit
+TITLE  : 
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.45
+FAILED : expected exit 0, got 1; stdout lacks: 16; stdout lacks: 16
+DIAGNOSTICS:
+L27 type error: Symbol 'c' was not found in the scope
+L27 semantic error: Callable 'viaLet' not found
+L28 type error: Symbol 'c' was not found in the scope
+L28 semantic error: Callable 'viaArg' not found
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j03_safe_upcast_implicit.os:10:1-6
+   9 | 
+  10 | class Circle can Shape {
+     | ^^^^^
+  11 |     public r: i64;
+type error: Symbol 'c' was not found in the scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j03_safe_upcast_implicit.os:27:24-25
+  26 | let c = Circle { r: 4 };
+  27 | Console.println(viaLet(&c));
+     |                        ^
+  28 | Console.println(viaArg(&c));
+help: To resolve this:
+1. Check spelling of 'c'
+2. Verify variable exists in scope
+3. Check declaration order
+semantic error: Callable 'viaLet' not found
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j03_safe_upcast_implicit.os:27:17-26
+  26 | let c = Circle { r: 4 };
+  27 | Console.println(viaLet(&c));
+     |                 ^^^^^^^^^
+  28 | Console.println(viaArg(&c));
+help: To resolve this:
+1. Verify function 'viaLet' is defined
+2. Check for correct scope or namespace
+3. Ensure proper import or module inclusion
+type error: Symbol 'c' was not found in the scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j03_safe_upcast_implicit.os:28:24-25
+  27 | Console.println(viaLet(&c));
+  28 | Console.println(viaArg(&c));
+     |                        ^
+  29 | <line not found>
+help: To resolve this:
+1. Check spelling of 'c'
+2. Verify variable exists in scope
+3. Check declaration order
+semantic error: Callable 'viaArg' not found
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j03_safe_upcast_implicit.os:28:17-26
+  27 | Console.println(viaLet(&c));
+  28 | Console.println(viaArg(&c));
+     |                 ^^^^^^^^^
+  29 | <line not found>
+help: To resolve this:
+1. Verify function 'viaArg' is defined
+2. Check for correct scope or namespace
+3. Ensure proper import or module inclusion
+AOT Compilation completed.
+Engine execution failed: Compilation reported 5 error(s); output is not valid.
+
+----- stderr -----
+

@@ -1,0 +1,20 @@
+﻿PROBE  : h05_null_and_eq
+TITLE  : h05 - nullptr init, `==` / `!=` on interface pointers, assigning nullptr
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.43
+FAILED : expected exit 0, got 1; stdout lacks: 101; stdout lacks: 102; stdout lacks: 103; stdout lacks: 104; stdout lacks: 105
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h05_null_and_eq.os:13:1-6
+  12 | 
+  13 | class Circle can Shape {
+     | ^^^^^
+  14 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

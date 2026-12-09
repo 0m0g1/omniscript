@@ -1,0 +1,12 @@
+﻿PROBE  : h05b_null_eq
+TITLE  : h05b - `n == nullptr` on a null interface pointer
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.05
+
+----- stdout -----
+2
+
+----- stderr -----
+

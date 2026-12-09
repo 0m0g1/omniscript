@@ -1,0 +1,20 @@
+﻿PROBE  : h04_return_in_if
+TITLE  : h04 - `return` upcast inside an `if` body
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.42
+FAILED : expected exit 0, got 1; stdout lacks: 75; stdout lacks: 12
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h04_return_in_if.os:10:1-6
+   9 | 
+  10 | class Circle can Shape {
+     | ^^^^^
+  11 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

@@ -1,0 +1,13 @@
+﻿PROBE  : j03c_safe_plain
+TITLE  : 
+MODE   : aot
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.09
+
+----- stdout -----
+AOT Compilation completed.
+7
+
+----- stderr -----
+

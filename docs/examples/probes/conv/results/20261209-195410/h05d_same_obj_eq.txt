@@ -1,0 +1,12 @@
+﻿PROBE  : h05d_same_obj_eq
+TITLE  : h05d - `s == t` for two interface pointers to one object
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+4
+
+----- stderr -----
+

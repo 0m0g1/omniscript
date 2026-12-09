@@ -1,0 +1,13 @@
+﻿PROBE  : j01_return_nullptr
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.31
+
+----- stdout -----
+9
+1
+
+----- stderr -----
+

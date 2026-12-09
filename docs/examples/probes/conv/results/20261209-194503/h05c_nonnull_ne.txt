@@ -1,0 +1,12 @@
+﻿PROBE  : h05c_nonnull_ne
+TITLE  : h05c - `s != nullptr` on a real interface pointer
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+3
+
+----- stderr -----
+

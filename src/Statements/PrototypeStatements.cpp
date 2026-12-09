@@ -220,6 +220,10 @@ std::shared_ptr<Expression> ParameterStatement::express(SymbolTableType scope) {
     auto param = std::make_shared<FunctionInputExpression>(name, type, result, isConstant);
     type = param->type;
     param->isVariadic = isVariadic;
+    // `result` is only a null placeholder when the parameter has no default; overload resolution needs the truth.
+    param->hasDefault = isValidDefaultValue;
+    param->hasDefaultValue = isValidDefaultValue;
+    param->isRequired = !isValidDefaultValue;
     param->setSpan(this->getSpan());
     return param;
 }

@@ -1,0 +1,12 @@
+﻿PROBE  : f06_inherited_method
+TITLE  : f06 - the itable slot is an inherited method
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+7
+
+----- stderr -----
+

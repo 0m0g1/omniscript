@@ -1,0 +1,13 @@
+﻿PROBE  : j02_return_in_loop
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+9
+1
+
+----- stderr -----
+

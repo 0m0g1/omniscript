@@ -1,0 +1,20 @@
+﻿PROBE  : f06_inherited_method
+TITLE  : f06 - the itable slot is an inherited method
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.46
+FAILED : expected exit 0, got 1
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f06_inherited_method.os:9:1-6
+   8 | 
+   9 | class Base { public area() => i64 { return 7; } }
+     | ^^^^^
+  10 | class Derived : Base can Shape { public n: i64; }
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

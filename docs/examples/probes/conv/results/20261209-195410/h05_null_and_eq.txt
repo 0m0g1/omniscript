@@ -1,0 +1,16 @@
+﻿PROBE  : h05_null_and_eq
+TITLE  : h05 - nullptr init, `==` / `!=` on interface pointers, assigning nullptr
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+101
+102
+103
+104
+105
+
+----- stderr -----
+

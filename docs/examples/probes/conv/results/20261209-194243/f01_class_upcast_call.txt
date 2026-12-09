@@ -1,0 +1,20 @@
+﻿PROBE  : f01_class_upcast_call
+TITLE  : f01 - class upcast to I* and a call through it
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.52
+FAILED : expected exit 0, got 1; stdout lacks: 27
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f01_class_upcast_call.os:10:1-6
+   9 | 
+  10 | class Circle can Shape {
+     | ^^^^^
+  11 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

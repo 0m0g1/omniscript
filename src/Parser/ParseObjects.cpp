@@ -92,6 +92,11 @@ std::map<std::string, InterfaceInfo>& interfaceRegistry() { static std::map<std:
 std::map<std::string, std::vector<std::string>>& typeInterfaces() { static std::map<std::string, std::vector<std::string>> m; return m; }
 // ---- Stage C2a accessors (used by the IR generator and the conformance pass) ----
 std::map<std::string, std::string>& interfaceSlotImpl() { static std::map<std::string, std::string> m; return m; }   // "Type|Iface|slot" -> mangled implementation
+void resetInterfaceRegistries() {
+    interfaceRegistry().clear();
+    typeInterfaces().clear();
+    interfaceSlotImpl().clear();
+}
 bool isInterfaceName(const std::string& n) { return interfaceRegistry().count(n) != 0; }
 size_t interfaceMethodCount(const std::string& n) {
     auto it = interfaceRegistry().find(n);

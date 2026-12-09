@@ -1,0 +1,20 @@
+﻿PROBE  : f03_pass_to_function
+TITLE  : f03 - an I* passed to and used inside a function
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.42
+FAILED : expected exit 0, got 1; stdout lacks: 27
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f03_pass_to_function.os:9:1-6
+   8 | 
+   9 | class Circle can Shape {
+     | ^^^^^
+  10 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

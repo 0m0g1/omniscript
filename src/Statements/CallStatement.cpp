@@ -1497,7 +1497,8 @@ std::shared_ptr<Expression> Call::resolveOverload(
                 for (const auto& ip : inputParams) {
                     if (ip->isVariadic || namedGiven.count(ip->name)) continue;
                     freeParams++;
-                    if (!ip->defaultValue) requiredFree++;
+                    // defaultValue is never null (a parameter without a default holds a null placeholder), so ask hasDefault.
+                    if (!ip->hasDefault && ip->name != "this") requiredFree++;
                 }
                 if ((!hasVariadic && positionalGiven > freeParams) || positionalGiven < requiredFree) {
                     shapeOk = false;
@@ -2454,7 +2455,7 @@ bool Call::matchArgumentsToParameters(
         } else if (positionalIndex < positionalArgs.size()) {
             matchingArg = positionalArgs[positionalIndex++];
             DEBUG_LOG("[Call] Matched positional argument to parameter '" + paramName + "'");
-        } else if (param->defaultValue) {
+        } else if (param->hasDefault || paramName == "this") {
             DEBUG_LOG("[Call] No argument provided for '" + paramName + "', using default value");
             continue;
         } else {

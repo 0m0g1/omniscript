@@ -1,0 +1,13 @@
+﻿PROBE  : g02_implicit_two_types
+TITLE  : g02 - implicit upcast with a struct and a class, same function
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.32
+
+----- stdout -----
+16
+27
+
+----- stderr -----
+

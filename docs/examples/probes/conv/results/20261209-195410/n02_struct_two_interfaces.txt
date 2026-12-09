@@ -1,0 +1,12 @@
+﻿PROBE  : n02_struct_two_interfaces
+TITLE  : n02 - struct promises two interfaces (header form)
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.26
+
+----- stdout -----
+OK
+
+----- stderr -----
+

@@ -1,0 +1,13 @@
+﻿PROBE  : i04_exact_beats_conversion
+TITLE  : i04 - an exact overload wins over a conversion
+MODE   : aot
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.08
+
+----- stdout -----
+AOT Compilation completed.
+exact
+
+----- stderr -----
+

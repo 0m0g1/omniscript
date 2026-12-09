@@ -1,0 +1,20 @@
+﻿PROBE  : h06_eq_with_object_ptr
+TITLE  : h06 - `s == &c` compares an interface pointer with a Circle*
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.47
+FAILED : expected exit 0, got 1; stdout lacks: 201; stdout lacks: 202
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h06_eq_with_object_ptr.os:10:1-6
+   9 | 
+  10 | class Circle can Shape {
+     | ^^^^^
+  11 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

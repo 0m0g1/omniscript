@@ -1,4 +1,4 @@
-# OmniScript: `can as` and interfaces (v50, 2026-12-09)
+# OmniScript: `can as` and interfaces (v59, 2026-12-09)
 
 ## 0. Rules for every chat
 - Keep this file current: bump the version and add a log line in the same reply as any change.
@@ -7,10 +7,11 @@
 - Put a file path comment at the top of delivered files. Deliver complete files, not diffs.
 - Repo root: `C:\dev\omniscript\omniscript`. Upload current repo versions, not older copies. Patch files go in `patch/` (CRLF kept) and are copied over the repo.
 - Probes live in `docs\examples\probes\conv`; run `.\run_probes.ps1 -Path .\conv -ShowOutput`, then `run_regressions.ps1`. Header spelling: `// EXPECT-EXIT`, `// EXPECT-OUT: x` (substring test on stdout; one EXPECT-OUT per output line), `// EXPECT-ERR: text`.
+- For compiler bugs, name the compiler source files the user must send; fix in the compiler, not only in .os code.
 
 ## 1. Files to upload in a new chat
 Always: this file, `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`, `OMNISCRIPT_IMPLEMENTATION_MAP.txt`, `OMNISCRIPT_SYNTAX_GUIDE.md`.
-For the current bug: CallStatement.cpp, AssignmentsAndGetterStatements.cpp, ControlFlowStatements.cpp, IRGeneratorCodegen.cpp, LiteralStatements.cpp, plus the file that reports "is not allowed inside" (`grep -rn "is not allowed inside" --include=*.cpp`).
+The files for whichever item in section 6 is chosen (ask which).
 
 ## 2. Decisions (author)
 - `can as T { }` and `can as T () => T { }`; no parameters; return type must equal T; one hook per (type, target). Hook applies to values only; pointer casts keep their meaning. Conversion to a pointer type is rejected inside `safe`.
@@ -21,26 +22,36 @@ For the current bug: CallStatement.cpp, AssignmentsAndGetterStatements.cpp, Cont
 - Syntax: `interface Shape { area() => i64; }`, `class Circle can Shape { public r: i64; ... }`, `Circle { r: 3 }`, `(&c) as Shape*`, `safe function f(c: Circle*) => i64 { }`.
 
 ## 3. Status
-- Stage A (explicit `as`) and B (implicit in call args): VERIFIED (probes c01-c10, e01-e06, i01-i07; regressions OK).
-- Stage C1/C1b (parse, registry, conformance errors): VERIFIED (n, m probes).
-- C2a (fat pointer `omni.iface`, itables `itable.<Type>.<Interface>`, dispatch thunks, upcast/downcast in IR): VERIFIED (f01-f06).
-- C2b-2 (implicit upcast from `&c` in call args, `let`, reassignment, `return`; null; `==`/`!=` with `I*`, `T*`, `nullptr`; "does not promise interface" error): VERIFIED (g, h probes; regressions OK).
-- Where it lives: CallStatement.cpp (`isInterfaceUpcastPointer`, `coerceArgumentTypes`, `matchArgumentsToParameters`, `processRegularPositionalArgument`); AssignmentsAndGetterStatements.cpp (`isInterfacePointerType`, `isInterfaceUpcastPtr`, let and reassign paths); ControlFlowStatements.cpp (`ReturnStatement::express`: no type stamp for `I*` returns, v40); IRGeneratorCodegen.cpp (CastExpression, dispatch thunk, compare block with `objOf`); IRGeneratorObjects.cpp (`generateCast`: null `ptr` to fat zero); IRGenFunctions.cpp (`fillVTables`, itables); PrototypeStatements.cpp (`checkInterfaceConformance`).
+- v1 (stages A, B, C1, C1b, C2a, C2b-2, C2b-3): VERIFIED under JIT (run 11) and AOT (run 13, after the registry fix below). All 77 conv probes pass in both modes and `run_regressions.ps1` is OK (author-reported, counts not recorded; AOT assumed to be the mode re-run).
+- AOT bug (run 12): the engine parsed `sourcePaths`, then `Compiler::compile` parsed them again, and the process-wide parser registries (ParseObjects.cpp: `interfaceRegistry`, `typeInterfaces`, `interfaceSlotImpl`) rejected the second parse. Fixed in v56: `Compiler.cpp` skips the re-parse when statements are passed in; `resetInterfaceRegistries()` (Parser.h, ParseObjects.cpp) is called once in `Engine::run` and before any re-parse in Compiler.cpp. VERIFIED by run 13.
+- Syntax guide (`OMNISCRIPT_SYNTAX_GUIDE.md`) updated: §0, Start here, §1 rule, §7, §16, §18; v57 removes the "JIT only" wording. `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md` NOT yet updated (not seen; may still say "not built").
+- Not reset: `parseStatementRanges` (formatter, language server) still parses without clearing the registries.
+- Where it lives: CallStatement.cpp (`isInterfaceUpcastPointer`, `coerceArgumentTypes`, `matchArgumentsToParameters`, `processRegularPositionalArgument`); AssignmentsAndGetterStatements.cpp (`isInterfacePointerType`, `isInterfaceUpcastPtr`, let and reassign paths); ControlFlowStatements.cpp (`ReturnStatement::express`); IRGeneratorCodegen.cpp (CastExpression, dispatch thunk, compare block with `objOf`); IRGeneratorObjects.cpp (`generateCast`); IRGenFunctions.cpp (`fillVTables`, itables); PrototypeStatements.cpp (`checkInterfaceConformance`); ParseObjects.cpp (registries, `parseInterface`); Compiler.cpp, Engine.cpp (parse flow).
 
-## 4. Open bugs (run 10, jit, pasted)
-Passing: j01b (`return null;`), j02b, j03c, j04 (downcast in `safe` rejected), j04b.
-1. Implicit upcast from a VARIABLE or PARAMETER fails (exit 0, no output): j03, j03d, j03e (`let`), j03f (`let` from local), j03g (call argument from parameter). Source `&c` and explicit `(&c) as Shape*` work; `safe` is not involved. Hypothesis (UNCONFIRMED): the identifier operand gets the `* Shape` type stamped (`coerceArgumentTypes`, the declared-type `let` path) before the upcast check, so no CastExpression is built and the raw `Circle*` reaches a fat slot (same mechanism as the fixed v40 return bug). Fix direction: do not stamp `I*` onto the operand when the target is an interface pointer; decide from the operand's own type, then wrap in a CastExpression. Apply to call args, `let`, reassignment. Optional check j03h: j03g with `c as Shape*` outside `safe` (PASS means stamping, FAIL means IR cast with a variable source).
-2. `return nullptr;` in a `Shape*` function fails (j01, j01c, j02: exit 0, wrong or no output). Hypothesis (UNCONFIRMED): `nullptr` keeps its plain pointer type and the return codegen `ret.load`s a null `ptr` as a fat struct. Fix direction: in `ReturnStatement::express` treat `nullptr` like `null` (stamp declared type, re-express), or turn a constant null `ptr` into ConstantAggregateZero of the fat type in the return codegen.
-3. Explicit `c as Shape*` inside `safe` is rejected with "Casting to '* Shape' is not allowed inside `safe`" (j03b), against the decision. Fix: skip the rule when the target pointee is an interface and the source type promises it.
+## 4. Open bugs
+None known blocking v1. See section 6.
 
 ## 5. Next action
-1. Upload the files listed in section 1 (current bug).
-2. Write fixes for 4.1 and 4.2 (one patch), then 4.3. User builds, runs conv probes (incl. j-series) and regressions, pastes output.
+1. Copy AssignmentsAndGetterStatements.cpp (v58), rebuild, rerun conv probes (h03d, h05bd, h05cd, h07 show the new text) and regressions.
+2. Update `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md` (upload it).
+3. Pick the next item from section 6 (suggested order: cascade errors, ambiguity error, `return null;` decision); user uploads the files for it.
 
 ## 6. Later (author: will fix later)
-Syntax guide update for interfaces; `return null;` from `I*` function accepted (guide says `null` is only for `T?`): keep or reject; cascade errors (h07, g03, j03b, j04); `%s` placeholders in "Type mismatch" help text; language-server "already declared" diagnostic; ambiguity error for two conversion-only overloads; failed conversions; two explicit `can as` overloads take the first silently (e05); trait defects (`canPerform` recursion, `make_shared<Type>(*this)` slicing); interface inheritance, generic interfaces, statics; struct by-value slot parameters untested; module-qualified and generic type names not matched in the interface registry.
+Polish (v1): literal `%s` in the "Type mismatch" help text FIXED in v58 (UNCONFIRMED until built; only the two plain-string sites in AssignmentsAndGetterStatements.cpp printed `%s`; the other 5 files use `Console::formatString` and interpolate, but still advise `(T)value` and `.to_T()`, which are not OmniScript syntax: optional cleanup, one helper for ~13 sites); cascade errors after the first error (f05, h07, j04); `return null;` is accepted from any pointer-returning function (`I*` j01b, plain `T*` per author probe test.os printing 1) while `let p: T* = null` is rejected: general inconsistency, not interface-specific; decide reject-in-return or leave (guide §4 and §7 now say so); language-server "already declared" diagnostic; ambiguity error for two conversion-only overloads (e05 takes the first silently); failed conversions.
+Checks: generic hook and imported type only recorded (e03, e04); module-qualified and generic type names not matched in the interface registry; struct by-value slot parameters untested.
+Defects: trait (`canPerform` recursion, `make_shared<Type>(*this)` slicing).
+v2 features: interface inheritance, generic interfaces, generic bound `T can I`, default bodies, statics.
 
 ## Log
+- v59: author probe: `return null;` from a plain `Circle*` function compiles and prints 1; guide §4/§7 updated; item is general, not interface-specific.
+- v58: AssignmentsAndGetterStatements.cpp: both help-text sites build the suggestion with `value as T` (no `%s`, no `.to_T()`).
+- v57: run 13: conv probes and regressions OK under AOT after the registry fix; v1 closed for JIT and AOT; syntax guide "JIT only" wording removed.
+- v56: Parser.h read: registries declared there (interfaceSlotImpl is not); added `resetInterfaceRegistries()` (Parser.h, ParseObjects.cpp), called in Engine.cpp and Compiler.cpp.
+- v55: Engine.cpp and ParseObjects.cpp read: AOT re-parse confirmed in code, three static parser registries named; Compiler.cpp patch generalised (skip re-parse when statements were passed in).
+- v54: Compiler.cpp read: second parse of the main source under AOT is the suspected cause; patch delivered; ParseObjects.cpp holds the interface-already-declared check.
+- v53: run 12 (AOT): interface probes fail with duplicate interface/promise registration; `can as` probes pass; backends compared, no difference found there.
+- v52: run 11 all conv probes pass, regressions OK; v1 closed; syntax guide updated; AOT not probed.
+- v51: run 11: j-series bugs 4.1-4.3 no longer reproduce; regressions pending.
 - v50: compacted (history removed).
 - v49: run 10: j03f, j03g FAIL; let-only hypothesis refuted; stamping-of-identifier hypothesis.
 - v48: run 9: j01c confirms `return nullptr;`; j03 is not a `safe` problem.

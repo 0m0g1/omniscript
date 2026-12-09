@@ -1,0 +1,13 @@
+﻿PROBE  : i07_two_args
+TITLE  : i07 - two converted arguments and one plain
+MODE   : aot
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.08
+
+----- stdout -----
+AOT Compilation completed.
+OK 53
+
+----- stderr -----
+

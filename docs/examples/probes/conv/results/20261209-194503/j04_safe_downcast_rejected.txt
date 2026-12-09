@@ -1,0 +1,46 @@
+﻿PROBE  : j04_safe_downcast_rejected
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.08
+DIAGNOSTICS:
+L14 type error: Casting to '* Circle' is not allowed inside `safe`
+L15 type error: Variable 'c' is used before it is declared (it is declared later, at line 18)
+L15 semantic error: Failed to evaluate base expression for member access
+L15 runtime error: Failed to evaluate return value expression
+
+----- stdout -----
+type error: Casting to '* Circle' is not allowed inside `safe`
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04_safe_downcast_rejected.os:14:13-24
+  13 | safe function down(s: Shape*) => i64 {
+  14 |     let c = s as Circle*;
+     |             ^^^^^^^^^^^
+  15 |     return c.r;
+help: To resolve this:
+1. Use a typed pointer or a generic instead of a cast
+2. Or move this cast out of the safe block or function
+type error: Variable 'c' is used before it is declared (it is declared later, at line 18)
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04_safe_downcast_rejected.os:15:12-13
+  14 |     let c = s as Circle*;
+  15 |     return c.r;
+     |            ^
+  16 | }
+help: To resolve this:
+1. Declare 'c' first (move the declaration from line 18 above this use)
+2. Variables must be declared before they are used
+semantic error: Failed to evaluate base expression for member access
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04_safe_downcast_rejected.os:15:12-15
+  14 |     let c = s as Circle*;
+  15 |     return c.r;
+     |            ^^^
+  16 | }
+runtime error: Failed to evaluate return value expression
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\j04_safe_downcast_rejected.os:15:12-15
+  14 |     let c = s as Circle*;
+  15 |     return c.r;
+     |            ^^^
+  16 | }
+
+----- stderr -----
+

@@ -1,0 +1,13 @@
+﻿PROBE  : j03d_nonsafe_upcast
+TITLE  : 
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+16
+16
+
+----- stderr -----
+

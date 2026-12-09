@@ -1,0 +1,13 @@
+﻿PROBE  : e03_generic_hook
+TITLE  : e03 - generic type with a hook
+MODE   : aot
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.07
+
+----- stdout -----
+AOT Compilation completed.
+OK
+
+----- stderr -----
+

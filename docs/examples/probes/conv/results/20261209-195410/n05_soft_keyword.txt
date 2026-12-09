@@ -1,0 +1,12 @@
+﻿PROBE  : n05_soft_keyword
+TITLE  : n05 - `interface` stays an ordinary name elsewhere
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.25
+
+----- stdout -----
+OK
+
+----- stderr -----
+

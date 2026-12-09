@@ -1,0 +1,50 @@
+﻿PROBE  : f02_two_types_one_interface
+TITLE  : f02 - two types behind one interface, free-form `T can I;` for the struct
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.07
+FAILED : expected exit 0, got 1; stdout lacks: 12
+DIAGNOSTICS:
+L17 type error: Object type 'Sq' was not found in the scope
+L21 semantic error: Method 'Shape.area' not found in scope
+L22 semantic error: Method 'Shape.area' not found in scope
+L? semantic error: Type 'Rect' promises interface 'Shape' more than once
+L? runtime error: Cannot get reference to: 'a'
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f02_two_types_one_interface.os:10:1-7
+   9 | 
+  10 | struct Sq { s: i64; area() => i64 { return this.s * this.s; } }
+     | ^^^^^^
+  11 | Sq can Shape;
+type error: Object type 'Sq' was not found in the scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f02_two_types_one_interface.os:17:17-28
+  16 | function main() => int {
+  17 |     let a: Sq = Sq { s: 4 };
+     |                 ^^^^^^^^^^^
+  18 |     let b: Rect = Rect { w: 3, h: 4 };
+help: To resolve this:
+1. Verify type 'Sq' is defined in scope 'main'
+2. Check for correct namespace imports
+3. Ensure type is declared before use
+semantic error: Method 'Shape.area' not found in scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f02_two_types_one_interface.os:21:21-28
+  20 |     let q: Shape* = (&b) as Shape*;
+  21 |     Console.println(p.area());
+     |                     ^^^^^^^
+  22 |     Console.println(q.area());
+semantic error: Method 'Shape.area' not found in scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\f02_two_types_one_interface.os:22:21-28
+  21 |     Console.println(p.area());
+  22 |     Console.println(q.area());
+     |                     ^^^^^^^
+  23 |     return 0;
+semantic error: Type 'Rect' promises interface 'Shape' more than once
+help: To resolve this:
+1. Keep a single `can Shape` for 'Rect'
+runtime error: Cannot get reference to: 'a'
+
+----- stderr -----
+

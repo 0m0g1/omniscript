@@ -1,0 +1,20 @@
+﻿PROBE  : h03b_return_explicit_as
+TITLE  : h03b - `return (c) as Shape*;` (explicit as, no implicit conversion)
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.45
+FAILED : expected exit 0, got 1; stdout lacks: 48
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h03b_return_explicit_as.os:9:1-6
+   8 | 
+   9 | class Circle can Shape {
+     | ^^^^^
+  10 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

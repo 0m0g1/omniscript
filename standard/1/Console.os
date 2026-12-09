@@ -1,6 +1,6 @@
 // standard/1/Console.os
 
-//! Printing to the terminal and reading a line from it.
+//! Printing to the terminal and reading from it.
 //!
 //! Output goes to stdout (`print`, `println`, `log`, `info`) or stderr (`warn`, `error`).
 //! Every function also has a `String` version (`printString`, `printlnString`, ...)
@@ -9,19 +9,52 @@
 //! All text goes through `c/sink.os`, which the platform overlay replaces: on desktop it
 //! writes to stdout/stderr, on Android it writes lines to logcat (`adb logcat -s omniscript`).
 //!
-//! ```
-//! import "std/Console";
+//! ## Printing
 //!
-//! Console.println("hello");
-//! Console.warn("disk is almost full");
-//!
-//! let name = Console.input("name? ");   // prints the prompt, reads one line
-//! Console.println(name.cstr());
-//! name.free();
 //! ```
+//! module Console = import "standard/1/Console.os";
+//!
+//! Console.println("hello");           // text
+//! Console.println(42);                // any integer type
+//! Console.println(3.5);               // numbers print with up to 10 digits: 3.5, 0.3333333333
+//! Console.println(2.0 / 3.0, 2);      // exactly 2 decimals: 0.67
+//! Console.println('A');               // a single char prints as a letter, not as 65
+//! Console.println(true);              // true
+//! Console.println();                  // empty line
+//! ```
+//!
+//! ## Reading typed input (no parsing, no error handling needed)
+//!
+//! The `read...` functions print the prompt, wait for a line, and keep asking until the
+//! user types something valid. If the input ends (Ctrl+Z / Ctrl+D, or piped input runs out)
+//! they stop asking and return 0 (`readChar` returns a 0 char, `readYesNo` returns false).
+//!
+//! ```
+//! let age: int    = Console.readInt("Age: ");
+//! let pick: int   = Console.readInt("Choose 1-4: ", 1, 4);   // only accepts 1..4
+//! let big: i64    = Console.readLong("Population: ");
+//! let price: f64  = Console.readDouble("Price: ");
+//! let op: char    = Console.readChar("Operator: ");          // first non-space character
+//! let more: bool  = Console.readYesNo("Again? (y/n) ");      // y, yes, n, no in any case
+//! Console.pause();                                           // "Press Enter to continue..."
+//! ```
+//!
+//! ## Reading text
+//!
+//! ```
+//! let name = Console.input("Name: ");     // prints the prompt, reads one line
+//! Console.println(name.cstr());           // (or Console.println(&name))
+//! // freed automatically at the end of the scope; name.free() is optional
+//!
+//! let line = Console.readLine();          // no prompt
+//! ```
+//!
+//! When you need full control (for example to tell "typed 0" from "not a number"), read a
+//! line yourself and parse it: `Console.input("n? ", &s); s.trim(); if (s.parseInt(&v)) { ... }`.
 //!
 //! Formatted output: variadic forwarding is not possible yet. Build the text with
-//! `String.append` / `appendInt` and print it with `printlnString`.
+//! a backtick template (`` `x = ${x}` ``, copy it if you keep it), `String.append` / `appendInt`,
+//! and print it with `printlnString`.
 
 // ASSUMPTION: `Str.String` is how a type from an imported module is named.
 
@@ -30,6 +63,10 @@ module C = import "standard/1/c/console.os";
 module Sink = import "standard/1/c/sink.os";
 
 extern "C" fn snprintf(buf: char*, size: u64, fmt: char*, ...) => int;
+
+// Bounds of `int` (i32), used by `readInt`.
+const MAX_INT: i64 = 2147483647;
+const MIN_INT: i64 = -2147483647 - 1;
 
 let colorSet: bool = false;
 let useColor: bool = true;
@@ -62,6 +99,9 @@ function print(s: char*) => void { Sink.sinkWrite(0, s); }
 /// ```
 function println(s: char*) => void { Sink.sinkWrite(0, s); Sink.sinkWrite(0, "\n"); }
 
+/// Prints an empty line.
+function println() => void { Sink.sinkWrite(0, "\n"); }
+
 /// Prints an integer followed by a newline.
 function println(v: i64) => void {
     let s: Str.String;
@@ -71,10 +111,19 @@ function println(v: i64) => void {
 }
 
 /// Prints a floating-point number followed by a newline.
+/// Up to 10 significant digits, no trailing zeros: `3`, `2.5`, `0.3333333333`, `1234567`.
 function println(v: f64) => void {
     let b: char[64];
-    snprintf(b, 64, "%g", v);
+    snprintf(b, 64, "%.10g", v);
     println(b);
+}
+
+/// Prints a floating-point number with exactly `decimals` digits after the point
+/// (0 to 30), followed by a newline: `println(2.0 / 3.0, 2)` prints `0.67`.
+function println(v: f64, decimals: int) => void {
+    let s: Str.String;
+    s.appendDouble(v, decimals);
+    printlnString(&s);
 }
 
 /// Prints `true` or `false` followed by a newline.
@@ -84,6 +133,22 @@ function println(v: bool) => void {
 
 /// Prints a `String` followed by a newline.
 function println(v: Str.String*) => void { printlnString(v); }
+
+/// 32-bit and unsigned integers, so `Console.println(someInt)` needs no cast.
+function println(v: i32) => void { println(v as i64); }
+function println(v: u32) => void { println(v as i64); }
+function println(v: u64) => void { println(v as i64); }
+
+/// 32-bit float.
+function println(v: f32) => void { println(v as f64); }
+
+/// Prints one character followed by a newline. `println('A')` prints `A`, not `65`.
+function println(c: char) => void {
+    let b: char[2];
+    b[0] = c;
+    b[1] = 0 as char;
+    println(b);
+}
 
 // ---- print (no newline) for non-string values ----
 
@@ -95,11 +160,19 @@ function print(v: i64) => void {
     s.free();
 }
 
-/// Prints a floating-point number without a trailing newline.
+/// Prints a floating-point number without a trailing newline (up to 10 significant digits).
 function print(v: f64) => void {
     let b: char[64];
-    snprintf(b, 64, "%g", v);
+    snprintf(b, 64, "%.10g", v);
     print(b);
+}
+
+/// Prints a floating-point number with exactly `decimals` digits after the point
+/// (0 to 30), without a trailing newline.
+function print(v: f64, decimals: int) => void {
+    let s: Str.String;
+    s.appendDouble(v, decimals);
+    printString(&s);
 }
 
 /// Prints `true` or `false` without a trailing newline.
@@ -117,6 +190,14 @@ function print(v: u64) => void { print(v as i64); }
 
 /// 32-bit float.
 function print(v: f32) => void { print(v as f64); }
+
+/// Prints one character without a trailing newline. `print('A')` prints `A`, not `65`.
+function print(c: char) => void {
+    let b: char[2];
+    b[0] = c;
+    b[1] = 0 as char;
+    print(b);
+}
 
 function log(v: i64) => void { println(v); }
 function log(v: f64) => void { println(v); }
@@ -208,6 +289,14 @@ function readLine(out: Str.String*) => bool {
     return true;
 }
 
+/// Reads one line (no prompt) and returns it as a new `String`. At end of file the result is
+/// empty. The `String` frees itself at the end of its scope.
+function readLine() => Str.String {
+    let s: Str.String;
+    readLine(&s);
+    return s;
+}
+
 /// Prints `prompt`, flushes stdout so the prompt is visible before the program waits,
 /// then reads one line into `out` exactly as `readLine` does.
 /// Returns `false` at end of file with nothing read; use this form when you must tell
@@ -242,6 +331,129 @@ function input(prompt: char*) => Str.String {
 
 /// Like `input`, but the prompt is a `String`.
 function inputString(prompt: Str.String*, out: Str.String*) => bool { return input(prompt.cstr(), out); }
+
+// ---- typed input for beginners ----
+// Each of these prints the prompt, reads a line, and asks again until the line is valid.
+// Spaces around the answer are ignored. At end of input they stop asking and return 0.
+
+/// Asks for a whole number between `lo` and `hi` (both included) and returns it.
+/// Keeps asking until the answer is a whole number in that range.
+/// At end of input it returns 0 when 0 is in range, otherwise `lo`.
+///
+/// ```
+/// let choice = Console.readInt("Choose 1-4: ", 1, 4);
+/// ```
+function readInt(prompt: char*, lo: int, hi: int) => int {
+    let line: Str.String;
+    while (true) {
+        if (!input(prompt, &line)) {
+            if (lo <= 0 && hi >= 0) return 0;
+            return lo;
+        }
+        line.trim();
+        let v: i64 = 0;
+        if (!line.parseInt(&v)) {
+            println("That is not a whole number. Please try again.");
+        } else if (v < lo || v > hi) {
+            let msg: char* = `Please enter a number from ${lo} to ${hi}.`;
+            println(msg);
+        } else {
+            return v as int;
+        }
+    }
+    return 0;
+}
+
+/// Asks for a whole number that fits in an `int` and returns it.
+/// Keeps asking until the answer is valid; returns 0 at end of input.
+///
+/// ```
+/// let age: int = Console.readInt("Age: ");
+/// ```
+function readInt(prompt: char*) => int {
+    return readInt(prompt, MIN_INT as int, MAX_INT as int);
+}
+
+/// Like `readInt(prompt)` with no prompt text.
+function readInt() => int { return readInt(""); }
+
+/// Asks for a whole number as a 64-bit `i64`. Keeps asking until valid; returns 0 at end of input.
+function readLong(prompt: char*) => i64 {
+    let line: Str.String;
+    while (true) {
+        if (!input(prompt, &line)) return 0;
+        line.trim();
+        let v: i64 = 0;
+        if (line.parseInt(&v)) return v;
+        println("That is not a whole number. Please try again.");
+    }
+    return 0;
+}
+
+/// Like `readLong(prompt)` with no prompt text.
+function readLong() => i64 { return readLong(""); }
+
+/// Asks for a number (`3`, `-2.5`, `.5`, `1e3`) and returns it as an `f64`.
+/// Keeps asking until valid; returns 0 at end of input.
+///
+/// ```
+/// let price: f64 = Console.readDouble("Price: ");
+/// ```
+function readDouble(prompt: char*) => f64 {
+    let line: Str.String;
+    while (true) {
+        if (!input(prompt, &line)) return 0.0;
+        line.trim();
+        let v: f64 = 0.0;
+        if (line.parseDouble(&v)) return v;
+        println("That is not a number. Please try again.");
+    }
+    return 0.0;
+}
+
+/// Like `readDouble(prompt)` with no prompt text.
+function readDouble() => f64 { return readDouble(""); }
+
+/// Asks for a line and returns its first non-space character (handy for menu keys and
+/// calculator operators). Keeps asking while the line is blank; returns a 0 char at end of input.
+function readChar(prompt: char*) => char {
+    let line: Str.String;
+    while (true) {
+        if (!input(prompt, &line)) return 0 as char;
+        line.trim();
+        if (!line.isEmpty()) return line[0];
+        println("Please type something.");
+    }
+    return 0 as char;
+}
+
+/// Like `readChar(prompt)` with no prompt text.
+function readChar() => char { return readChar(""); }
+
+/// Asks a yes/no question. Accepts `y`, `yes`, `n`, `no` in any letter case and keeps
+/// asking otherwise. Returns `true` for yes. At end of input it returns `false`.
+///
+/// ```
+/// if (Console.readYesNo("Play again? (y/n) ")) { }
+/// ```
+function readYesNo(prompt: char*) => bool {
+    let line: Str.String;
+    while (true) {
+        if (!input(prompt, &line)) return false;
+        line.trim();
+        if (line.equalsIgnoreCase("y") || line.equalsIgnoreCase("yes")) return true;
+        if (line.equalsIgnoreCase("n") || line.equalsIgnoreCase("no")) return false;
+        println("Please answer y or n.");
+    }
+    return false;
+}
+
+/// Prints `Press Enter to continue...` and waits for Enter. Useful at the end of a program
+/// that is started by double-clicking, so the window does not close at once.
+function pause() => void {
+    let line: Str.String;
+    input("Press Enter to continue...", &line);
+}
 
 /// Clears the terminal and moves the cursor to the top-left corner.
 /// Uses ANSI escape codes, so Windows 10 or later needs virtual terminal mode enabled.

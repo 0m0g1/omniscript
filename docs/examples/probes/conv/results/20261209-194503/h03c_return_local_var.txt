@@ -1,0 +1,12 @@
+﻿PROBE  : h03c_return_local_var
+TITLE  : h03c - `let t: Shape* = c as Shape*; return t;`
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.06
+
+----- stdout -----
+48
+
+----- stderr -----
+

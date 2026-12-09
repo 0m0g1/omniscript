@@ -1,0 +1,13 @@
+﻿PROBE  : e04_imported_type
+TITLE  : e04 - hook on a type from an imported module
+MODE   : aot
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.08
+
+----- stdout -----
+AOT Compilation completed.
+OK
+
+----- stderr -----
+

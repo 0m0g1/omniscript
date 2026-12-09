@@ -1,0 +1,13 @@
+﻿PROBE  : f02_two_types_one_interface
+TITLE  : f02 - two types behind one interface, free-form `T can I;` for the struct
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+16
+12
+
+----- stderr -----
+

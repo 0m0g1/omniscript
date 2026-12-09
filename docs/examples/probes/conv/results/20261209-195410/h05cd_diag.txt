@@ -1,0 +1,27 @@
+﻿PROBE  : h05cd_diag
+TITLE  : h05cd - h05c plus a deliberate error
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.09
+DIAGNOSTICS:
+L26 type error: Type mismatch for variable 'q'
+
+----- stdout -----
+type error: Type mismatch for variable 'q'
+Expected: '* Shape'
+Got: '* Plain'
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h05cd_diag.os:26:5-22
+  25 |     let p: Plain = Plain { r: 1 };
+  26 |     let q: Shape* = &p;
+     |     ^^^^^^^^^^^^^^^^^
+  27 | }
+help: To resolve this:
+1. Check type requirements
+2. Available conversions:
+ - Explicit cast: `(%s)value`
+ - Conversion method: `value.to_%s()`
+Not executing: 1 error(s) reported during IR generation
+
+----- stderr -----
+

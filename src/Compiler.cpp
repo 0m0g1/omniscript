@@ -1,3 +1,4 @@
+// Compiler.cpp (replaces the repo's Compiler.cpp; change: do not re-parse sources the engine already parsed)
 #include <omniscript/Compiler.h>
 #include <omniscript/Engine.h>
 #include <omniscript/EngineConfigs.h>
@@ -84,8 +85,20 @@ Compiler::compile(const std::vector<std::shared_ptr<Statement>>& statements,
     parseTimer.emplace(lastStats_.parseTime);
 
     std::vector<std::shared_ptr<Statement>> parsedStatements = statements;
-    if (!config.sourcePaths.empty()) {
+
+    // Engine::run() parses EVERY entry of config.sourcePaths (all modes) and passes the result in `statements`.
+    // Parsing them again here, in the same process, re-fills the parser's process-wide registries
+    // (interfaceRegistry, typeInterfaces in ParseObjects.cpp): "Interface 'X' is already declared" and
+    // "promises interface 'X' more than once". JIT never came through here, so only AOT/hybrid builds failed.
+    // Re-parse only when the caller handed in no statements.
+    const bool alreadyParsed = !statements.empty();
+    if (alreadyParsed) {
+        DEBUG_LOG("Compiler: using the statements already parsed by the engine; not re-parsing sourcePaths");
+    }
+
+    if (!config.sourcePaths.empty() && !alreadyParsed) {
         parsedStatements.clear();
+        resetInterfaceRegistries();   // the earlier parse (if any) is being discarded, so its registrations go too
         for (const auto& source : config.sourcePaths) {
             Config tempConfig;
             tempConfig.filePath = source;

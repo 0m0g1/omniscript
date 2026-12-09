@@ -1,0 +1,13 @@
+﻿PROBE  : n05_soft_keyword
+TITLE  : n05 - `interface` stays an ordinary name elsewhere
+MODE   : aot
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.09
+
+----- stdout -----
+AOT Compilation completed.
+OK
+
+----- stderr -----
+

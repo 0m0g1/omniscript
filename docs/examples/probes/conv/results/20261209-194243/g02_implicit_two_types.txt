@@ -1,0 +1,43 @@
+﻿PROBE  : g02_implicit_two_types
+TITLE  : g02 - implicit upcast with a struct and a class, same function
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.08
+FAILED : expected exit 0, got 1; stdout lacks: 16; stdout lacks: 27
+DIAGNOSTICS:
+L19 semantic error: Method 'Shape.area' not found in scope
+L23 type error: Object type 'Sq' was not found in the scope
+L? semantic error: Type 'Circle' promises interface 'Shape' more than once
+L? runtime error: Cannot get reference to: 'a'
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\g02_implicit_two_types.os:10:1-7
+   9 | 
+  10 | struct Sq { s: i64; area() => i64 { return this.s * this.s; } }
+     | ^^^^^^
+  11 | Sq can Shape;
+semantic error: Method 'Shape.area' not found in scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\g02_implicit_two_types.os:19:21-28
+  18 | function show(s: Shape*) => void {
+  19 |     Console.println(s.area());
+     |                     ^^^^^^^
+  20 | }
+type error: Object type 'Sq' was not found in the scope
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\g02_implicit_two_types.os:23:17-28
+  22 | function main() => int {
+  23 |     let a: Sq = Sq { s: 4 };
+     |                 ^^^^^^^^^^^
+  24 |     let c: Circle = Circle { r: 3 };
+help: To resolve this:
+1. Verify type 'Sq' is defined in scope 'main'
+2. Check for correct namespace imports
+3. Ensure type is declared before use
+semantic error: Type 'Circle' promises interface 'Shape' more than once
+help: To resolve this:
+1. Keep a single `can Shape` for 'Circle'
+runtime error: Cannot get reference to: 'a'
+
+----- stderr -----
+

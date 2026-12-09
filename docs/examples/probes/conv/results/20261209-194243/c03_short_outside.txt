@@ -1,0 +1,13 @@
+﻿PROBE  : c03_short_outside
+TITLE  : c03 - short form outside the struct
+MODE   : aot
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.07
+
+----- stdout -----
+AOT Compilation completed.
+OK 42
+
+----- stderr -----
+

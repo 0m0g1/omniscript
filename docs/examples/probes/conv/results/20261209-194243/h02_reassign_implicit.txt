@@ -1,0 +1,20 @@
+﻿PROBE  : h02_reassign_implicit
+TITLE  : h02 - `s = &b;` reassigns an interface pointer without `as`
+MODE   : aot
+STATUS : FAIL BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.45
+FAILED : expected exit 0, got 1; stdout lacks: 27; stdout lacks: 12
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\h02_reassign_implicit.os:10:1-6
+   9 | 
+  10 | class Circle can Shape {
+     | ^^^^^
+  11 |     public r: i64;
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+

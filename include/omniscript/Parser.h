@@ -234,6 +234,10 @@ struct InterfaceInfo {
 };
 std::map<std::string, InterfaceInfo>& interfaceRegistry();                      // interface name -> signatures
 std::map<std::string, std::vector<std::string>>& typeInterfaces();              // type name -> interfaces it promises
+// Clears the interface registries (interfaceRegistry, typeInterfaces, interfaceSlotImpl). They are process-wide, so a
+// second parse in the same process (AOT re-parse, --watch, tools) otherwise reports "already declared" and doubled promises.
+// Call once before parsing a new program, never between the files of one program.
+void resetInterfaceRegistries();
 
 // Parses `source` silently (no diagnostics printed or logged) and returns the statement ranges.
 // Returns false if the text did not parse cleanly; `out` is then empty and must not be trusted.

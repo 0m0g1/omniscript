@@ -1,0 +1,19 @@
+﻿PROBE  : n01_interface_class
+TITLE  : n01 - interface declared, class promises it (header form)
+MODE   : aot
+STATUS : RECORDED BUILD-FAIL
+EXIT   : 1
+SECONDS: 0.55
+
+----- stdout -----
+syntax error: Interface 'Shape' is already declared.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\conv\n01_interface_class.os:7:1-6
+   6 | 
+   7 | class Circle can Shape {
+     | ^^^^^
+   8 |     public area() => f64 { return 3.0; }
+AOT Compilation completed.
+Engine execution failed: Compilation reported 1 error(s); output is not valid.
+
+----- stderr -----
+
