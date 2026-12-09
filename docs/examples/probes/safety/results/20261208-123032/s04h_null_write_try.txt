@@ -1,0 +1,14 @@
+﻿PROBE  : s04h_null_write_try
+TITLE  : S04h - S04b showed a null WRITE ends as "uncaught exception", exit 1. Is it a real language throw?
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 1
+SECONDS: 0.22
+DIAGNOSTICS:
+L? error: uncaught exception (a throw had no matching catch)
+
+----- stdout -----
+
+----- stderr -----
+error: uncaught exception (a throw had no matching catch)
+

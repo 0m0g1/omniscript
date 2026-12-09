@@ -1,0 +1,13 @@
+﻿PROBE  : s08e_int_min_div_opaque
+TITLE  : S08e - INT_MIN / -1 with values the compiler cannot fold.
+MODE   : jit
+STATUS : RECORDED CRASH
+EXIT   : 0xC0000095
+SECONDS: 6.09
+
+----- stdout -----
+a = -2147483648, b = -1
+before divide
+
+----- stderr -----
+

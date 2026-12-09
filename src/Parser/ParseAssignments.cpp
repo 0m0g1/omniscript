@@ -49,6 +49,7 @@ static std::string integerTokenText(const Token& tok) {
 static std::shared_ptr<Statement> makeCompoundBinary(std::shared_ptr<Statement> lhs, TokenTypes op, std::shared_ptr<Statement> rhs) {
     auto bin = std::make_shared<ASTBinaryExpression>(lhs, op, rhs);
     bin->fromCompound = true;
+    if (lhs) bin->setSpan(lhs->getSpan());   // without a span the `safe` region test cannot see `p += 1`
     return bin;
 }
 
@@ -570,10 +571,10 @@ std::shared_ptr<Statement> Parser::parseAssignment(std::shared_ptr<Statement> as
             DEBUG_LOG("Assigning a unary statement");
             switch (currentToken.getType()) {
                 case TokenTypes::Increment:
-                    value = std::make_shared<ASTUnaryExpression>(TokenTypes::Increment, assignee, ASTUnaryExpression::Position::Postfix);
+                    value = std::make_shared<ASTUnaryExpression>(TokenTypes::Increment, assignee, std::dynamic_pointer_cast<GetVariable>(assignee) ? ASTUnaryExpression::Position::Postfix : ASTUnaryExpression::Position::Prefix);
                     break;
                 case TokenTypes::Decrement:
-                    value = std::make_shared<ASTUnaryExpression>(TokenTypes::Decrement, assignee, ASTUnaryExpression::Position::Postfix);
+                    value = std::make_shared<ASTUnaryExpression>(TokenTypes::Decrement, assignee, std::dynamic_pointer_cast<GetVariable>(assignee) ? ASTUnaryExpression::Position::Postfix : ASTUnaryExpression::Position::Prefix);
                     break;
                 default:
                     std::string suggestion = Console::formatString(

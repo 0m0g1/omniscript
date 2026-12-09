@@ -1,0 +1,13 @@
+﻿PROBE  : s04g_optional_empty_value
+TITLE  : S04g - `.value` on an EMPTY optional passed as a parameter.
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+before
+g(null) = 0
+
+----- stderr -----
+

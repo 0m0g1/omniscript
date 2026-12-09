@@ -1,0 +1,12 @@
+﻿PROBE  : s04d_null_method_call
+TITLE  : S04d - call a method that reads this.x through a nullptr object pointer.
+MODE   : jit
+STATUS : RECORDED CRASH
+EXIT   : 0xC0000005 ACCESS_VIOLATION
+SECONDS: 5.83
+
+----- stdout -----
+before call
+
+----- stderr -----
+

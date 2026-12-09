@@ -1,0 +1,14 @@
+﻿PROBE  : s08g_float_to_int_opaque
+TITLE  : S08g - double to int for out-of-range and NaN values, not foldable (S08c gave 1 = folded).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.25
+
+----- stdout -----
+1e19 as int = -2147483648
+-1e19 as int = -2147483648
+NaN as int = -2147483648
+
+----- stderr -----
+

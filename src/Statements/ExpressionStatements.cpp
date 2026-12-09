@@ -1,5 +1,6 @@
 // src/Statements/ExpressionStatements.cpp
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/SafeRegions.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
@@ -15,6 +16,7 @@
 #include <omniscript/Expressions/VariableAccessExpression.h>
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Expressions/AccessExpressions.h>
+#include <omniscript/SafeConstant.h>
 
 namespace Omniscript {
 
@@ -62,6 +64,14 @@ bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, co
         if (scope->get(method) || !scope->getOverloads(method).empty()) return true;
     }
     return false;
+}
+
+// `can as T` hook: stored as the method 'Type.operatoras:<T>' (no spaces, so it is a safe symbol name).
+// Parser (ParseObjects.cpp) and ASTCast::express (LiteralStatements.cpp) both build the name with this function.
+std::string castHookSuffix(const std::shared_ptr<Type>& target) {
+    std::string s = target ? target->toString() : std::string();
+    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
+    return "as:" + s;
 }
 
 std::shared_ptr<Expression> ASTTernaryExpression::express(SymbolTableType scope) {
@@ -293,6 +303,35 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
             spanOf(right)
         );
         return left->express(scope);
+    }
+
+    // `safe`: constant undefined behaviour is an error.
+    if (SafeRegions::contains(getSpan())) {
+        const TokenTypes t = op.getType();
+        const int width = fixedIntWidth(leftType);
+        int64_t rhs = 0, lhs = 0;
+        if (safeConstant(right, rhs)) {
+            std::string problem;
+            std::string help;
+            const bool isDivision = t == TokenTypes::Divide || t == TokenTypes::Modulo;
+            if (isDivision && rhs == 0 && leftType && leftType->isInteger()) {
+                problem = "Division or modulo by constant zero";
+                help = "To resolve this:\n1. Use a non-zero divisor";
+            } else if ((t == TokenTypes::ShiftLeft || t == TokenTypes::ShiftRight) && width &&
+                       (rhs < 0 || rhs >= width)) {
+                problem = "Shift count " + std::to_string(rhs) + " is out of range for a " +
+                          std::to_string(width) + "-bit integer";
+                help = "To resolve this:\n1. Use a shift count between 0 and " + std::to_string(width - 1);
+            } else if (isDivision && rhs == -1 && (width == 32 || width == 64) && safeConstant(left, lhs) &&
+                       lhs == (width == 32 ? static_cast<int64_t>(INT32_MIN) : INT64_MIN)) {
+                problem = "Minimum integer divided by -1 overflows";
+                help = "To resolve this:\n1. Change the dividend or the divisor";
+            }
+            if (!problem.empty()) {
+                console.reportError(Console::TYPE_ERROR, problem, help, getSpan());
+                return nullptr;
+            }
+        }
     }
 
     std::shared_ptr<Expression> leftResult;
@@ -956,7 +995,9 @@ std::shared_ptr<Expression> ASTUnaryExpression::tryOperator(SymbolTableType scop
 }
 
 std::shared_ptr<Expression> ASTUnaryExpression::express(SymbolTableType scope) {
-    setSpan(getSpan());
+    // The parser does not stamp a span on unary nodes; borrow the operand's so diagnostics (and the `safe`
+    // region test) have a position.
+    if (!getSpan().hasPosition() && operand) setSpan(operand->getSpan());
     if (operand) {
         DEBUG_LOG("Creating a unary expression " + operand->toString());
     } else {

@@ -226,7 +226,7 @@ private:
     );
 
     std::shared_ptr<Expression> handleMemberAccessCall(
-        std::shared_ptr<MemberAccess> memberAccess,
+        std::shared_ptr<Statement> memberAccess,   // the receiver: a member access, or `this` for a bare method call
         SymbolTableType scope
     );
 

@@ -1,0 +1,13 @@
+﻿PROBE  : s04j_null_write_opaque
+TITLE  : S04j - null WRITE where the compiler cannot prove the pointer is null.
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+before write
+after write
+
+----- stderr -----
+

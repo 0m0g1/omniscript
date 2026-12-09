@@ -1,0 +1,13 @@
+﻿PROBE  : s04a_null_deref_read
+TITLE  : S04a - read a field through a nullptr struct pointer.
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+before deref
+p.x = 0
+
+----- stderr -----
+

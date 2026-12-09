@@ -1,11 +1,11 @@
 <!-- OMNISCRIPT_SYNTAX_GUIDE.md -->
 # OmniScript syntax guide (v0, compact; syntax frozen, compiler in beta)
 
-Status (2026-12-07): compiler patches 1-23 verified (patch 23 / BUG-011 by probe). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected; re-run it after the class work (§7); it was 47 of 47 before that work started. Everything here needs an engine rebuilt with the latest patches.
+Status (2026-12-08): compiler patches 1-23 verified; everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected, before the class work (§7); re-run it.
 
-**This file holds only what is verified or stated by the author.** Anything unverified lives in `OMNISCRIPT_OPEN_PROBES.md` under a `P<n>` id; this guide points to it where it matters. Do not depend on a `P<n>` item until its probe has a recorded result.
+**This file holds only what is verified or stated by the author.** Anything unverified lives in `OMNISCRIPT_OPEN_PROBES.md` under a `P<n>` id; this guide points to it where it matters. Do not depend on a `P<n>` item until its probe has a recorded result. Safety work in progress (plan, open decisions, next steps) lives in `OMNISCRIPT_SAFETY_CONTEXT.txt`, which points back to this guide for verified behaviour; probe ids `sNN` (e.g. `S04g`, `s15b`) are safety probes recorded there.
 
-Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built: inheritance, constructor/destructor chaining, upcasts, access modifiers, virtual dispatch, `static` members and generic classes [test, P25]; the remaining gaps are listed in §7.
+Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built [test, P25]. Interfaces and `can as` are approved additions, not built yet (§7) [author].
 
 ## 0. What OmniScript is
 
@@ -16,8 +16,6 @@ One language, one toolchain, from a script to bare metal:
 - **Bare metal**: freestanding UEFI apps, inline `asm`, `interrupt`/`naked` functions, `packed`, `align`, `volatile` (§14).
 - **Single language**: tools, tests, build steps and helper scripts are plain `.os` files run by the JIT. No `.py`, `.ps1` or Makefile layer.
 - **Speed** [author; Nov 2026 run, i7-1165G7, Windows 10]: geomean slowdown vs C is 1.20x (AOT) and 1.21x (JIT); Rust is 1.21x in the same run. Treat OmniScript as comparable to Rust on this suite, not faster. Beats Rust on nbody and spectral; sieve and fannkuch are faster than C. `trees` is slower than the GC languages (malloc/free, expected). An earlier run also listed Go 1.28x, Java 1.16x, .NET 1.18x, Node 1.85x; its setup was not recorded (P1). Weak case: `fib` (call-heavy recursion) at about 2.2-2.45x C. Harness: `docs/examples/bench/`, run `run_bench.ps1` (§12). Do not quote these figures without the setup.
-- **Showcase** [author]: grep clone; a browser that renders the godotengine.org homepage and runs some JS and extensive CSS through the CSS-based UI library; emulators (GB, GBC, GBA, PS1, N64); a UEFI "OS" with mouse, GUI, terminal, text editor, file explorer and window management (kernel work in progress).
-  - Provenance: only the Game Boy core is reproduced and documented here (§15). The rest is author-reported (P22 covers recording how each project avoids unbuilt features).
 - Syntax is close to TypeScript with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
 
 Not production-stable: narrowing wraps with a warning (§4), classes are being finished (§7), and several gaps below are open. Windows is the primary tested platform.
@@ -29,6 +27,8 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Windows, drawing, GUI, terminal UI: `OMNISCRIPT_UI_CANVAS_GUIDE.md` (Canvas, Ui, TitleBar, TUI).
 - Wrapping a C library: §11 (header form first).
 - Targeting bare metal: §14.
+- Using or checking `safe` blocks: §18.
+- Interfaces and `can as` conversions (approved, not built): §7 and `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
 - Editor setup, formatting, debugging in VS Code: §17.
 - You are an AI: §1, §13, then the section for the task.
 
@@ -41,9 +41,11 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Unimplemented features give a compile error, never a silent skip. The author fixes the compiler, not the code: if valid-looking code fails, give a minimal repro and call it a compiler gap rather than contorting the code. When reporting a compiler bug, name the C++ source files the author should send. Workarounds here are temporary.
 - Tell the user how to run what you wrote (§2), including `--watch` for servers.
 - C libraries: import the C header with `extern "lib.h", "lib.dll" { }`. Hand-write `extern` declarations only when no header exists. Do not retype prototypes from documentation (§11).
+- `safe` blocks and functions exist but are only partly implemented (§18). Never tell the user that code inside `safe` is memory-safe; check the §18 lists before claiming a check exists.
+- Interfaces and `can as` are approved but NOT built (§7). Do not use them in code the user will run. When asked about them, say which parts the author approved and which are still open questions; do not present a draft spelling as final.
 - Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
 
-**Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[bug]` probe-confirmed compiler defect or silent footgun · `P<n>` unverified, see `OMNISCRIPT_OPEN_PROBES.md`.
+**Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[draft]` spelling sketched with the author, not final and not built · `[bug]` probe-confirmed compiler defect or silent footgun · `P<n>` unverified, see `OMNISCRIPT_OPEN_PROBES.md`.
 
 `[test]` means the behaviour was run and observed. If a claim is `[test]`, trust it over any doubt you have (on a build with patches 1-23).
 
@@ -89,11 +91,10 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - Use string paths. Dotted `import std.console;` means the literal path "std.console". `import "*.h"` alone silently becomes `include`; add `as` or a list to force an import.
 - Inside `module {}` bodies use `module X = import "..."` (plain `import` there: P5). Members may take `public`/`private`.
 - `M.COUNTER` reads and writes a global, and imported functions see the write [test]. `include` exposes globals/functions unqualified over the same shared globals.
-> **Nested functions capture enclosing locals by reference** [test] (§6). A capturing function may only be called, or passed to a `closure(T) => R` parameter or stored in a closure local; returning it or storing it elsewhere is a compile error.
 
 ## 4. Types
 
-> **Literal and narrowing conversions wrap, and warn** [test; BUG-004/005/007]. The value is truncated as in C; the compiler prints a warning with file, line and a caret. Do not rely on wrapping. Declare narrow types with in-range values and cast explicitly when narrowing. Whether the warning becomes an error is undecided [author].
+> **Literal and narrowing conversions wrap, and warn** [test; BUG-004/005/007]. The value is truncated as in C; the compiler prints a warning with file, line and a caret. Do not rely on wrapping. Declare narrow types with in-range values and cast explicitly when narrowing. Inside a `safe` region the covered cases are errors (§18); elsewhere they stay warnings (final policy outside `safe` undecided [author]).
 > - Out-of-range literals wrap: `i8` 200 gives -56, `u8` 300 gives 44, `i16` 40000 gives -25536, `u32` 5000000000 gives 705032704, `let x: i8 = 100 + 100` gives -56. Warning text [test]: `Integer literal 300 does not fit in 'UInt8' (range 0 to 255); it wraps to 44`. Confirmed to warn: `let x: u8 = 300` and `let c: i8 = 200`; other contexts (parameter, return, field, array element, ternary, hex, folded sum) wrap and are expected to warn (P6).
 > - Implicit narrowing of variables compiles, warns and truncates [test for `i64` to `i32`]: `Implicit narrowing of 'n' from 'Int64' to 'Int32' may lose data; write 'as Int32' if this is intended`. Also truncating: `double` to `float`, `u32` to `int`, float variable to `int` (3.7 gives 3), `int` 300 to `u8` gives 44 (warning text for these: P6).
 > - Only a float LITERAL into an `int` is an error (`The specified type is 'Int32' but value is a float`).
@@ -105,16 +106,19 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - Type suffixes in source order: `T*` `T**` `T&` `T?` `T[N]`. Postfix `T[N]` and prefix `[N]T` both work. `char*[4]` = array of 4 pointers; `char[4]*` = pointer to array; N>0. Parentheses work, also for globals: `let T: (fn(int) => int)[2];`. Depth caps: 10 ptr, 10 ref, 5 optional.
 - Fn pointer: `fn(int, char*) => void` (param names optional).
 - Generics: `List<i64>`, `Map<string, List<i64*>>`; `int`≡`i32` (`List<int>` is `List<i32>`). `unique_ptr/shared_ptr/weak_ptr` parse only.
-- `nullptr` is for any pointer/ref/fnptr; `null` only for `T?` (`let p: T* = null` is an error). `T?` has `.value`, `.valueOr(d)`, `== null`.
+- `nullptr` is for any pointer/ref/fnptr; `null` only for `T?` (`let p: T* = null` is an error). `T?` has `.value`, `.valueOr(d)`, `== null`. `.value` on an empty `T?` returns 0 silently [test, S04g]. **[gap, S04c]** `let o: int? = null;` types `o` as `Int32` (`Method '<null>.valueOr' not found`); an `int?` parameter or `let o: int? = 5;` works [test, S04e, S04f].
 - Implicit conversions: int to wider int, int to float, float to wider float, `char` as small int, `T[N]` to `T*`, `T` to `T?`. Narrowing is also accepted, with a warning (callout above).
 - Literals: `0xFF`, `"a\nb"`, `r"raw"`, `'&'`. Bare int is `int`, bare float is `double`. An int literal starts as `i8` and is retyped by context (`let x: i8 = 200` is -56; use `int`), while `let y = 200;` infers `int`. **Two untyped literals in one expression**: if either is outside the `int` range the expression is `i64` [test: `3217031168 + 512` prints 3217031680]. Safest form for a large constant: `const K: i64 = 3217031168;` then `K + 512` [test, no warning]; `let b: i64 = ...` and `let c: u32 = ...` also compile without warning [test].
 - Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate; `"n=" + 5` is a compile error. `"a" + "b"` concatenates literals and `==` compares contents [test]. `+` on non-literal strings is NOT concatenation [test]: use a backtick template or `Str.String`.
   - **[bug] footgun**: a backtick template writes into one of 8 rotating 512-byte buffers, so copy the result (into a `Str.String`) if you keep it past several more templates; an older result is silently overwritten.
   - A backtick string works inferred and as `char*` [test: `let t: char* = `n = ${n}`;` prints `n = 7`]. `let x: string = "Bo"` fails [test]; use `char*`.
 - Casts `x as T`, `sizeof(T)`. No heterogeneous arrays.
-- Globals: zero-initialised; initialisers widen (`let G: i64 = BASE + 4;`), may call functions, run in file order. Arrays are zero-initialised and out-of-bounds access is unguarded (no bounds check).
-- Pointer arithmetic: `p + n`, `p - n`, `n + p` scale by element size; `q - p` is an element count; `p[i]`, `*p`, `&B[3]` work.
+- Globals: zero-initialised; initialisers widen (`let G: i64 = BASE + 4;`), may call functions, run in file order. Arrays are zero-initialised and out-of-bounds access is unguarded (no bounds check): a constant index past the end compiles without a warning (an error inside `safe`, §18), and a variable or negative index silently reads stack contents [test, S03a-c]; a write past the end of a global array also compiles and runs silently [test, S03d]. `Str.String` indexing IS checked: an out-of-range index returns 0 [test, S03f]. `List<T>` indexing: P-pending. Locals are zero-initialised too [test, S02a].
+- Pointer arithmetic: `p + n`, `p - n`, `n + p` scale by element size; `q - p` is an element count; `p[i]`, `*p`, `&B[3]` work. `p++`, `p--`, `++p`, `--p` step by one element [test, s15f]. All pointer arithmetic is an error inside `safe` (§18).
+- **Null dereference is undefined** [test, S04]: a provably-null read folds to 0; an opaque-null read returned another object's value and an opaque-null write silently wrote elsewhere; a provably-null write ends with `uncaught exception`, exit 1, and cannot be caught; a method reading `this.x` on `nullptr` raises an access violation (0xC0000005, about 6 s on Windows). Nothing checks pointers for null yet.
+- **Pointers to locals can escape** [test, S10a-d]: `return &x`, a pointer to a local inside a returned struct, a pointer to a local stored through an out-parameter, and a returned local array (decayed to a pointer) all compile. Using such a pointer is undefined.
 - Integer semantics are C-like: `i32`/`u32` wrap; `as u8/i8/i16` truncate and sign-extend; `/` `%` truncate toward zero; `>>` is arithmetic on signed, logical on unsigned; `u32` vs `int` compares unsigned (`1 > -1` is false); `'0' + 5` = 53. Hex literals do not sign-extend against `i64`.
+- **Integer UB is neither trapped nor diagnosed** [test, S08]: overflow wraps (`INT_MAX + 1` is `INT_MIN`, `uint` 0 - 1 is 4294967295, `char` 127 + 1 is -128); division or modulo by an opaque zero traps in hardware (exit code 0xC0000094 on Windows, about 6 s, no message) and `INT_MIN / -1` traps (0xC0000095); the constants `10 / 0`, `10 % 0`, `INT_MIN / -1`, shift counts >= 32 and `1e20` or NaN to int fold silently to 1; a variable shift count follows x86 masking; a `double` outside the `int` range (or NaN) converts to `INT_MIN`. Inside `safe` the constant cases are meant to become errors (not built yet, §18).
 
 **Verified C-style rules**
 - Unsigned widening zero-extends everywhere (`let x: u8 = 200; let v: i64 = x;` is 200).
@@ -125,7 +129,7 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 ## 5. Statements and operators
 
 `let x: int = 5;` `let y = 5;` (inferred `int`). `const N: int = 5;`
-Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *= /= %= |= &= ^= <<= >>= ++ --` `&x` `p.field` `p[i]`. Ints are truthy (`if (n)`, `n && m`). Unary minus works.
+Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *= /= %= |= &= ^= <<= >>= ++ --` `&x` `p.field` `p[i]`. Ints are truthy (`if (n)`, `n && m`). Unary minus works. `x++`, `x--`, `++x`, `--x` work as statements and inside expressions: postfix yields the old value, prefix the new one [test, s15j-p]; `a[i]++` and `s.f++` store the new value. A statement `x++;` is lowered to an assignment. The `while (ptr)` and `for (; ptr;)` forms with a bare pointer as condition are not probed and look broken (invalid condition type / raw pointer passed to the branch); compare with `!= nullptr`.
 
 > **Differs from C:** there is no `->`; use `p.field` on pointers too.
 
@@ -134,7 +138,7 @@ Ops: `+ - * / %` `== != < <= > >=` `&& || !` `& | ^ << >> ~` `?:` `??` `+= -= *=
 > **Differs from C:** bitwise operators bind tighter than comparisons (as in Rust): `x & m == 0` is `(x & m) == 0`. Otherwise the same as C.
 
 Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while switch/case/default break continue return`. `return` inside loops works.
-- **`for-in`**: range loops are verified [test]: `for (i in a...b)` is inclusive, `for (i in a..<b)` exclusive; bounds may be expressions; empty ranges, nesting, `break` and `continue` work; `0..3` (two dots) is not valid. `for (x in collection)` over collections is supported [author, 2026-12-07]; accepted collection types and exact semantics are pending probe P24, so check the container's `--doc-show` output before using it.
+- **`for-in`**: range loops are verified [test]: `for (i in a...b)` is inclusive, `for (i in a..<b)` exclusive; bounds may be expressions; empty ranges, nesting, `break` and `continue` work; `0..3` (two dots) is not valid. `for (x in collection)` over collections is supported [author, 2026-12-07]; accepted collection types and exact semantics are pending probe P24, so check the container's `--doc-show` output before using it. An empty or reversed range runs zero times (`5...1`, `5..<1`) [test, S07]. `0...(n-1)` with `uint` n = 0 runs zero times, but with `usize` n = 0 the subtraction wraps and the loop iterates a huge range; write `0..<n` [test, S07].
 - **`match` as an expression** [test]: `let m = match (v) { 1 => 10, 2 => 20, _ => 0 };`. It uses the same patterns as the statement form and the `_` arm is required (`A match expression needs a default arm`). The value must be a variable or a field, not a literal or a call: `match (2)` or `match (f(1))` gives a syntax error with the help text "store the value first". Identifier and enum patterns, and match as a call argument or inside a lambda: P8.
 - **`match` (statement form)** [test]:
   ```
@@ -145,7 +149,7 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
       _ => Console.println("other")            // default; must be last
   }
   ```
-  `match` is a contextual keyword (only before `(`). The value is evaluated once. Unlike `switch`, a `break` or `continue` in an arm acts on the enclosing loop [test]. An arm is one statement or a `{ }` block; `break` and `continue` are allowed as arms. Errors: an arm after `_`, `_` mixed with other patterns, an empty match. A value matching no arm with no `_` does nothing (no exhaustiveness check). Use literal patterns until P8 is probed.
+  `match` is a contextual keyword (only before `(`). The value is evaluated once. Unlike `switch`, a `break` or `continue` in an arm acts on the enclosing loop [test]. An arm is one statement or a `{ }` block; `break` and `continue` are allowed as arms. Errors: an arm after `_`, `_` mixed with other patterns, an empty match. A value matching no arm with no `_` does nothing (no exhaustiveness check outside `safe`, §18) [test, S09a/b]. Use literal patterns until P8 is probed.
 - **`try` / `catch` / `throw`** [test, experimental]:
   ```
   try { throw "boom"; } catch (e: char*) { Console.println(e); }
@@ -156,7 +160,7 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
   - A throw inside a catch block goes to the next `try` out. `defer` actions and destructors of the scopes it leaves run, in order (LIFO), on the way out. A thrown local is moved into the error, so its destructor does not run.
   - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
   - **Limits** [test]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is caught as `int`. A string literal matches `catch (e: char*)`; `catch (e: string)` does NOT match a thrown string literal (it falls to the catch-all): write `char*`. `catch (e)` with no type is a parse error; use `catch { }`. Probe coverage: 9 cases pass (string, struct and int payloads, clause order, catch-all, propagation through an unmatched inner `try`, a throw inside a catch, `defer` order on unwind). `try` inside threads and a throw across an `extern` callback: P18.
-  - **Uncaught throw**: a user `main` that lets a throw escape prints `error: uncaught exception (a throw had no matching catch)` to stderr, but the process exit code is STILL 0; the engine does not pass `main`'s return value on as the exit code at all (`return 7;` from `main` gives exit code 0) [test]. Do not use the exit code to detect an uncaught throw; read stderr. Builds without the `main` wrapper end the script silently with exit code 0.
+  - **Uncaught throw**: a user `main` that lets a throw escape prints `error: uncaught exception (a throw had no matching catch)` to stderr, and the process exit code is 1 [test, S01b]. `main`'s return value is the exit code (`return 7;` gives exit code 7) [test, S01a]. A script with no `main` exits 0 [test, S01c]. All three observed under the JIT; AOT is not probed yet.
   - The error state is one global, so `try` is not thread-safe. Every call to a non-intrinsic function checks the error flag afterwards (small cost).
   - Test script: `docs/examples/try_test.os` (15 cases; expected output is in its comments).
 - `switch` works on `int`, `i64`, `u8`, enum values, `(o as int)`, and `char*` with string labels; const and hex labels work; bare enum labels (`case Run:`) work; stacked empty labels work; **no fall-through**. A `break` in a case leaves the switch; `continue` directly in a case is a compile error [parser].
@@ -225,7 +229,8 @@ let arr: Res* = new Res[2]("z");  delete[] arr;
 - Default ctor/dtor are inserted independently. Destructors run on all exits in reverse order, members after owner; `List<T>` destroys elements.
 - Returning a local by value is a move. Copying a struct with a destructor needs `constructor(o: Buf&)`, else pass a pointer.
 - `arena a { let s: Str.String(a); let n: Res* = new(a) Res("x"); }` frees at block end.
-- Raw: `CMem.malloc(sizeof(T)) as T*` (defaults do not run), `CMem.free(p as void*)`.
+  - The parser lowers `arena a { body }` to `let __arena_a: Arena; let a: Arena* = &__arena_a; defer __arena_a.destroy(); { body }` [parser]: `a` is an ordinary `Arena*`, there is no region type and no escape check (§7 destructor scopes, S05b). `new(a) T` takes zeroed memory from the arena (64 KB blocks) and records `T`'s destructor if it has one; `destroy()` runs recorded destructors newest-first, then frees the blocks. 50 000 allocations stay stable [test, S05c].
+- Raw: `CMem.malloc(sizeof(T)) as T*` (defaults do not run; the memory is not zeroed), `CMem.free(p as void*)`. Raw `malloc`/`free` are errors inside `safe` (§18).
 - Generic: `struct Box<T>`, `class Box<T> : Parent<T>`. Generic methods: `name<F>(v: T, x: F) => F`.
   - **Generic classes** [test, P25, 2026-12-08]: `class Box<T> { public v: T; public constructor(x: T) { this.v = x; } }`. Create with `Box<int>(3)` or `new Box<int>(3)` (`delete p;` works), nest as `Box<Box<int>>(Box<int>(4))`. A class may be generic with a plain base (`class D<T> : Animal`), non-generic with a generic base (`class E : Parent<int>`), or generic with a generic base (`class Child<T> : Parent<T>`, parent instantiated with the same arguments); virtual calls and overrides work through all three. Each distinct argument list is a separate instance (`Box_i32`).
   - **Generic class gaps**: a dotted generic base (`M.Parent<T>`) and several bases are not supported; pointer type arguments (`Box<int*>`) are not read in a call spelling; `Pair<int, int>()` with several arguments and static fields of a generic class are untested.
@@ -253,24 +258,54 @@ class Counter {
     public bump() { count = count + 1; }    // bare name, Counter.count, this.count and obj.count all reach it
 }
 ```
-  - `abstract` token [test, 6a probe printed 7]: bodyless `abstract area() => int;` parses. A class with abstract methods is declared `abstract class X`.
   - **Virtual dispatch** [test, P25]: a call to a `virtual` method through `this`, a base pointer or a base reference runs the override of the object's real class (vtables; a hidden vptr is added to the first class that declares a virtual method). `delete` through a base pointer runs the derived destructor first when the base destructor is virtual (virtual destructors). A class with `virtual` methods is larger by one pointer.
   - **Static members** [test, P25]: `static` before a method or a field. A static method is called `Class.method(args)` (no receiver, no `this`); calling an instance method that way is an error. A static field is one global shared by the class and its subclasses: read and write it as `Class.field`, `obj.field`, `this.field`, or the bare name inside the class's own methods; a local or parameter of the same name wins. `+=` works on it. A subclass reaches the base's static the same way; `private` and `protected` apply.
   - **Semantic checks** [test, P25]: `override` needs a virtual method with the same name and parameter count in a base; a `final` base method cannot be redeclared; `abstract` only on methods and not with `final`; constructors cannot be `virtual`, `override`, `abstract` or `final`; a non-abstract class cannot declare an abstract method or leave an inherited abstract method unimplemented; virtual-ness propagates down the chain. Override matching ignores types (name and parameter count only). Redeclaring a virtual base method without `override` is allowed and counts as an override.
-  - `abstract` token [test]: bodyless `abstract area() => int;` parses. A class with abstract methods is declared `abstract class X`. Known warning: the empty body of an `abstract` method prints `warning: Non-void function missing return`; harmless.
-  - **Known gaps**:
-    - instantiating an abstract class (`new S()`, `S()`, `let x: S`) is not rejected yet;
-    - a `private` constructor is not enforced for `new`, brace literals or the implicit base ctor call;
-    - function-pointer fields called as methods are unchecked;
+  - `abstract` token [test, 6a probe printed 7]: bodyless `abstract area() => int;` parses. A class with abstract methods is declared `abstract class X`. Known warning: the empty body of an `abstract` method prints `warning: Non-void function missing return`; harmless.
+  - Instantiating an abstract class (`S()`, `new S()`, `let x: S;`) is a compile error [test]. A `static` method does not implement an inherited abstract method [test].
+  - **Destructor scopes** [test, S05e]: `{ let s = Res("A"); }` and the typed form `{ let s: Res = Res("B"); }` each run the destructor once, at the closing brace. Locals and `new(a)` objects inside an `arena a { }` block are destroyed at the end of the arena block (before its memory is freed), also on `return` or `continue` inside it. A pointer from `new(a)` kept in an outer variable is NOT rejected: reading it after the block returns stale data [test, S05b].
+  - **Known gaps, wrong or missing today**:
+    - a `private` constructor is rejected for `P()` and `new P()` (the `new` message is poor);
     - `class B : private A` / `protected A` is parsed and ignored (everything is public inheritance);
     - a bare `area()` inside a method (no `this.`) is not dispatched virtually: write `this.area()`;
     - a virtual call does not run a by-value struct copy constructor for its arguments, and does not handle closure environments;
-    - a `static` method with the same name and parameter count as an inherited abstract method wrongly satisfies the "must implement" check;
-    - top-level `let` objects do not have their destructors run at program exit (locals in functions do);
-    - classes in imported modules (vtables, generics across modules) are untested.
+    - top-level objects are not destroyed after an uncaught throw.
+  - **Untested**:
+    - brace literals and the implicit base ctor call;
+    - function-pointer fields called as methods (unchecked);
+    - destruction order of top-level objects at program end: verified under the JIT with no `main`; with `main` and under AOT not yet run;
+    - classes in imported modules (vtables, generics across modules).
 - Traits are untested. Smart pointer library types are planned, not built.
 
 **Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`.
+
+### Interfaces and `can as` (approved 2026-12-09 [author]; NOT built; no probe yet)
+
+Two additions to the `can` family. They are additive, so the syntax freeze (§0) stands. **Do not write runnable code that uses them until §16 no longer lists them under "Not yet built".** A beginner's walkthrough is in `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
+
+- **`can as T`** [author]: a user-defined conversion, declared the way `can <op>` is (inside the type or free-form). It makes `x as T` work for a type that has no built-in conversion to `T`. `as` is an operator, so this is the same pattern as `can +`.
+- **Compiler-chosen use** [author, intent]: where a `T` is expected, the compiler may pick a matching `can as T`, the way it picks an overloaded operator. How far this goes is open (question 1).
+- **`interface`** [author]: the keyword for a named list of methods a type promises to have. A type declares the promise with `can`.
+
+Draft spelling [draft], not final:
+```
+Str.String can as i64 { return atoll(this.cstr()); }   // conversion hook (atoll is an extern "C", §11)
+let n = s as i64;                                      // explicit use
+
+interface Shape { area() => f64; }                     // the promise
+class Circle can Shape { public area() => f64 { ... } }
+function show(s: Shape*) => void { Console.println(s.area()); }
+```
+
+Open questions (design decisions, not bugs; ask the author before assuming):
+1. Compiler-chosen use: does every `can as` act implicitly, or only one marked `implicit`? Proposal, not decided: marked only, one hop, and two equal candidates is a compile error naming both.
+2. Failure: can a conversion fail (text that is not a number)? Candidates: `can as i64?` (empty on failure), or return 0 like `atoll`.
+3. Spelling: `can as i64 { }` (draft) or like operators, `can as i64 () => i64 { }`; whether `this` is available in a free-form hook.
+4. `interface` versus the existing `trait` draft: keep both, merge, or replace. Today's `trait` has known defects (`OMNISCRIPT_SAFETY_CONTEXT.txt` §9).
+5. Interface members: signatures only, or default bodies too; how `class C can I, J` combines with `class C : Base` (single inheritance only, above).
+6. Dispatch: a generic bound (`T can I`, resolved at compile time), a pointer to an interface (`I*`, through a vtable), or both.
+
+A conformance check must compare names, parameter types and the return type. Today's `override` check matches only name and parameter count (above).
 
 ## 8. Enums
 
@@ -390,7 +425,7 @@ $mods | ForEach-Object {
 
 ## 14. Bare metal / UEFI
 
-Intended for kernels, firmware apps and drivers; x86 only where noted.
+Intended for kernels, firmware apps and drivers; x86 only where noted. Inside `safe` regions `asm` and `volatile` are errors and `packed` is not yet checked (§18); keep bare-metal code outside `safe`.
 
 **Build and boot** [test: boots in QEMU]. `os --target uefi --make -o out.efi file.os --run` builds a PE32+ EFI application (entry via `--entry <fn>`, no C runtime, `/nodefaultlib`, no stack probes), writes `<folder of file.os>/esp/EFI/BOOT/BOOTX64.EFI`, and with `--run` boots it in QEMU (auto-finds `C:\Program Files\qemu` and edk2 firmware; override with `--qemu <exe>` and `--ovmf <file.fd>`). `--target uefi` defaults to `-O 0`. Needs `lld-link` (`--toolchain <folder>`, `$OMNISCRIPT_TOOLCHAIN/bin`, `<exe dir>/toolchain/bin`, `C:/Program Files/LLVM/bin`, or PATH).
 
@@ -447,27 +482,29 @@ let w: u64 = asm { code: "mov $0, cr3"; out r: u64; };
 ## 15. Checks and caveats
 
 - Uncalled non-generic functions and methods are type-checked; uncalled generics are not (lazy instantiation) [test]. Decided but not implemented [author]: uncalled functions will stop being checked, so do not rely on this (P23).
-- `import "*.h"` means include. Prefer string import paths. `include` vs `import` path handling is not a bug (BUG-014 closed).
-- Bare-literal calls tie across `int`/`i64` overloads: type the argument.
-- `new T(arg)` without a constructor initialises fields. `main` args work as in §3.
+- `include` vs `import` path handling is not a bug (BUG-014 closed); import rules are in §3.
+- `new T(arg)` without a constructor initialises fields.
 - In PowerShell test runners, `RemoteException` is just PowerShell wrapping stderr, not a crash.
 - Probes that print need `module Console = import "standard/1/Console.os";`.
 
-**Proven working: Game Boy core** (`docs/examples/gb/gb.os`, `test_gb.os` passes: loadRom, LD/LDH/ADD/CALL/RET, serial capture, frame loop reaching VBlank). It relies on: global fixed storage `let ROM: u8[2097152];` and `let HEXD: char* = "...";`; one struct with ~70 scalar fields and ~70 methods calling each other as `this.m(..)`; `let gb: Mod.GameBoy;` default-constructing from another file; `switch (int)` with hex cases; ternaries in bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` fields; `char*` `==`. Whether `import "gb.os"` resolves from the launch dir or from the importing file: P4; if it fails use the project-root path. The other showcase projects (§0) should get entries like this one.
+**Proven working: Game Boy core** (`docs/examples/gb/gb.os`, `test_gb.os` passes: loadRom, LD/LDH/ADD/CALL/RET, serial capture, frame loop reaching VBlank). It relies on: global fixed storage `let ROM: u8[2097152];` and `let HEXD: char* = "...";`; one struct with ~70 scalar fields and ~70 methods calling each other as `this.m(..)`; `let gb: Mod.GameBoy;` default-constructing from another file; `switch (int)` with hex cases; ternaries in bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` fields; `char*` `==`. Whether `import "gb.os"` resolves from the launch dir or from the importing file: P4; if it fails use the project-root path.
+
+**Showcase** [author-reported, not reproduced here]: a grep clone; a browser that renders the godotengine.org homepage and runs some JS and extensive CSS through the CSS-based UI library; emulators (GB, GBC, GBA, PS1, N64); a UEFI "OS" with mouse, GUI, terminal, text editor, file explorer and window management (kernel work in progress). Only the Game Boy core above is reproduced and documented; the other projects should get entries like it (P22 covers recording how each avoids unbuilt features).
 
 ## 16. Known bugs and gaps
 
 Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-004/005: out-of-range literals and implicit narrowing WARN but still wrap (error vs warning undecided).
 - BUG-007: int literal into `char` keeps only the first UTF-8 byte (undecided).
-- BUG-010 (fixed [test, P25]): classes did not inherit base members. Layout, method lookup, upcasts, ctor/dtor chaining, access modifiers, virtual dispatch, `static` members, generic classes and catch-by-base are done; the remaining class gaps are listed in §7.
+- BUG-010 (fixed [test, P25]): classes did not inherit base members. What is built and what remains is in §7.
 - BUG-012: return-only overloads accepted.
+- Open safety-related defects (no BUG ids yet; tracked in `OMNISCRIPT_SAFETY_CONTEXT.txt`): `let o: int? = null;` types `o` as `Int32` [test, S04c]; `.value` on an empty `T?` returns 0 silently [test, S04g]; no escape check for pointers to locals (§4, S10); constant UB folds silently outside `safe` (§4, S08).
 - Backtick templates share 8 rotating 512-byte buffers (§4).
-- Uncaught throw and `main`'s return value never reach the process exit code (§5).
+- AOT exit codes (`main`'s return value, an uncaught throw) are not probed yet; under the JIT both reach the exit code (§5).
 
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
-**Not yet built**: traits, smart pointer library types, untyped lambda parameters `(x) => ...`. Built since the last revision: ranges (`a...b`, `a..<b`) and statement `match` (§5), `for-in` over collections [author]. `match` as an expression works for variable and field values with literal and range patterns (§5). `try/catch` exists but is experimental (§5): a clause matches the exact type or a base class, 64-byte payloads. Classes (§7): inheritance, access modifiers, virtual dispatch, `static` members and generic classes are built; `private`/`protected` inheritance and destructors of top-level objects at exit are not.
+**Not yet built**: traits, interfaces and `can as` conversions (§7), smart pointer library types, untyped lambda parameters `(x) => ...`, `private`/`protected` inheritance (§7), runtime safety checks (bounds, null, divide, overflow) and most of the static `safe` rules (§18). `try/catch` is experimental (§5). Ranges, `match`, `for-in` and classes are built (§5, §7).
 
 Everything else that is unverified is in `OMNISCRIPT_OPEN_PROBES.md`.
 
@@ -478,11 +515,13 @@ One extension (plain JavaScript, `package.json` v0.6.0), language id `omniscript
 **Engine lookup**: setting `omniscript.enginePath`, else walk up from the workspace for `bin/Release-*/Osengine(.exe)`, else PATH. Other settings: `engineRoot`, `stdlibRoot`, `lint` (`onSave`|`off`), `autoEntry`, `engineArgs`.
 
 **Language server** [author: tested in VS Code, works]
-- Diagnostics: instant local checks (unterminated strings/comments, bracket matching, `for-in`) on every change; engine diagnostics on save via `os --dry -o <tmp> ...` (first error per line kept).
+- Diagnostics: instant local checks (unterminated strings/comments, bracket matching, `try`/`catch`/`match` shape, `struct D : Base`, a `match` expression without `_`, division by a literal 0, a constant index outside a fixed array) on every change; engine diagnostics on save via `os --dry -o <tmp> ...` (first error per line kept).
+- Classes: `class D : B` and generic bases set the base class, so members are found up the chain; methods written without `function` (with `public static virtual override final abstract` modifiers) are indexed; `arena a { }` declares `a`; `for (i in a...b)` declares `i`; short lambdas `(x: int) => int { ... }` and `(x: int) => x + 1` are understood (closure when they capture, hover says by reference).
 - Hover (signature + `///` docs), signature help, completion (keywords, types, snippets, `Alias.` and `var.` members from the stdlib index and from source), go to definition, find references, rename (refused for stdlib/`standard/` targets and clashing names), document highlight, outline, workspace symbols (Ctrl+T), semantic tokens, ctrl+click on `import`/`include` paths.
 - Include fragments: a file that only works inside an entry file (e.g. `uefi.os` in `main.os`) is linted by compiling the single sibling `.os` that `include`s it. Override with `// @entry <path>` in the fragment; pass flags with `// @lint-args --target uefi` in the entry file (first 40 lines).
 - Code lenses above `function main(`: Run, Run with --debug, Check (`--dry`), Debug; above `efi_main`: Build UEFI and boot / Build only. Setting `omniscript.codeLens`.
-- Known limits: member lookup on an unknown receiver type can over-match on rename; references do not see files that merely include the current file. The local `for-in` check may need updating now that collection `for-in` is supported (P24).
+- Known limits: member lookup on an unknown receiver type can over-match on rename; references do not see files that merely include the current file. The local checks are token based: pointer and array checks look at names declared in the same file only.
+- **Provisional `safe` support** [proposal, partly superseded: written before the engine implemented part of `safe` on 2026-12-08. §18 is authoritative; where it differs from these editor rules, §18 wins]: the server recognises `safe;`, `safe { }` and `safe function`, and inside them reports `asm`/`volatile`/`packed`/`interrupt`/`naked`, raw `malloc`/`free`, pointer casts, pointer arithmetic on declared pointers and a non-exhaustive enum `match` as errors, and upgrades narrowing warnings from the engine to errors. Division by constant 0 and a constant index outside a fixed array are warnings everywhere. Expect this to change when the design is decided.
 
 **Formatter** [author: built and in daily use for a long time, no breakage reported]
 ```
@@ -499,3 +538,39 @@ os --format-all <root.os>
 - "Debug (JIT)" is the same native `-g` build as AOT; there is no in-process JIT debugging.
 - Launch options: `program` (a path not ending in `.os` is debugged as a ready exe), `args`, `cwd`, `console`, `stopOnEntry`, `env`, `sourceMap`, `toolchain`, `engineArgs`, `summaries` (default true).
 - Known limits: a `let` shows garbage until its line has run (hoisted allocas); hidden class fields (vtable/parent) appear as `fieldN`; global names containing a dot cannot be used in Watch (use the Globals panel or `` `target variable N64.X ``); Watch uses C rules (`this->x`, not `this.x`); generic instance names are mangled. No UEFI or Android debugging, which is expected of a language toolchain and is not counted as a gap.
+
+## 18. `safe` regions (partly implemented; NOT a safety guarantee yet)
+
+Opt-in checking for chosen code. Honest label: **"these bug classes are checked"**, never "memory safe". It will not cover FFI, `asm`, `volatile`, or data races. Today only some static rules exist and there are no runtime checks, so `safe` code can still crash or misbehave. Plan, open decisions and next steps: `OMNISCRIPT_SAFETY_CONTEXT.txt`.
+
+**Syntax** [test, s12a-c]
+```
+safe function f(a: int) => int { return a; }   // whole function
+safe { let x: u8 = 5; }                          // block
+```
+- `safe` is a soft keyword: it counts only directly before `{` or `function`. Elsewhere it is an ordinary name. Nesting works; a `safe` function can be called from anywhere. Code outside `safe` behaves as before.
+- **Not supported yet**: `safe` on a class method, `safe <T> function` (generic prefix), a newline between `safe` and `{`, file-level `safe;`, `--safe-all`, `unchecked { }`.
+- Mechanism: the parser records the source span of each `safe` construct; checks ask whether a node's span starts inside a region. A node with no span is treated as outside (the check is silently skipped, never a false error).
+
+**Compile errors inside `safe` today** [test]. The same code outside `safe` compiles and runs [test, s14b, s15d].
+
+| Rule | Error when | Probe |
+|---|---|---|
+| Narrowing | out-of-range literal wraps, or implicit narrowing, in `let`/assignment (covered sites only) | s12a-c |
+| Exhaustive match | statement `match` on an enum lacks members and has no `_` (`match is not exhaustive: missing Green, Blue`) | s12d |
+| Constant index | constant index outside a fixed array, read or write, including -1 | s13e |
+| Raw memory | `malloc`/`calloc`/`realloc`/`free` (extern or `CMem.*`) | s14a |
+| `volatile` | a `volatile` variable or pointer declaration | s14a |
+| Pointer arithmetic | `p + n`, `p - n`, `p += n`, `p++`, `p--` | s15a, e, g, h |
+| Pointer casts | `as T*` from any source except `null`/`nullptr` | s15b, s15q |
+| `asm` | any inline `asm` | s15c |
+
+Valid constant and variable indexes in `safe` produce no error [test, s13]. `CMem.malloc` inside `safe` is not separately verified.
+
+**Known holes in the checks above**
+- Narrowing is NOT yet an error in call arguments, `return`, array elements, ternaries and struct-field initialisers; those still warn and wrap.
+- `match`: bare patterns (`Red =>`) are skipped silently, range patterns do not count as covering, `switch` is not checked.
+
+**Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds, null dereference, divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
+
+**Planned, not decided or built** (details in the context file): abort protocol for failed checks (flush stdout, message, nonzero exit); runtime bounds/null/divide/shift checks; a library `Slice<T>` with checked indexing; audit mode `--safe-audit` that treats all code as `safe`, logs would-be errors and would-be runtime-check sites as warnings, and changes no code generation.

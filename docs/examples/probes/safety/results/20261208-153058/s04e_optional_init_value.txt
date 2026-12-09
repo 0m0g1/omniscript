@@ -1,0 +1,12 @@
+﻿PROBE  : s04e_optional_init_value
+TITLE  : S04e - does `int?` work as a local at all? (S04c: `let o: int? = null;` typed o as Int32.)
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.25
+
+----- stdout -----
+o.value = 5
+
+----- stderr -----
+

@@ -175,6 +175,7 @@ llvm::Value* IRGenerator::createStructInstance(
 
     // The AST flag defaults to true for every constructor call, so a local `let r = Res(n)` arrives
     // here marked global. Only a real global (no insert block) may take the constant-initializer path.
+    const bool requestedGlobal = isGlobal;
     if (isGlobal && Builder->GetInsertBlock()) isGlobal = false;
 
     llvm::StructType* structType = llvm::StructType::getTypeByName(*Context, structName);
@@ -298,7 +299,18 @@ llvm::Value* IRGenerator::createStructInstance(
     llvm::BasicBlock& entryBlock = func->getEntryBlock();
 
     llvm::IRBuilder<> entryBuilder(&entryBlock, entryBlock.begin());
-    llvm::AllocaInst* localVar = entryBuilder.CreateAlloca(structType, nullptr, varName);
+    // A named top-level `let h = D();` outlives __top_level__: it needs global storage so it can be destroyed when the
+    // program ends. Hidden temporaries ("__...") and instances inside functions stay on the stack.
+    llvm::Value* localVar = nullptr;
+    if (requestedGlobal && dtorScopes_.empty() && func->getName() == "__top_level__" && !varName.empty() && varName.rfind("__", 0) != 0) {
+        auto* gv = new llvm::GlobalVariable(*module, structType, false, llvm::GlobalValue::InternalLinkage,
+                                            llvm::Constant::getNullValue(structType), varName);
+        std::vector<llvm::GlobalVariable*>& globalDtorList();
+        globalDtorList().push_back(gv);
+        localVar = gv;
+    } else {
+        localVar = entryBuilder.CreateAlloca(structType, nullptr, varName);
+    }
 
     // Stores `args` into the fields (defaults / field initialisers).
     auto storeFields = [&]() {

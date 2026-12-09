@@ -1,4 +1,5 @@
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/SafeRegions.h>
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
@@ -1198,6 +1199,18 @@ std::shared_ptr<Statement> Parser::parseMatch() {
     std::vector<std::shared_ptr<Statement>> conditions;
     std::vector<std::shared_ptr<BlockStatement>> bodies;
     std::shared_ptr<BlockStatement> defaultBody;
+    std::vector<std::string> patternTexts;   // single-value patterns as written (`Color.Red`), for the safe exhaustiveness check
+    // The text of the pattern starting at the current token, up to `,` `=>` `...` or the end of the line.
+    auto patternText = [&]() {
+        std::string text = currentToken.getValue();
+        for (int k = 1; k < 24; ++k) {
+            const TokenTypes tt = lexer.peekToken(k).getType();
+            if (tt == TokenTypes::Comma || tt == TokenTypes::Arrow || tt == TokenTypes::Ellipsis ||
+                tt == TokenTypes::Newline || tt == TokenTypes::RightBrace || tt == TokenTypes::EOI) break;
+            text += lexer.peekToken(k).getValue();
+        }
+        return text;
+    };
 
     skipBlank();
     while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
@@ -1217,6 +1230,7 @@ std::shared_ptr<Statement> Parser::parseMatch() {
                 eat(TokenTypes::Identifier);
                 isDefault = true;
             } else {
+                const std::string thisPatternText = patternText();
                 inMatchPattern_ = true;
                 auto lo = parseExpression();
                 inMatchPattern_ = false;
@@ -1226,6 +1240,7 @@ std::shared_ptr<Statement> Parser::parseMatch() {
                         errorSpanAtCurrentToken());
                     return nullptr;
                 }
+                if (currentToken.getType() != TokenTypes::Ellipsis) patternTexts.push_back(thisPatternText);
                 if (currentToken.getType() == TokenTypes::Ellipsis) {
                     const bool exclusive = (currentToken.getValue() == "..<");
                     eat(TokenTypes::Ellipsis);
@@ -1332,6 +1347,15 @@ std::shared_ptr<Statement> Parser::parseMatch() {
     }
     chain->setPosition(startToken, currentToken);
     chain->setSpan(span);
+
+    // For the exhaustiveness check inside `safe` (run when the temp's `let` is expressed; see AssignVariable::express).
+    {
+        SafeRegions::MatchInfo info;
+        info.span = span;
+        info.hasDefault = (defaultBody != nullptr);
+        info.patterns = patternTexts;
+        SafeRegions::registerMatch(tmp, info);
+    }
 
     auto declare = std::make_shared<AssignVariable>(tmp, nullptr, discriminant);
     std::vector<std::shared_ptr<Statement>> outerStmts = { declare, chain };

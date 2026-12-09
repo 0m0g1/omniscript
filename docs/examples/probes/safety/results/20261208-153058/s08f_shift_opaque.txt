@@ -1,0 +1,15 @@
+﻿PROBE  : s08f_shift_opaque
+TITLE  : S08f - shift counts at and past the bit width, not foldable (S08c gave 1 for all = folded UB).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.39
+
+----- stdout -----
+1 << 31 = -2147483648
+1 << 32 = 1
+1 << 33 = 2
+1 << -1 = -2147483648
+
+----- stderr -----
+

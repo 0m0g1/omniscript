@@ -1,0 +1,13 @@
+﻿PROBE  : s04f_optional_param
+TITLE  : S04f - `int?` as a parameter: valueOr and == null.
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+f(null) = -1
+f(3) = 3
+
+----- stderr -----
+

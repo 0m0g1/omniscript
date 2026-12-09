@@ -86,6 +86,8 @@ std::shared_ptr<Statement> Parser::parseObject() {
 }
 
 extern std::string g_lastParentInitName;   // ParseFunctions.cpp
+extern std::shared_ptr<Type> g_canAsShortReturn;   // ParseFunctions.cpp (short form of `can as T { }`)
+std::string castHookSuffix(const std::shared_ptr<Type>& target);   // ExpressionStatements.cpp
 
 std::shared_ptr<Statement> Parser::parseClass() {
     Token startToken = currentToken;
@@ -457,6 +459,7 @@ bool Parser::isOutOfStructOperatorAhead() {
     }
     const Token canTok = lexer.peekToken(k);
     if (canTok.getType() != TokenTypes::Identifier || canTok.getValue() != "can") return false;
+    if (lexer.peekToken(k + 1).getType() == TokenTypes::As) return true;     // `T can as U ...`
     std::string opName;
     int opTokens = 0;
     return matchOperatorAfterCan(k, opName, opTokens);
@@ -489,17 +492,31 @@ std::shared_ptr<Statement> Parser::parseOutOfStructOperator() {
 
     std::string opName;
     int opTokens = 0;
-    if (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "can" ||
-        !matchOperatorAfterCan(0, opName, opTokens)) {
+    const bool isCanAs = currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+                         lexer.peekToken(1).getType() == TokenTypes::As;
+    if (!isCanAs && (currentToken.getType() != TokenTypes::Identifier || currentToken.getValue() != "can" ||
+        !matchOperatorAfterCan(0, opName, opTokens))) {
         console.reportError(Console::SYNTAX_ERROR,
-            "Expected 'can <operator> (' after type '" + typeName + "'.",
+            "Expected 'can <operator> (' or 'can as <type>' after type '" + typeName + "'.",
             errorSpanAtCurrentToken());
         return nullptr;
     }
     eat(TokenTypes::Identifier);                       // `can`
-    for (int i = 0; i < opTokens; ++i) eat(currentToken.getType());
-
-    const std::string methodName = typeName + ".operator" + opName;
+    std::string methodName;
+    if (isCanAs) {
+        eat(TokenTypes::As);
+        std::shared_ptr<Type> target = resolveType(parseType());
+        if (!target) {
+            console.reportError(Console::SYNTAX_ERROR, "Expected a type after 'can as'.", errorSpanAtCurrentToken());
+            return nullptr;
+        }
+        methodName = typeName + ".operator" + castHookSuffix(target);
+        // Short form `can as T { ... }`: no parameter list and no `=>`; the return type is T.
+        if (currentToken.getType() == TokenTypes::LeftBrace) g_canAsShortReturn = target;
+    } else {
+        for (int i = 0; i < opTokens; ++i) eat(currentToken.getType());
+        methodName = typeName + ".operator" + opName;
+    }
 
     if (!typeParams.empty()) {
         // Plain method: `this` is added when the instantiated struct is expressed, T is substituted per instance.
@@ -639,6 +656,26 @@ std::shared_ptr<Statement> Parser::parseStruct() {
             if (currentToken.getType() == TokenTypes::Semicolon) {
                 eat(TokenTypes::Semicolon);
             }
+            continue;
+        }
+
+        // ---- CONVERSION HOOK: `can as T { body }` or `can as T () => T { body }` ----
+        if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "can" &&
+            lexer.peekToken(1).getType() == TokenTypes::As) {
+            eat(TokenTypes::Identifier);                       // `can`
+            eat(TokenTypes::As);
+            std::shared_ptr<Type> target = resolveType(parseType());
+            if (!target) {
+                console.reportError(Console::SYNTAX_ERROR, "Expected a type after 'can as'.", errorSpanAtCurrentToken());
+                skipBadMember();
+                continue;
+            }
+            if (currentToken.getType() == TokenTypes::LeftBrace) g_canAsShortReturn = target;
+            auto func = parseLambdaFunction(structName + ".operator" + castHookSuffix(target));
+            g_canAsShortReturn = nullptr;
+            if (!func) { skipBadMember(); continue; }
+            body.push_back(func);
+            if (currentToken.getType() == TokenTypes::Semicolon) eat(TokenTypes::Semicolon);
             continue;
         }
 

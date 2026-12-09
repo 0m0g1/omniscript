@@ -34,6 +34,13 @@ bool targetRunsOnHost(TargetOS target) {
 void fillVTables(llvm::Module* mod, llvm::LLVMContext& ctx);
 
 void IRGenerator::finalize() {
+    // JIT, script without a main: the backend runs __top_level__ directly and then looks up the global destructor
+    // function, so it must exist with external linkage. (With a main, its wrapper has already declared and calls it.)
+    if (configs.mode == CompileMode::JIT && !Module->getFunction("__main") && !Module->getFunction("main")) {
+        Module->getOrInsertFunction("__omni_global_dtors",
+                                    llvm::FunctionType::get(llvm::Type::getVoidTy(*Context), false));
+    }
+
     // Step 6c: every method function exists now; define the vtable globals (runs in every mode, JIT included).
     fillVTables(Module.get(), *Context);
 

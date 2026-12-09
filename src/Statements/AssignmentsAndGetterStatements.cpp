@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <cstdio>
 #include <unordered_map>
 #include <vector>
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/SafeRegions.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
@@ -34,6 +36,18 @@ std::string canonicalTypeName(const std::string& name);   // defined elsewhere (
 // down" apart from "never declared".
 namespace {
 // ---- implicit narrowing warning (BUG-004/005) ---------------------------------------------------------
+
+// Inside `safe { }` / `safe function`, a narrowing or constant-wrap diagnostic is an error instead of a warning.
+void reportNarrowing(const std::string& message, const FileSpan& span) {
+    if (SafeRegions::contains(span)) {
+        console.reportError(Console::TYPE_ERROR, message,
+            "To resolve this:\n1. Write an explicit cast (`as T`) or use a type that holds the value\n"
+            "2. This is an error inside `safe`; outside it the same code only warns",
+            span);
+    } else {
+        console.reportWarning(message, span);
+    }
+}
 int integerBitsOf(const std::shared_ptr<Type>& t) {
     if (!t || !t->isInteger()) return 0;
     for (int w : {8, 16, 32, 64, 128}) if (t->isInteger(w)) return w;
@@ -77,14 +91,14 @@ void warnIfNarrowing(const std::shared_ptr<Statement>& value, const std::shared_
             }
         };
         if (fi && ti && fi == ti && isUnsignedKind(from) != isUnsignedKind(to)) {
-            console.reportWarning(
+            reportNarrowing(
                 "Implicit conversion of '" + name + "' from '" + from->toString() + "' to '" + to->toString() +
                 "' changes the sign and may change the value; write `as " + to->toString() + "` if this is intended",
                 span);
         }
         return;
     }
-    console.reportWarning(
+    reportNarrowing(
         "Implicit narrowing of '" + name + "' from '" + from->toString() + "' to '" + to->toString() +
         "' may lose data; write `as " + to->toString() + "` if this is intended",
         span);
@@ -145,7 +159,7 @@ void warnIfConstantWraps(const std::shared_ptr<Statement>& value, const std::sha
     if (v >= lo && v <= hi) return;
     int64_t wrapped = v & ((int64_t(1) << bits) - 1);
     if (!isUnsigned && wrapped > hi) wrapped -= (int64_t(1) << bits);
-    console.reportWarning(
+    reportNarrowing(
         "Constant expression evaluates to " + std::to_string(v) + ", which does not fit in '" + to->toString() +
         "' (range " + std::to_string(lo) + " to " + std::to_string(hi) + "); it wraps to " + std::to_string(wrapped),
         span);
@@ -624,8 +638,49 @@ static std::shared_ptr<Expression> buildDefaultStructInstance(
     return instance;
 }
 
+// Inside `safe`, a statement match over an enum must name every member or have `_`. The enum is taken from the
+// qualified patterns (`Color.Red`), because an enum-typed parameter does not keep its enum's name as its type.
+static void checkSafeMatch(const SafeRegions::MatchInfo& info, SymbolTableType scope) {
+    if (info.hasDefault || !SafeRegions::contains(info.span)) return;
+
+    std::shared_ptr<EnumExpression> enumExpr;
+    for (const auto& pattern : info.patterns) {
+        const size_t dot = pattern.rfind('.');
+        if (dot == std::string::npos) continue;
+        enumExpr = std::dynamic_pointer_cast<EnumExpression>(scope->get(pattern.substr(0, dot)));
+        if (enumExpr) break;
+    }
+    if (!enumExpr) return;
+
+    std::vector<int> covered;
+    for (const auto& pattern : info.patterns) {
+        const size_t dot = pattern.rfind('.');
+        const std::string member = dot == std::string::npos ? pattern : pattern.substr(dot + 1);
+        auto it = enumExpr->enumerators.find(member);
+        if (it != enumExpr->enumerators.end()) covered.push_back(it->second);
+    }
+
+    // (value, name), then sorted, so the message does not depend on unordered_map order.
+    std::vector<std::pair<int, std::string>> missing;
+    for (const auto& entry : enumExpr->enumerators) {
+        bool found = false;
+        for (int value : covered) if (value == entry.second) { found = true; break; }
+        if (!found) missing.emplace_back(entry.second, entry.first);
+    }
+    if (missing.empty()) return;
+    std::sort(missing.begin(), missing.end());
+
+    std::string names;
+    for (const auto& m : missing) names += (names.empty() ? "" : ", ") + m.second;
+    console.reportError(Console::TYPE_ERROR, "match is not exhaustive: missing " + names,
+        "To resolve this:\n1. Add an arm for each missing member\n2. Or add a `_ => ...` arm",
+        info.span);
+}
+
 std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
+
+    if (const auto* matchInfo = SafeRegions::findMatch(variable)) checkSafeMatch(*matchInfo, scope);
 
     // `count = v;` inside a class's code where `count` is a static field: assign "Owner.count" instead.
     if (isReassign && !scope->exists(variable)) {
@@ -658,6 +713,14 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
                 bool handled = false;
                 auto call = unary->tryOperator(scope, handled);
                 if (handled) return call;
+                // As a statement `a++;` is `a = a++`. A postfix unary yields the OLD value, which this assignment
+                // would store straight back, so use the prefix form (new value) here. The unary itself also stores.
+                if (unary->getPosition() == ASTUnaryExpression::Position::Postfix) {
+                    auto prefixForm = std::make_shared<ASTUnaryExpression>(ut, unary->getOperand(),
+                                                                            ASTUnaryExpression::Position::Prefix);
+                    prefixForm->setSpan(unary->getSpan());
+                    value = prefixForm;
+                }
             }
         }
     }
@@ -692,6 +755,16 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     }
 
     rebindUserTypeName(type, scope);
+
+    // Rule 3: no volatile declarations inside `safe` (`let x: volatile T`, `let p: volatile T*`).
+    if (!isReassign) {
+        auto pointer = std::dynamic_pointer_cast<PointerType>(type);
+        if ((isVolatile || (pointer && pointer->isVolatile)) && SafeRegions::contains(getSpan())) {
+            console.reportError(Console::TYPE_ERROR, "'volatile' is not allowed inside `safe`",
+                "To resolve this:\n1. Move the hardware access into a function that is not safe and call it",
+                getSpan());
+        }
+    }
 
     DEBUG_LOG("Assigning variable " + variable + (type? " of type " + type->toString() : ""));
 

@@ -14,6 +14,10 @@
 //!
 //! Console.println("hello");
 //! Console.warn("disk is almost full");
+//!
+//! let name = Console.input("name? ");   // prints the prompt, reads one line
+//! Console.println(name.cstr());
+//! name.free();
 //! ```
 //!
 //! Formatted output: variadic forwarding is not possible yet. Build the text with
@@ -203,6 +207,41 @@ function readLine(out: Str.String*) => bool {
     if (out.len > 0 && (out.data[out.len - 1] as int) == 13) out.truncate(out.len - 1);
     return true;
 }
+
+/// Prints `prompt`, flushes stdout so the prompt is visible before the program waits,
+/// then reads one line into `out` exactly as `readLine` does.
+/// Returns `false` at end of file with nothing read; use this form when you must tell
+/// "no more input" apart from "the user typed an empty line".
+///
+/// ```
+/// let answer: Str.String;
+/// if (Console.input("continue? ", &answer)) Console.println(answer.cstr());
+/// answer.free();
+/// ```
+function input(prompt: char*, out: Str.String*) => bool {
+    print(prompt);
+    flush();
+    return readLine(out);
+}
+
+/// Prints `prompt`, reads one line and returns it as a new `String`
+/// (without the trailing newline). At end of file the result is empty, which looks the
+/// same as an empty line: use the two-argument `input` if that matters.
+/// The caller frees the returned `String`.
+///
+/// ```
+/// let name = Console.input("name? ");
+/// Console.println(name.cstr());
+/// name.free();
+/// ```
+function input(prompt: char*) => Str.String {
+    let s: Str.String;
+    input(prompt, &s);
+    return s;
+}
+
+/// Like `input`, but the prompt is a `String`.
+function inputString(prompt: Str.String*, out: Str.String*) => bool { return input(prompt.cstr(), out); }
 
 /// Clears the terminal and moves the cursor to the top-left corner.
 /// Uses ANSI escape codes, so Windows 10 or later needs virtual terminal mode enabled.

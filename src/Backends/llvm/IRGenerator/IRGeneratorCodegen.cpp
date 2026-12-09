@@ -16,6 +16,7 @@
 #include <omniscript/Expressions/CallableExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/AsmEmit.h>   // after LiteralExpressions.h
+#include <omniscript/SafeRegions.h>
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/ControlFlowExpressions.h>
 #include <omniscript/Expressions/TryExpression.h>
@@ -479,6 +480,14 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
     // Inline assembly (see AsmExpression / AsmEmit.h): asm("text"), asm("text" : outs : ins : clobbers), asm { ... }.
     // Intel syntax on x86 (AT&T elsewhere unless the source says otherwise); always has side effects and clobbers memory.
     if (auto asmExpr = std::dynamic_pointer_cast<AsmExpression>(value)) {
+        // Rule 3: no inline assembly inside `safe`.
+        if (SafeRegions::contains(asmExpr->getSpan())) {
+            console.reportError(Console::TYPE_ERROR, "Inline 'asm' is not allowed inside `safe`",
+                "To resolve this:\n1. Move the asm into a function outside the safe block\n"
+                "2. Or call an existing non-safe wrapper",
+                asmExpr->getSpan());
+            return nullptr;
+        }
         if (!Builder->GetInsertBlock()) {
             console.reportError(Console::SEMANTIC_ERROR,
                 "asm can only be used inside a function body", asmExpr->getSpan());
@@ -526,6 +535,22 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
 
     if (auto castExpr = std::dynamic_pointer_cast<CastExpression>(value)) {
         DEBUG_LOG("Generating cast from type " + castExpr->targetExpr->getType()->toString() + " to " + castExpr->type->toString());
+
+        // Rule 3: no pointer-to-pointer casts and no integer-to-pointer casts inside `safe`.
+        if (SafeRegions::contains(castExpr->getSpan())) {
+            auto fromT = castExpr->targetExpr->getType();
+            auto toT = castExpr->type;
+            const bool fromPtr = fromT && fromT->isPointer();
+            const bool toPtr = toT && toT->isPointer();
+            if (toPtr && (fromPtr || (fromT && !fromPtr && fromT->toString() != "null"))) {
+                console.reportError(Console::TYPE_ERROR,
+                    "Casting '" + fromT->toString() + "' to '" + toT->toString() + "' is not allowed inside `safe`",
+                    "To resolve this:\n1. Use a typed pointer or a generic instead of a cast\n"
+                    "2. Or move this cast out of the safe block or function",
+                    castExpr->getSpan());
+                return nullptr;
+            }
+        }
 
         llvm::Value* src = codegen(castExpr->targetExpr, scope);
         if (!src) return nullptr;
@@ -859,6 +884,15 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
             }
         }
 
+        // A block inside a function is its own destructor scope: its locals and `defer`s (an `arena a { }` block is lowered
+        // to one holding `defer __arena_a.destroy();`) run when the block ends, not at the end of the function.
+        // At file level (no scopes yet) nothing changes: top-level `let`s keep their global storage.
+        struct BlockDtorScope {
+            IRGenerator* g; bool open;
+            ~BlockDtorScope() { if (open) g->endDtorScope(); }   // destroys (unless the block already ended in a terminator), then pops
+        } blockDtorScope{this, !dtorScopes_.empty()};
+        if (blockDtorScope.open) beginDtorScope();
+
         for (const auto& expr : block->values) {
             if (std::dynamic_pointer_cast<StructExpression>(expr)) {
                 continue;   // structs were emitted in the first pass
@@ -982,7 +1016,32 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         if (!operandVal) {
             console.reportError(Console::SEMANTIC_ERROR, "The operand value is invalid", FileSpan{});
         }
-        return createUnaryExpression(operandVal, unary->op.getType(), unary->isPrefix);
+        // `p++` / `--p` on a pointer steps by the element size. Pointer arithmetic, so an error inside `safe`.
+        {
+            const TokenTypes uop = unary->op.getType();
+            auto opT = unary->operand->getType();
+            if (operandVal && (uop == TokenTypes::Increment || uop == TokenTypes::Decrement) && opT && opT->isPointer()) {
+                if (SafeRegions::contains(unary->getSpan()) || SafeRegions::contains(unary->operand->getSpan())) {
+                    console.reportError(Console::TYPE_ERROR, "Pointer arithmetic is not allowed inside `safe`",
+                        "To resolve this:\n1. Index a fixed array, a List<T> or a Slice<T> instead\n"
+                        "2. Or move this code out of the safe block or function",
+                        unary->getSpan().hasPosition() ? unary->getSpan() : unary->operand->getSpan());
+                    return nullptr;
+                }
+                llvm::Type* elem = resolveLLVMType(opT->getPointeeType());
+                if (!elem || elem->isVoidTy()) elem = llvm::Type::getInt8Ty(*Context);
+                llvm::Value* step = llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Context),
+                                                           uop == TokenTypes::Increment ? 1 : -1, /*isSigned=*/true);
+                llvm::Value* newVal = Builder->CreateGEP(elem, operandVal, step, "ptrincdec");
+                if (auto* load = llvm::dyn_cast<llvm::LoadInst>(operandVal)) {
+                    Builder->CreateStore(newVal, load->getPointerOperand());
+                }
+                // C semantics: postfix yields the old value, prefix the new one. (The statement `p++;` reaches here as
+                // a prefix form, see AssignVariable::express.)
+                return unary->isPrefix ? newVal : operandVal;
+            }
+        }
+        return createUnaryExpression(operandVal, unary->op.getType(), !unary->isPrefix);
     }
 
     if (auto binary = std::dynamic_pointer_cast<BinaryExpression>(value)) {
@@ -1087,6 +1146,14 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
             const bool lPtr = lt && lt->isPointer();
             const bool rPtr = rt && rt->isPointer();
             if (isArith && (lPtr || rPtr)) {
+                // Rule 3: no pointer arithmetic inside `safe`.
+                if (SafeRegions::contains(binary->getSpan())) {
+                    console.reportError(Console::TYPE_ERROR, "Pointer arithmetic is not allowed inside `safe`",
+                        "To resolve this:\n1. Index a fixed array, a List<T> or a Slice<T> instead\n"
+                        "2. Or move this code out of the safe block or function",
+                        binary->getSpan());
+                    return nullptr;
+                }
                 auto isInt = [](llvm::Value* v) {
                     return v->getType()->isIntegerTy() && v->getType()->getIntegerBitWidth() > 1;
                 };

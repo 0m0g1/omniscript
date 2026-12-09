@@ -734,6 +734,15 @@ void LLVMJITBackend::executeFunction(const std::string& functionName, const Conf
     argvPtrs.push_back(nullptr);
     int result = fn(static_cast<int>(argStore.size()), argvPtrs.data());
 
+    // A script without a main: destroy its top-level objects now. (A main wrapper does this itself.)
+    if (functionName == "__top_level__") {
+        if (auto dtors = jit->lookup("__omni_global_dtors")) {
+            dtors->toPtr<void()>()();
+        } else {
+            llvm::consumeError(dtors.takeError());
+        }
+    }
+
     if (timings) {
         auto runMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - runStart).count();

@@ -15,6 +15,7 @@
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/ClassConstructorStatement.h>
 #include <omniscript/FunctionAttributes.h>
+#include <omniscript/SafeRegions.h>
 
 namespace Omniscript {
 // Parse a single statement
@@ -68,11 +69,25 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
         case TokenTypes::Identifier: {
             const std::string w = currentToken.getValue();
             simpleStatement = !(w == "do" || w == "switch" || w == "match" || w == "defer" || w == "arena" || w == "try" ||
-                                w == "naked" || w == "interrupt" || w == "packed");
+                                w == "naked" || w == "interrupt" || w == "packed" ||
+                                (w == "safe" && (lexer.peekToken(1).getType() == TokenTypes::LeftBrace ||
+                                                 lexer.peekToken(1).getType() == TokenTypes::Function)));
             break;
         }
         default:
             break;
+    }
+
+    // `safe { ... }` and `safe function f() { ... }`: `safe` is a contextual keyword, only before `{` or `function`
+    // (so `safe = 1`, `safe(x)` and `safe.x` stay ordinary uses of the name). The construct is then parsed as the
+    // plain block / function; its source region is recorded below so later passes can apply the safe rules to it.
+    bool safePrefix = false;
+    Token safeStartToken;
+    if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "safe" &&
+        (lexer.peekToken(1).getType() == TokenTypes::LeftBrace || lexer.peekToken(1).getType() == TokenTypes::Function)) {
+        safePrefix = true;
+        safeStartToken = currentToken;
+        eat(TokenTypes::Identifier);   // the contextual keyword `safe`
     }
 
     switch (currentToken.getType()) {
@@ -378,6 +393,13 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             }
             statement = nullptr;
             break;
+    }
+
+    if (safePrefix && statement) {
+        std::string safePath = safeStartToken.getFilePath();
+        if (safePath.empty()) safePath = lexer.getFilePath();
+        SafeRegions::add(safePath, safeStartToken.getLine(), safeStartToken.getColumn(),
+                         previousToken.getLine(), previousToken.getColumn());
     }
 
     // Check for an optional semicolon or newline

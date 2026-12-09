@@ -655,6 +655,29 @@ bool isAbstractClass(const std::string& className) {
     return abstractClassSet().count(className) > 0;
 }
 
+// For a bare call `method(...)` written inside a class: the class it is written in when that class or one of its bases
+// declares `method` ("" otherwise). `isStaticOut` tells whether the nearest declaration is static; for a static method
+// the declaring class is returned instead.
+std::string findImplicitMethodOwner(SymbolTableType scope, const std::string& method, bool& isStaticOut) {
+    isStaticOut = false;
+    const std::string enclosing = enclosingClassName(scope);
+    std::unordered_set<std::string> seen;
+    std::string current = enclosing;
+    while (!current.empty() && seen.insert(current).second) {
+        auto it = classMethodTable().find(current);
+        if (it != classMethodTable().end()) {
+            for (const auto& m : it->second) {
+                if (m.name != method) continue;
+                isStaticOut = m.isStatic;
+                return m.isStatic ? current : enclosing;
+            }
+        }
+        auto base = getBaseClassType(scope, current);
+        current = base ? base->name : std::string();
+    }
+    return "";
+}
+
 bool checkClassInstantiable(const std::string& className, const FileSpan& span) {
     if (!isAbstractClass(className)) return true;
     console.reportError(
@@ -1200,8 +1223,11 @@ std::shared_ptr<Expression> ObjectConstructorStatement::express(SymbolTableType 
     // Always create instance with default values first (empty args)
     std::vector<std::shared_ptr<Statement>> emptyArgs = {};
     auto constructorCall = std::make_shared<Call>(objectType, emptyArgs);
+    constructorCall->setSpan(getSpan());   // errors from the inner call (e.g. a private constructor) carry this location
+    const int errorsBeforeCtorCall = console.getErrorCount();
     auto call = std::dynamic_pointer_cast<CallExpression>(constructorCall->express(scope));
     
+    if (!call && console.getErrorCount() > errorsBeforeCtorCall) return nullptr;   // the inner call already said why
     if (!call) {
         std::string suggestion = Console::formatString(
             "To resolve this:\n"

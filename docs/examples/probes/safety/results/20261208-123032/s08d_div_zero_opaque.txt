@@ -1,0 +1,12 @@
+﻿PROBE  : s08d_div_zero_opaque
+TITLE  : S08d - integer divide / modulo by zero with a value the compiler cannot fold (S08b gave 1 = folded UB).
+MODE   : jit
+STATUS : RECORDED CRASH
+EXIT   : 0xC0000094 INT_DIVIDE_BY_ZERO
+SECONDS: 6.31
+
+----- stdout -----
+before divide
+
+----- stderr -----
+

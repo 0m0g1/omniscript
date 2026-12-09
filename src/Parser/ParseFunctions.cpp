@@ -30,6 +30,9 @@ namespace Omniscript {
 std::shared_ptr<FunctionType> g_lambdaExprHint;
 bool g_lambdaExprForm = false;
 std::string g_lastParentInitName;   // set by the last `constructor(...) : Parent(args)` parsed; parseClass validates and clears it
+// `Type can as T { body }` (short form): set by the parser right before parseLambdaFunction. parseFunctionDeclaration then
+// takes no parameter list, no `=>`, and uses this as the return type. Consumed (cleared) on entry.
+std::shared_ptr<Type> g_canAsShortReturn;
 bool g_lambdaExprBuilt = false;   // set when an expression-bodied lambda was just parsed (the typed let must not retype its body)
 
 static std::string spellConstraintForName(const std::vector<std::string>& parts); // defined below
@@ -611,7 +614,10 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
     g_lambdaExprForm = false;
     g_lambdaExprHint = nullptr;
 
-    std::vector<std::shared_ptr<Statement>> parameters = parseParameters();
+    const std::shared_ptr<Type> canAsShortReturn = g_canAsShortReturn;
+    g_canAsShortReturn = nullptr;
+    std::vector<std::shared_ptr<Statement>> parameters;
+    if (!canAsShortReturn) parameters = parseParameters();
 
     // `constructor(x: int) : Parent(x) { ... }` (class constructors only). The clause becomes the first statement of
     // the body, `this.__base.constructor(x);`, so it goes through the normal method-call path (overloads, conversions).
@@ -679,7 +685,7 @@ std::shared_ptr<Statement> Parser::parseFunctionDeclaration(
         returnDataType = parseType();
         returnType = resolveType(returnDataType);
     } else {
-        returnType = resolveType({"void"});
+        returnType = canAsShortReturn ? canAsShortReturn : resolveType({"void"});
     }
 
     std::shared_ptr<BlockStatement> body;

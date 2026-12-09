@@ -32,10 +32,10 @@ $negative = @(
     '^v2a02_closure_type_name$',     # closure type given an int
     '^v2b05_closure_to_fn_error$',   # closure passed where a plain fn is required
     '^v3b04$',                       # untyped let expression lambda: syntax error by design
-    # Known-limitation probes (enum shift value, private/const field, inheritance BUG-010, return-only overload).
+    # Known-limitation probes (enum shift value, private/const field, return-only overload).
     # EXACT names, matched case-SENSITIVELY (-cmatch below): the lowercase c02_liveness etc. are positive tests.
     '^C02_enum_shift_value$', '^C04_private_field$', '^C05_const_field_assign$',
-    '^C06_inheritance$', '^C07_return_only_overload$'
+    '^C07_return_only_overload$'
 )
 
 $errPattern = 'syntax error|type error|semantic error|runtime error|Engine execution failed|Not executing|uncaught exception'

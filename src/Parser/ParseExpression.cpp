@@ -429,6 +429,7 @@ std::shared_ptr<Statement> Parser::parseUnaryExpression() {
 // Handles `expr as T` — binds looser than unary operators (`&x as T` = `(&x) as T`)
 // but tighter than binary (`a + b as T` = `a + (b as T)`). Rust/Swift/C++ all agree.
 std::shared_ptr<Statement> Parser::parseAs() {
+    const Token asStartToken = currentToken;
     std::shared_ptr<Statement> expr = parseUnaryExpression();
 
     while (currentToken.getType() == TokenTypes::As) {
@@ -438,7 +439,11 @@ std::shared_ptr<Statement> Parser::parseAs() {
         std::vector<std::string> typeToCastTo = parseType();
         std::shared_ptr<Type> type = resolveType(typeToCastTo);
         if (!expr) continue;   // keep consuming the `as T` so the parser makes progress; the error is already reported
-        expr = std::make_shared<ASTCast>(expr, type);
+        auto castNode = std::make_shared<ASTCast>(expr, type);
+        // A cast node used to carry no span, so span-based passes (the `safe` region test) never saw it.
+        castNode->setSpan(FileSpan(asStartToken.getLine(), asStartToken.getColumn(),
+                                   previousToken.getLine(), previousToken.getColumn(), asStartToken.getFilePath()));
+        expr = castNode;
     }
 
     return expr;

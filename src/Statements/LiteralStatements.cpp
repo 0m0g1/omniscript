@@ -1,5 +1,7 @@
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/SafeRegions.h>
 #include <omniscript/Statements/LiteralStatements.h>
+#include <omniscript/Statements/AccessStatements.h>   // MemberAccess (`can as` hook call)
 
 #include <omniscript/Core.h>
 #include <omniscript/utils.h>
@@ -13,6 +15,10 @@
 #include <omniscript/Expressions/CastExpression.h>
 
 namespace Omniscript {
+
+// ExpressionStatements.cpp: `can as T` conversion hook lookup (user struct/class VALUE types only).
+bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, const std::string& suffix);
+std::string castHookSuffix(const std::shared_ptr<Type>& target);
 
 // AssignmentsAndGetterStatements.cpp: re-points a parser-made UserDefinedType ("Closure") at the name the
 // scope knows the type by ("I.Closure"), in place, through pointers/references/nullables.
@@ -93,6 +99,21 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
         return nullptr;
     }
 
+    // Rule 3: inside `safe`, no cast to a pointer type from a pointer or an integer. The operand's own span is
+    // tried too, in case this node carries none.
+    if (type && type->isPointer() && (SafeRegions::contains(getSpan()) || SafeRegions::contains(value->getSpan()))) {
+        auto fromTyped = std::dynamic_pointer_cast<TypedStatement>(value);
+        auto fromT = fromTyped ? fromTyped->getType() : nullptr;
+        if (!std::dynamic_pointer_cast<Null>(value) && !std::dynamic_pointer_cast<Nullptr>(value)) {
+            console.reportError(Console::TYPE_ERROR,
+                "Casting to '" + type->toString() + "' is not allowed inside `safe`",
+                "To resolve this:\n1. Use a typed pointer or a generic instead of a cast\n"
+                "2. Or move this cast out of the safe block or function",
+                getSpan());
+            return nullptr;
+        }
+    }
+
     extendContextOf(value);
 
     std::shared_ptr<Expression> result;
@@ -106,6 +127,48 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
             if (!result) return nullptr;
             result->setSpan(this->getSpan());
             return result;
+        }
+    }
+
+    // `x as T` where x is a user type with `can as T`: call the hook (same probe as the operator overloads:
+    // learn the operand's type on a clone in a temp scope, then lower to a method call on the real operand).
+    {
+        const std::string hookSuffix = castHookSuffix(targetType);
+        auto tempScope = scope->createChildScope("temp");
+        auto valueClone = value->clone();
+        extendContextOf(valueClone);
+        auto probe = valueClone->express(tempScope);
+        if (probe && hasOperatorMethod(scope, probe->getType(), hookSuffix)) {
+            auto access = std::make_shared<MemberAccess>(value, "operator" + hookSuffix);
+            access->setArguments({});
+            access->setSpan(getSpan());
+            auto call = access->express(scope);
+            if (!call) return nullptr;
+            if (!Type::isSame(call->getType(), targetType)) {
+                console.reportError(Console::TYPE_ERROR,
+                    "The conversion 'can as " + targetType->toString() + "' of '" + probe->getType()->toString() +
+                    "' returns '" + (call->getType() ? call->getType()->toString() : std::string("?")) +
+                    "', not '" + targetType->toString() + "'",
+                    "To resolve this:\n1. Make the hook return exactly the type after `as`\n"
+                    "2. Or remove the `=> type` part and use the short form `can as T { ... }`",
+                    getSpan());
+                return nullptr;
+            }
+            call->setSpan(getSpan());
+            return call;
+        }
+        // No hook: a struct/class VALUE cast to a number used to fall through to a raw CastExpression.
+        if (probe && probe->getType() && !probe->getType()->isPointer() && !targetType->isPointer() &&
+            std::dynamic_pointer_cast<UserDefinedType>(probe->getType()) &&
+            (probe->getType()->getKind() == Kind::Struct || probe->getType()->getKind() == Kind::Class) &&
+            (isIntegerKind(targetType->getKind()) || isFloatKind(targetType->getKind()) || targetType->getKind() == Kind::Bool)) {
+            console.reportError(Console::TYPE_ERROR,
+                "Cannot cast '" + probe->getType()->toString() + "' to '" + targetType->toString() +
+                "': no conversion 'can as " + targetType->toString() + "' is defined for it",
+                "To resolve this:\n1. Add `" + probe->getType()->toString() + " can as " + targetType->toString() +
+                " { return ...; }`\n2. Or read a field and cast that instead",
+                getSpan());
+            return nullptr;
         }
     }
 
@@ -415,12 +478,20 @@ std::shared_ptr<Expression> IntegerLiteral::express(SymbolTableType scope) {
                 uint64_t w = static_cast<uint64_t>(value) & static_cast<uint64_t>(modulus - 1);
                 int64_t wrapped = static_cast<int64_t>(w);
                 if (!wantUnsigned && (w >> (bits - 1)) & 1) wrapped -= modulus;
-                console.reportWarning(
+                const std::string literalMessage =
                     Console::formatString("Integer literal %lld does not fit in '%s' (range %lld to %lld); it wraps to %lld",
                                           static_cast<long long>(value), type->toString().c_str(),
                                           static_cast<long long>(lo), static_cast<long long>(hi),
-                                          static_cast<long long>(wrapped)),
-                    getSpan());
+                                          static_cast<long long>(wrapped));
+                if (SafeRegions::contains(getSpan())) {
+                    // Inside `safe { }` / `safe function` an out-of-range literal is an error, not a warning.
+                    console.reportError(Console::TYPE_ERROR, literalMessage,
+                        "To resolve this:\n1. Use a value that fits the type\n2. Or use a wider type\n"
+                        "3. This is an error inside `safe`; outside it the same code only warns",
+                        getSpan());
+                } else {
+                    console.reportWarning(literalMessage, getSpan());
+                }
             }
         }
     }

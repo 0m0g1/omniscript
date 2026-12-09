@@ -1,0 +1,13 @@
+﻿PROBE  : s04i_null_read_opaque
+TITLE  : S04i - null READ where the compiler cannot prove the pointer is null (S04a was constant-folded to 0).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.25
+
+----- stdout -----
+before read
+p.x = 9
+
+----- stderr -----
+

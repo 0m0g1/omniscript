@@ -13,6 +13,7 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Types/DerivedTypes.h>
+#include <omniscript/SafeRegions.h>
 
 #include <omniscript/Core.h>
 #include <omniscript/utils.h>
@@ -399,6 +400,44 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     const bool calleeIsType = plainCallee &&
         (std::dynamic_pointer_cast<StructExpression>(plainCallee) ||
          std::dynamic_pointer_cast<ClassExpression>(plainCallee));
+
+    // A bare `method(...)` inside a class means `this.method(...)` (or `Owner.method(...)` for a static method).
+    // Only when nothing else answers to the name, so free functions and local function values keep their meaning.
+    // A statement call `m();` inherits the class name as its access context; a class name is not a receiver.
+    const bool noReceiver = accessContext.empty() || (accessContext.size() == 1 &&
+        std::dynamic_pointer_cast<ClassExpression>(scope->get(accessContext.front())));
+    const bool bareCall = noReceiver &&
+        (!expr || std::dynamic_pointer_cast<GetVariable>(expr)) &&
+        (targetName.empty() || targetName == callee || (isFromAssignment && targetName == instanceName));
+    if (bareCall && !plainCallee && scope->getOverloads(callee).empty()) {
+        std::string findImplicitMethodOwner(SymbolTableType, const std::string&, bool&);
+        bool isStaticMethod = false;
+        const std::string owner = findImplicitMethodOwner(scope, callee, isStaticMethod);
+        if (!owner.empty() && (isStaticMethod || scope->get("this"))) {
+            // `let x = method(...)`: declare `x` from the call's value (same as the function-pointer path below).
+            if (isFromAssignment && !instanceName.empty()) {
+                auto valueCall = std::make_shared<Call>(*this);
+                valueCall->isFromAssignment = false;
+                valueCall->instanceName.clear();
+                auto declaration = std::make_shared<AssignVariable>(instanceName, nullptr, valueCall);
+                declaration->setSpan(this->getSpan());
+                return declaration->express(scope);
+            }
+            if (isStaticMethod) {
+                contextualName = owner + "." + callee;
+            } else {
+                auto self = std::make_shared<GetVariable>("this");
+                self->setSpan(this->getSpan());
+                // `b = method();` arrives with instanceName == "b" (the assignment target). The implicit receiver is
+                // built from instanceName first (addThisArgument), so route through a copy that has none: the
+                // receiver must be `this`, not the variable being assigned.
+                auto receiverCall = std::make_shared<Call>(*this);
+                receiverCall->instanceName.clear();
+                receiverCall->isFromAssignment = false;
+                return receiverCall->handleMemberAccessCall(self, scope);
+            }
+        }
+    }
     
     DEBUG_LOG("The callee is '" + callee + "' target name is '" + targetName + "' and instance name is '" + instanceName + "'.");
     logArgumentDetails();
@@ -715,7 +754,7 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
 }
 
 std::shared_ptr<Expression> Call::handleMemberAccessCall(
-    std::shared_ptr<MemberAccess> memberAccess, SymbolTableType scope) {
+    std::shared_ptr<Statement> memberAccess, SymbolTableType scope) {
     
     DEBUG_LOG("[Call] Handling member access call");
     
@@ -920,6 +959,11 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
     // Step 4: constructors are registered under their mangled name (`A.constructor_i32`...), so the explicit
     // parent call `this.__base.constructor(x)` must call the resolved overload, not the bare `A.constructor`.
     std::string emittedName = methodName;
+    // A bare method call (receiver `this`, not a member access): codegen needs the mangled name, as `this.m()` uses.
+    if (!std::dynamic_pointer_cast<MemberAccess>(memberAccess)) {
+        const std::string mangled = getEvaluatedCalleeName(method, methodName);
+        if (!mangled.empty()) emittedName = mangled;
+    }
     if (callee == "constructor") {
         if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(method)) {
             if (!fe->mangledName.empty()) emittedName = fe->mangledName;
@@ -1727,6 +1771,20 @@ bool Call::processPositionalArguments(
             }
             positionalArgIndex++;
         } 
+        else if (paramName == "this" && scope->get("this") && (!expr || std::dynamic_pointer_cast<GetVariable>(expr)) &&
+                 [&]() {
+                     // A bare method call inside a method (`b = area();`) reached here with no receiver argument: the receiver is
+                     // the enclosing `this`. Without this the hidden `this` parameter fell back to a null default.
+                     auto self = std::make_shared<GetVariable>("this");
+                     self->setSpan(this->getSpan());
+                     auto selfExpr = self->express(scope);
+                     if (!selfExpr) return false;
+                     localScope->set(paramName, selfExpr);
+                     collectedArgs[i] = selfExpr;
+                     return true;
+                 }()) {
+            DEBUG_LOG("[Call] Receiver of a bare method call: the enclosing 'this'");
+        }
         else if (param->defaultValue) {
             DEBUG_LOG("[Call] Using default value for parameter '" + paramName + "'");
             localScope->set(paramName, param->defaultValue);
@@ -2044,7 +2102,18 @@ std::shared_ptr<Expression> Call::createCallExpression(
     // Use collected args directly instead of processing parameters
     std::vector<std::shared_ptr<Expression>> finalArgs = collectedArgs;
     
-    if (std::dynamic_pointer_cast<FunctionExpression>(called)) {
+    if (auto fn = std::dynamic_pointer_cast<FunctionExpression>(called)) {
+        // Rule 3: no manual allocation inside `safe`. Matched on the resolved function (an extern, or anything in
+        // CMem), so a method such as `list.free()` is not affected.
+        const size_t dot = fn->name.rfind('.');
+        const std::string base = dot == std::string::npos ? fn->name : fn->name.substr(dot + 1);
+        const bool allocator = base == "malloc" || base == "calloc" || base == "realloc" || base == "free";
+        if (allocator && (fn->isExtern || fn->name.rfind("CMem.", 0) == 0) && SafeRegions::contains(this->getSpan())) {
+            console.reportError(Console::TYPE_ERROR, "Raw '" + base + "' is not allowed inside `safe`",
+                "To resolve this:\n1. Use `new` / `delete`, an arena, or a List<T>\n"
+                "2. Or move this code out of the safe block or function",
+                this->getSpan());
+        }
         DEBUG_LOG("[Call] Returning CallExpression for '" + evaluatedCallee + "' with " + 
                   std::to_string(finalArgs.size()) + " args");
         auto callExpr = std::make_shared<CallExpression>(evaluatedCallee, finalArgs, type);

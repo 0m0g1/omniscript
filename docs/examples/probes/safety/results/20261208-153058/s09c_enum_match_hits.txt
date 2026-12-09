@@ -1,0 +1,14 @@
+﻿PROBE  : s09c_enum_match_hits
+TITLE  : S09c - do qualified enum patterns in `match` actually select the right arm? (S09a only showed they compile.)
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.22
+
+----- stdout -----
+red
+green
+blue
+
+----- stderr -----
+

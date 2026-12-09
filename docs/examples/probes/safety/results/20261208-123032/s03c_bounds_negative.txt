@@ -1,0 +1,13 @@
+﻿PROBE  : s03c_bounds_negative
+TITLE  : S03c - negative index on a fixed array (read).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.25
+
+----- stdout -----
+before
+a[-1] = 0
+
+----- stderr -----
+

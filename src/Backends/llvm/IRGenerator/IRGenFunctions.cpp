@@ -2,6 +2,7 @@
 // src/Backends/LLVM/IRGenFunctions.cpp
 #include <omniscript/Types/Types.h>
 #include <omniscript/utils.h>
+#include <omniscript/SafeRegions.h>
 #include <omniscript/FunctionAttributes.h>
 
 #include <omniscript/Backends/LLVM/IRGenerator.h>
@@ -92,10 +93,55 @@ void IRGenerator::createEntryFunction() {
     Builder->SetInsertPoint(entry);
 }
 
+// Top-level objects, in declaration order (filled by assignVariable); destroyed in reverse when the program ends.
+std::vector<llvm::GlobalVariable*>& globalDtorList() {
+    static std::vector<llvm::GlobalVariable*> v;
+    return v;
+}
+
+static const char* const kGlobalDtorsName = "__omni_global_dtors";
+
+// The function both `main` wrappers call. Declared when the call is emitted, given its body by fillGlobalDtors.
+static llvm::Function* getGlobalDtorsFunction(llvm::Module* mod, llvm::LLVMContext& ctx) {
+    if (auto* f = mod->getFunction(kGlobalDtorsName)) return f;
+    return llvm::Function::Create(llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), false),
+                                  llvm::Function::InternalLinkage, kGlobalDtorsName, mod);
+}
+
+void fillGlobalDtors(llvm::Module* mod, llvm::LLVMContext& ctx) {
+    llvm::Function* fn = mod->getFunction(kGlobalDtorsName);
+    if (!fn || !fn->empty()) return;   // nobody calls it, or already filled
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", fn));
+    // After an uncaught throw the error flag is still set and a destructor would return early: run none.
+    if (llvm::GlobalVariable* flag = mod->getNamedGlobal("__omni_err_flag")) {
+        llvm::BasicBlock* skip = llvm::BasicBlock::Create(ctx, "uncaught", fn);
+        llvm::BasicBlock* run = llvm::BasicBlock::Create(ctx, "run", fn);
+        b.CreateCondBr(b.CreateICmpNE(b.CreateLoad(b.getInt8Ty(), flag), b.getInt8(0)), skip, run);
+        b.SetInsertPoint(skip);
+        b.CreateRetVoid();
+        b.SetInsertPoint(run);
+    }
+    auto& globals = globalDtorList();
+    for (size_t i = globals.size(); i-- > 0;) {
+        llvm::GlobalVariable* gv = globals[i];
+        if (gv->getParent() != mod) continue;
+        auto* st = llvm::dyn_cast<llvm::StructType>(gv->getValueType());
+        if (!st || !st->hasName()) continue;
+        const std::string prefix = st->getName().str() + ".destructor";
+        for (llvm::Function& f : mod->functions()) {
+            if (f.arg_size() == 1 && f.getName().starts_with(prefix)) { b.CreateCall(&f, { gv }); break; }
+        }
+    }
+    b.CreateRetVoid();
+}
+
 // Step 6c/6e: defines the initializer of every vtable global created so far in `mod` (abstract slot = null). Called from
 // IRGenerator::finalize() (every mode, JIT included) and addMainFunction(); filled globals are skipped, so a second call is a no-op.
+void fillGlobalDtors(llvm::Module* mod, llvm::LLVMContext& ctx);
+
 void fillVTables(llvm::Module* mod, llvm::LLVMContext& ctx) {
     if (!mod) return;
+    fillGlobalDtors(mod, ctx);   // same timing as the vtables: every global and destructor exists by now
     for (auto& entry : vtableGlobals()) {
         llvm::GlobalVariable* gv = entry.second;
         if (entry.first.first != mod || !gv || gv->hasInitializer()) continue;
@@ -206,6 +252,9 @@ void IRGenerator::addMainFunction() {
         Builder->CreateRet(Builder->getInt32(1));
         Builder->SetInsertPoint(clean);
     }
+    // Only on the clean path: with the error flag still set, a destructor would return after its first call.
+    Builder->CreateCall(getGlobalDtorsFunction(Module.get(), *Context));
+    fillGlobalDtors(Module.get(), *Context);
     Builder->CreateRet(topLevelResult);
     
     // Verify the top-level function doesn't call main
@@ -1599,6 +1648,66 @@ void IRGenerator::checkClosureEscapes(llvm::Function* creator) {
     }
 }
 
+// Rule 4: inside `safe`, the address of a local must not be returned, or stored outside the frame.
+static void checkLocalEscapes(llvm::Function* fn, const FileSpan& span) {
+    std::unordered_set<const llvm::Value*> holds;   // local slots that contain a local's address
+    std::unordered_set<const llvm::Value*> active;
+    std::function<bool(llvm::Value*)> isLocal;
+    auto base = [](llvm::Value* p) {
+        while (true) {
+            if (auto* g = llvm::dyn_cast<llvm::GEPOperator>(p)) p = g->getPointerOperand();
+            else if (auto* c = llvm::dyn_cast<llvm::CastInst>(p)) p = c->getOperand(0);
+            else return p;
+        }
+    };
+    isLocal = [&](llvm::Value* v) -> bool {
+        v = base(v);
+        if (llvm::isa<llvm::AllocaInst>(v)) return true;
+        if (!active.insert(v).second) return false;
+        bool result = false;
+        if (auto* l = llvm::dyn_cast<llvm::LoadInst>(v)) {
+            if (l->getType()->isPointerTy() || l->getType()->isAggregateType())
+                result = holds.count(base(l->getPointerOperand())) > 0;
+        } else if (auto* iv = llvm::dyn_cast<llvm::InsertValueInst>(v)) {
+            result = isLocal(iv->getAggregateOperand()) || isLocal(iv->getInsertedValueOperand());
+        } else if (llvm::isa<llvm::PHINode>(v) || llvm::isa<llvm::SelectInst>(v)) {
+            for (llvm::Value* op : llvm::cast<llvm::Instruction>(v)->operands())
+                if (!op->getType()->isIntegerTy(1) && isLocal(op)) { result = true; break; }
+        }
+        active.erase(v);
+        return result;
+    };
+
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (llvm::BasicBlock& bb : *fn)
+            for (llvm::Instruction& i : bb)
+                if (auto* s = llvm::dyn_cast<llvm::StoreInst>(&i)) {
+                    llvm::Value* dst = base(s->getPointerOperand());
+                    if (llvm::isa<llvm::AllocaInst>(dst) && isLocal(s->getValueOperand()) && holds.insert(dst).second)
+                        changed = true;
+                }
+    }
+
+    for (llvm::BasicBlock& bb : *fn)
+        for (llvm::Instruction& i : bb) {
+            const char* how = nullptr;
+            if (auto* r = llvm::dyn_cast<llvm::ReturnInst>(&i)) {
+                if (r->getReturnValue() && isLocal(r->getReturnValue())) how = "returned";
+            } else if (auto* s = llvm::dyn_cast<llvm::StoreInst>(&i)) {
+                if (isLocal(s->getValueOperand()) && !isLocal(s->getPointerOperand())) how = "stored outside the function's frame";
+            }
+            if (how) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "The address of a local is " + std::string(how) + " in '" + fn->getName().str() +
+                    "'; it would outlive the local (not allowed inside `safe`)",
+                    "To resolve this:\n1. Return or store a copy of the value\n2. Or let the caller pass in the storage",
+                    span);
+                return;
+            }
+        }
+}
+
 void IRGenerator::generateFunctionBody( 
     const std::string& name,
     llvm::Function* function,
@@ -2025,7 +2134,17 @@ void IRGenerator::generateFunctionBody(
     popScope();  // Parameters + function body scope
     DEBUG_LOG("Popped function scope");
 
-    checkClosureEscapes(function);   // closures created in this body must only be called, not used as values
+    checkClosureEscapes(function);
+    {
+        FileSpan safeSpan;
+        bool found = false, allSafe = true;
+        for (const auto& e : body) {
+            if (!e || !e->getSpan().hasPosition()) continue;
+            if (!SafeRegions::contains(e->getSpan())) { allSafe = false; break; }
+            if (!found) { safeSpan = e->getSpan(); found = true; }
+        }
+        if (found && allSafe) checkLocalEscapes(function, safeSpan);
+    }   // closures created in this body must only be called, not used as values
 
     Builder->restoreIP(savedIP); 
 
@@ -2077,6 +2196,7 @@ void IRGenerator::generateFunctionBody(
         }
 
         wb.SetInsertPoint(clean);
+        wb.CreateCall(getGlobalDtorsFunction(Module.get(), *Context));   // body added later by fillGlobalDtors
         if (fnType->getReturnType()->isVoidTy()) wb.CreateRet(wb.getInt32(0));
         else wb.CreateRet(userResult);
     }

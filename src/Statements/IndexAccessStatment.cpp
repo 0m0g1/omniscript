@@ -16,6 +16,9 @@
 #include <omniscript/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Symboltable.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeConstant.h>
+#include <omniscript/Types/DerivedTypes.h>
 
 namespace Omniscript {
 
@@ -89,6 +92,26 @@ std::shared_ptr<Expression> IndexAccess::express(SymbolTableType scope) {
     }
     
     setType(elementType);
+    
+    // `safe`: a constant index outside a fixed-size array is an error (reads and writes alike).
+    if (SafeRegions::contains(getSpan())) {
+        auto containerType = containerExpr->getType();
+        int64_t k = 0;
+        if (containerType && containerType->isFixedArray() && safeConstant(index, k)) {
+            auto fixed = std::dynamic_pointer_cast<FixedArrayType>(containerType);
+            if (fixed && fixed->size > 0 && (k < 0 || static_cast<uint64_t>(k) >= fixed->size)) {
+                auto sp = index->getSpan();
+                console.reportError(
+                    Console::TYPE_ERROR,
+                    "Constant index " + std::to_string(k) + " is out of bounds for an array of " +
+                        std::to_string(fixed->size) + " elements",
+                    "To resolve this:\n1. Use an index between 0 and " + std::to_string(fixed->size - 1),
+                    sp.hasPosition() ? sp : getSpan()
+                );
+                return nullptr;
+            }
+        }
+    }
     
     // Handle assignment if present
     auto assignmentExpr = processAssignment(scope);

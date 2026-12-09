@@ -1,0 +1,23 @@
+﻿PROBE  : s03b_bounds_var_read
+TITLE  : S03b - variable index walks past the end of a fixed array (read).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.28
+
+----- stdout -----
+a[0] = 10
+a[1] = 11
+a[2] = 12
+a[3] = 13
+a[4] = -713927752
+a[5] = 347
+a[6] = -679922992
+a[7] = 347
+a[8] = 16
+a[9] = 0
+a[10] = -679799888
+a[11] = 347
+
+----- stderr -----
+

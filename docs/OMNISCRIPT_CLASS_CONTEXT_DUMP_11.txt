@@ -1,0 +1,102 @@
+# OMNISCRIPT CLASS WORK - CONTEXT DUMP #11
+(2026-12-08, updated after P1 was verified; supersedes #10. Keep as OMNISCRIPT_CLASS_CONTEXT_DUMP_11.txt.)
+
+Goal: class inheritance, access modifiers, static members, virtual dispatch, generic classes. Class FEATURES are done.
+This chat only closed the small leftovers below. Syntax is FROZEN. Probes: P25. Regression suite: run_regressions.ps1 (47 probes).
+DO NOT ask the user about regressions or the old probes (p25_step7, 6d/6e/6f, n6d_1/2, n7_1/2): the user says those are closure probes, not
+class work, and reports when something breaks. run_regressions.ps1 was reported OK after patches 1 and 3 (NOT after patches 4 and 5).
+
+## WORKING PREFS
+- Terse; COMPLETE file rewrites for the user (CRLF kept); the syntax guide .md is LF.
+- Compiler bugs: say which C++ files to send, fix in the compiler. Iterate from console output.
+- RELEASE exe: .\bin\Release-windows-x86_64\Osengine.exe file.os   Build: make config=release -j7. Claude cannot build or run.
+- Check uploads exist before claiming to have read them (ls /mnt/user-data/uploads). Uploads may be EMPTY in a new chat: ask for re-upload.
+- Patch uploaded files with a CRLF-aware python script (read bytes, \r\n -> \n, assert each anchor count==1, write back \r\n), copy to
+  /mnt/user-data/outputs, deliver with present_files. If a file was patched earlier in the SAME chat, patch the outputs copy, not the upload.
+- bash_tool is /bin/sh: no brace expansion, no process substitution (<(...)); one syntax error aborts the WHOLE command, so run the patch
+  and the diff as separate steps (diff via temp files).
+- Release builds have NO debug logging (--debug prints "no debug logging"); logs under .omniscript\logs come from the Debug build. PowerShell: Select-String has no -Recurse (pipe Get-ChildItem -Recurse -File into it).
+- Debug aids: --emit-ir -O 0 -o x.ll file.os (use a fresh -o name; "Up to date" = not rewritten), --debug (.omniscript\logs), OS_TRACE_DEFAULTS=1.
+
+## PATCHES DELIVERED THIS CHAT (P1, P4, P5 VERIFIED; P3 cosmetic, untested)
+*** CLASS WORK IS DONE. Verified by user: test.os = `4 4 4 4 5` x2; probe s05e_dtor_scopes.os output matches s05e_expected.txt exactly (A-H); run_regressions.ps1 OK. ***
+Probe: docs\examples\probes\safety\s05e_dtor_scopes.os + s05e_expected.txt (bare block, typed let, arena blocks, new(ar), heap delete, return/continue inside arena).
+P1  src\Statements\CallStatement.cpp  (item 1: `b = area();` got a null receiver)   *** VERIFIED: test.os prints `4 4 4 4 5` twice ***
+    Real cause (from the Debug log): the call resolved to Shape.area but "No argument provided for 'this', using default value" -> the hidden
+    `this` parameter defaulted to null. (Earlier hypotheses about instanceName / the bareCall test were WRONG and are NOT in the code.)
+    Fix: in Call::processPositionalArguments, before the `param->defaultValue` branch: if paramName == "this" && scope->get("this") && the call has no
+    explicit receiver (expr null or a GetVariable), the argument is GetVariable("this")->express(scope). Calls from free functions are unaffected.
+    Also in the file (harmless, unproven): the bare-call branch of Call::express goes through a copy with instanceName cleared (receiverCall).
+P3  src\Statements\PrototypeStatements.cpp  (item 3: `new P()` duplicate location-less private-ctor error + trailing runtime error)
+    ObjectConstructorStatement::express built its inner Call with no span and always added "Failed to create instance of 'X'".
+    Fix: constructorCall->setSpan(getSpan()); if the inner call failed AND console.getErrorCount() grew, return nullptr silently.
+    Verify: `let q: P* = new P();` -> one located private-ctor error, no trailing runtime error. A remaining 2nd private-ctor error would
+    come from another call site (unknown).
+P4  *** VERIFIED (s05e case B) *** src\Backends\llvm\IRGenerator\IRGenAssignmentsAndGetters.cpp  (item 4: typed `let s: Res = Res("B");` destroyed twice)
+    Cause: the ctor call makes a temp alloca registered for destruction; the typed let copies it into `s` and registers `s` too.
+    Fix: snapshot dtorScopes_ depth/size before codegen of the initializer; if it added exactly one entry whose ptr == initValue, call
+    unregisterDtorLocal(temp) after the store. `let s: T = other;` registers nothing so it is untouched.
+    Verify: S05d case B prints the dtor ONCE at block end. If still twice: initValue is not the temp alloca (e.g. a loaded value); send --emit-ir.
+P5  *** VERIFIED (s05e cases C-E, G, H) *** src\Backends\llvm\IRGenerator\IRGeneratorCodegen.cpp  (item 5: locals/defers/new(a) objects in a block destroyed at FUNCTION end)
+    Cause: BlockExpression codegen (the `if (auto block = ...BlockExpression)` branch, ~line 800+) never opened a destructor scope. Only function
+    bodies, for/while bodies and if/else branches did. parseArena (src\Parser\ParseStatements.cpp ~475) lowers `arena a { body }` to a block:
+    `let __arena_a: Arena; let a: Arena* = &__arena_a; defer __arena_a.destroy(); { body }` - parser is FINE.
+    Fix: a RAII BlockDtorScope before the second-pass loop: beginDtorScope() only when !dtorScopes_.empty() (inside a function; file level
+    unchanged so top-level `let` global storage keeps working); destructor calls endDtorScope() (emits dtors unless a terminator exists, then pops).
+    RISK: this touches EVERY nested block, including function bodies (a harmless extra inner scope in theory). RUN run_regressions.ps1 FIRST.
+    Verify: S05d matrix. Expected: arena blocks (C/D/E): dtors run at ARENA END (body locals/new(e) objects before the arena memory is freed);
+    A once at block end; B once; F once. Also check `return` / `break` / `continue` inside an arena block still run the arena's defer.
+    Unknown: S05d said bare-block case A already ended at block end; the source shows no scope for bare blocks, so either that probe's
+    ordering hid it or something else handles it. If P5 changes case A, compare before/after.
+Output files are in /mnt/user-data/outputs of THIS chat only (gone in a new chat): CallStatement.cpp, PrototypeStatements.cpp,
+IRGenAssignmentsAndGetters.cpp, IRGeneratorCodegen.cpp. The user must copy them into the repo.
+
+## OPEN, IN ORDER
+1. Nothing required for classes. Optional: check P3 (`let q: P* = new P();` -> one located error, no trailing runtime error); it is cosmetic.
+2. Next, outside class work: exit code for scripts WITHOUT main (AOT not probed), `let o: int? = null;` typed as Int32 (safety bug 3),
+   trait bug fixes + redesign, untyped lambda params, smart pointer types, showcase projects. Safety design continues in the safety chat.
+
+## KNOWN CLASS GAPS (optional, parked)
+private/protected inheritance parsed and ignored; virtual calls skip by-value struct copy ctor and closure env; override matching ignores types
+(name + param count); function-pointer fields called as methods unchecked; dotted generic bases / multiple bases; Box<int*>; Pair<int,int>();
+static fields of generic classes; imported-module vtables/generic classes; catch-by-base slices (no thrown-object dtor); 8-level chain;
+module-qualified spellings; brace literal / implicit base ctor with private ctor.
+Global-dtor limits: skipped after an uncaught throw; custom --entry under JIT; globals in imported modules untested; top-level `let` in an untaken `if`
+destroys a zeroed object; copying one global object into another destroys both copies.
+
+## SYNTAX FACTS
+Class body: field `name: type = value;`, method `name(args) => ret { }` (no `=> R` = void), `constructor(...) { }`, `~destructor() { }`, `static` before a method
+or field. Modifiers before members: public/private/protected/override/virtual/static/final/abstract; members PRIVATE unless marked (ctor/dtor public).
+Calls: Class.method(args); bare static names work inside the class; bare method names work like this.method() (a free function of the same name wins).
+Generic: class Box<T> { }, Box<int>(args), new Box<int>(args), class D<T> : Animal, class E : Parent<int>, class C<T> : Parent<T>.
+Locals `let x = ...;`, `let x: T;` (front end makes it `let x: T = <null of type T>`; top-level `let x: T;` runs the ctor and gets global storage).
+new T(), delete p;, p.field on pointers (no ->), return expr;. Write this.n in ctors. T& param accepts a plain T value.
+Print: module Console = import "standard/1/Console.os"; Console.println(`text ${x}`) (backticks only).
+try/catch: try {..} catch (e: T) {..} catch {..}, throw expr;, exact or base class matches, 64-byte payload.
+arena a { ... }: contextual keyword only for `arena <identifier> {`; new(a) T(args) allocates from it.
+
+## HOW CLASSES WORK (reference)
+Parser::parseClass (ParseObjects.cpp): method names Class.method, default ctor Class.constructor first, default dtor last.
+ConstructClassPrototype::express (PrototypeStatements.cpp): base resolved first; layout { Base __base, [__vptr], own fields }; tables classAccessTable,
+classStaticTable/classStaticInits, classMethodTable (VirtualMethodInfo), abstractClassSet; checkClassInstantiable, checkClassMemberAccess,
+isStaticClassMember, findStaticFieldOwner, enclosingClassName. ObjectConstructorStatement::express is in the same file (~line 1200).
+IRGeneratorObjects.cpp: classBaseNames(), typeFieldDefaultExprs(), vtable registries, createStructInstance (ctor-call path of T()/new; registers the local
+for destruction), global storage + registerGlobalDtor.
+IRGenFunctions.cpp generateFunctionBody (~1720-1900): FnDtorGuard + beginDtorScope + dtorBase_; ctor stores own defaults, then base defaults +
+Base.constructor, then vptr; addMainFunction emits __user_main and main (calls __omni_global_dtors before ret); fillVTables in finalize.
+IRGenAssignmentsAndGetters.cpp assignVariable: let x: T; defaults, derived local ctor call, global ctor call, typed-let init path (P4).
+IRGenControlFlow.cpp: registerDtorLocal (dedupes by alloca), unregisterDtorLocal, emitDtors(fromDepth, skip), registerDefer, createNew (new(a): Arena.alloc/
+Arena.record), if/for/while beginDtorScope/endDtorScope. IRGenerator.h: DtorLocal {ptr, structName, deferred, deferScope}, dtorScopes_, dtorBase_,
+inline beginDtorScope/endDtorScope (endDtorScope emits only if the block has no terminator, then pops).
+IRGeneratorCodegen.cpp: expression dispatch, BlockExpression branch (P5), virtual-call lowering, generic instance emission.
+Statements: CallStatement.cpp (Call::express; bare-call routing; handleMemberAccessCall), AssignmentsAndGetterStatements.cpp (AssignVariable; generic RHS
+path is value->express(scope)). Arena: standard\1\Arena.os (struct Arena {head, used, size, dtors; alloc, record, destroy}); parseArena in ParseStatements.cpp.
+Class names mangled: Class.method(ParamTypes). try/catch: IRGenTry.cpp.
+
+## FILES TO UPLOAD IN A NEW CHAT (repo versions, after the user copied the patches)
+CallStatement.cpp, PrototypeStatements.cpp, IRGenAssignmentsAndGetters.cpp, IRGeneratorCodegen.cpp, IRGenControlFlow.cpp, IRGeneratorObjects.cpp,
+IRGenFunctions.cpp, IRGeneratorInitializersAndFinalizers.cpp, IRGenerator.h, ParseStatements.cpp, CallableStatement.h, OMNISCRIPT_SYNTAX_GUIDE.md.
+Locate:
+Get-ChildItem src, include -Recurse -File -Include CallStatement.cpp,PrototypeStatements.cpp,IRGenAssignmentsAndGetters.cpp,IRGeneratorCodegen.cpp,IRGenControlFlow.cpp,IRGeneratorObjects.cpp,IRGenFunctions.cpp,IRGeneratorInitializersAndFinalizers.cpp,IRGenerator.h,ParseStatements.cpp,CallableStatement.h | Select-Object FullName, Length, LastWriteTime
+
+To continue: upload this dump, then the test results of P1, P3, P4, P5 (and the files above only if a patch must change).

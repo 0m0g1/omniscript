@@ -1,0 +1,31 @@
+﻿PROBE  : s05d_dtor_matrix
+TITLE  : S05d - when do destructors run, and how many times? (S05a: they ran AFTER the arena block, the stack one TWICE.)
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.24
+
+----- stdout -----
+A: bare block, inferred let
+    in A
+    dtor A
+B: bare block, typed let
+    in B
+    dtor B
+    dtor B
+C: arena, inferred stack let
+    in C
+D: arena, typed stack let
+    in D
+E: arena, new(e) only
+    in E
+F: heap new + delete
+    dtor F
+end of main
+    dtor E
+    dtor D
+    dtor D
+    dtor C
+
+----- stderr -----
+

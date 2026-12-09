@@ -261,6 +261,11 @@ std::shared_ptr<Statement> Parser::parseIdentifier() {
     span.start.col = startToken.getColumn();
     span.start.filePath = startToken.getFilePath();
 
+    // `x++` is lowered to an assignment only when it is a whole statement.
+    const TokenTypes beforeId = previousToken.getType();
+    const bool startsStatement = beforeId == TokenTypes::Newline || beforeId == TokenTypes::Semicolon ||
+        beforeId == TokenTypes::LeftBrace || beforeId == TokenTypes::RightBrace ||
+        beforeId == TokenTypes::RightParen || previousToken.getValue() == "else";
     std::string rootIdentifier = currentToken.getValue();
     DEBUG_LOG("The root identifier is '" + rootIdentifier + "'.");
     eat(TokenTypes::Identifier, [&]() {
@@ -723,7 +728,13 @@ std::shared_ptr<Statement> Parser::parseIdentifier() {
             continue;
         }
         
-        else if (!deferAssignment && isAssignmentExpression(currentToken.getType())) {
+        else if (!deferAssignment && isAssignmentExpression(currentToken.getType()) &&
+                 ((currentToken.getType() != TokenTypes::Increment && currentToken.getType() != TokenTypes::Decrement) ||
+                  (startsStatement && (lexer.peekToken(1).getType() == TokenTypes::Semicolon ||
+                                       lexer.peekToken(1).getType() == TokenTypes::Newline ||
+                                       lexer.peekToken(1).getType() == TokenTypes::RightBrace ||
+                                       lexer.peekToken(1).getType() == TokenTypes::RightParen ||
+                                       lexer.peekToken(1).getType() == TokenTypes::EOI)))) {
             // Assignment
             expr = parseAssignment(expr);
             if (!expr) {

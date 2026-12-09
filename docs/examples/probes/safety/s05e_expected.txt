@@ -1,0 +1,25 @@
+in A
+dtor 1
+after A
+in B
+dtor 2
+after B
+in C
+dtor 3
+after C
+in D
+dtor 4
+after D
+in E
+dtor 5
+after E
+dtor 6
+after F
+in G
+dtor 7
+after G 1
+iter 1
+dtor 8
+iter 2
+dtor 8
+after H

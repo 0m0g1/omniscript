@@ -1,0 +1,15 @@
+﻿PROBE  : s04b_null_deref_write
+TITLE  : S04b - write a field through a nullptr struct pointer.
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 1
+SECONDS: 0.21
+DIAGNOSTICS:
+L? error: uncaught exception (a throw had no matching catch)
+
+----- stdout -----
+before write
+
+----- stderr -----
+error: uncaught exception (a throw had no matching catch)
+

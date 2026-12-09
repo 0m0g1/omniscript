@@ -1,0 +1,13 @@
+﻿PROBE  : s03a_bounds_const_read
+TITLE  : S03a - constant out-of-range index on a fixed array (read).
+MODE   : jit
+STATUS : RECORDED
+EXIT   : 0
+SECONDS: 0.23
+
+----- stdout -----
+before
+a[9] = 0
+
+----- stderr -----
+

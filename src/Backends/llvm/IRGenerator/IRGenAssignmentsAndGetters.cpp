@@ -475,12 +475,15 @@ llvm::Value* IRGenerator::assignVariable(
                 llvm::BasicBlock& entryBlock = initFunc->getEntryBlock();
                 Builder->SetInsertPoint(&entryBlock, entryBlock.begin());
             }
+            std::unordered_map<std::string, std::string>& classBaseNames();
+            auto* declSt = llvm::cast<llvm::StructType>(type);
+            const bool derivedClass = classBaseNames().count(declSt->getName().str()) > 0;
             std::vector<llvm::Value*> defaults;
             if (collectStructDefaults(defaults)) {
                 auto* st = llvm::cast<llvm::StructType>(type);
-                bool allConst = true;
+                bool allConst = !derivedClass;   // element 0 (`__base`) has only a null placeholder
                 std::vector<llvm::Constant*> consts;
-                for (unsigned i = 0; i < defaults.size(); ++i) {
+                for (unsigned i = 0; allConst && i < defaults.size(); ++i) {
                     auto* c = llvm::dyn_cast<llvm::Constant>(defaults[i]);
                     if (!c || c->getType() != st->getElementType(i)) { allConst = false; break; }
                     consts.push_back(c);
@@ -489,10 +492,18 @@ llvm::Value* IRGenerator::assignVariable(
                     gVar->setInitializer(llvm::ConstantStruct::get(st, consts));
                 } else {
                     for (unsigned i = 0; i < defaults.size(); ++i) {
+                        if (i == 0 && derivedClass) continue;
                         llvm::Value* v = fitToField(defaults[i], st->getElementType(i));
                         if (!v) continue;   // incompatible default: leave this field zero
                         Builder->CreateStore(v, Builder->CreateStructGEP(st, gVar, i));
                     }
+                }
+            }
+            // A derived class: its zero-argument constructor initialises the embedded base (same as the local case).
+            if (derivedClass && implicitNullInit) {
+                const std::string ctorPrefix = declSt->getName().str() + ".constructor";
+                for (llvm::Function& f : activeModule->functions()) {
+                    if (f.getName().starts_with(ctorPrefix) && f.arg_size() == 1) { Builder->CreateCall(&f, { gVar }); break; }
                 }
             }
             if (!inInit) Builder->restoreIP(savedIP);
@@ -674,6 +685,12 @@ llvm::Value* IRGenerator::assignVariable(
             }
         }
 
+        // A top-level object (not a function's `static`) is destroyed when the program ends.
+        if (!statement->isStatic && type->isStructTy()) {
+            std::vector<llvm::GlobalVariable*>& globalDtorList();
+            globalDtorList().push_back(gVar);
+        }
+
         activeScope->set(name, gVar);
         return gVar;
     }
@@ -742,8 +759,21 @@ llvm::Value* IRGenerator::assignVariable(
                 Builder->CreateStore(rhs, alloca, isVolatile);
             }
         } else {
+            const size_t dtorDepthBeforeInit = dtorScopes_.size();
+            const size_t dtorCountBeforeInit = dtorScopes_.empty() ? 0 : dtorScopes_.back().size();
             llvm::Value* initValue = codegen(statement->getValue(), scope);
             if (!initValue) return nullptr; // error already reported
+
+            // `let s: T = T(..)`: the constructor call builds a temporary and registers it for destruction. The value is
+            // copied into `s`, which is registered below, so the temporary must stop being an owner (else it is destroyed twice).
+            // Only an entry that THIS initializer just registered counts: `let s: T = other;` registers nothing.
+            llvm::Value* freshTemp = nullptr;
+            if (!dtorScopes_.empty() && dtorScopes_.size() == dtorDepthBeforeInit &&
+                dtorScopes_.back().size() == dtorCountBeforeInit + 1) {
+                const DtorLocal& added = dtorScopes_.back().back();
+                if (added.ptr && !added.deferred && added.ptr->stripPointerCasts() == initValue->stripPointerCasts())
+                    freshTemp = initValue;
+            }
 
             // `let c: closure(T) => R = f;`: a function name (plain or capturing local function) becomes { code, env }
             if (type == closureStructType()) {
@@ -797,20 +827,38 @@ llvm::Value* IRGenerator::assignVariable(
             
             llvm::StoreInst* store = Builder->CreateStore(initValue, alloca, isVolatile);
             store->setAlignment(align);
+            if (freshTemp) unregisterDtorLocal(freshTemp);   // `alloca` now owns the object
         }
     } else {
         llvm::Value* zeroInit = llvm::Constant::getNullValue(type);
         Builder->CreateStore(zeroInit, alloca);
 
         // `let r: R;` of a struct with field defaults: store them over the zero fill.
+        // A derived class has its base embedded as element 0 (`__base`): that element is initialised by the
+        // constructor chain below, never from the defaults list (whose entry for it is a null placeholder).
+        std::unordered_map<std::string, std::string>& classBaseNames();
+        auto* declSt = llvm::dyn_cast<llvm::StructType>(type);
+        const bool derivedClass = declSt && declSt->hasName() && classBaseNames().count(declSt->getName().str()) > 0;
         std::vector<llvm::Value*> defaults;
         if (structDefaultsApply() && collectStructDefaults(defaults)) {
             auto* st = llvm::cast<llvm::StructType>(type);
             for (unsigned i = 0; i < defaults.size(); ++i) {
+                if (i == 0 && derivedClass) continue;
                 llvm::Value* v = fitToField(defaults[i], st->getElementType(i));
                 if (!v) continue;   // incompatible default: leave this field zero
                 Builder->CreateStore(v, Builder->CreateStructGEP(st, alloca, i));
             }
+        }
+        // A derived class: run its zero-argument constructor, which stores the base's field defaults and calls
+        // Base.constructor (the same chain `D()` runs). Without it `let d: D;` left the inherited fields zero.
+        if (derivedClass && implicitNullInit && structDefaultsApply() && Builder->GetInsertBlock()) {
+            llvm::Function* zeroCtor = nullptr;
+            const std::string ctorPrefix = declSt->getName().str() + ".constructor";
+            for (llvm::Function& f : Builder->GetInsertBlock()->getModule()->functions()) {
+                if (f.getName().starts_with(ctorPrefix) && f.arg_size() == 1) { zeroCtor = &f; break; }
+            }
+            if (zeroCtor) Builder->CreateCall(zeroCtor, { alloca });
+            else DEBUG_LOG("[defaults] derived class '" + declSt->getName().str() + "' has no emitted zero-argument constructor yet");
         }
     }
 
