@@ -1551,6 +1551,8 @@ std::shared_ptr<Literal> Array::castTo(std::shared_ptr<Type> targetType) const {
     return nullptr;
 }
 
+std::string canonicalTypeName(const std::string& name);   // defined elsewhere (see CallStatement.cpp)
+
 std::shared_ptr<Expression> StringTemplateStatement::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
 
@@ -1566,6 +1568,30 @@ std::shared_ptr<Expression> StringTemplateStatement::express(SymbolTableType sco
         auto e = part->express(scope);
         if (!e) {
             return nullptr;   // the embedded expression already reported its error
+        }
+
+        // A `String` value (for example what Console.input returns): interpolate its text, as `${s.cstr()}` would.
+        {
+            std::shared_ptr<Type> partType = e->getType();
+            if (!partType) {
+                if (auto typed = std::dynamic_pointer_cast<TypedStatement>(part)) partType = typed->getType();
+            }
+            if (partType && !partType->isPointer()) {
+                if (auto udt = std::dynamic_pointer_cast<UserDefinedType>(partType)) {
+                    for (const std::string& n : { udt->name, canonicalTypeName(udt->name) }) {
+                        const std::string method = n + ".cstr";
+                        if (scope->get(method) || !scope->getOverloads(method).empty()) {
+                            auto access = std::make_shared<MemberAccess>(part, "cstr");
+                            access->setArguments({});
+                            access->setSpan(getSpan());
+                            auto call = access->express(scope);
+                            if (!call) return nullptr;
+                            e = call;
+                            break;
+                        }
+                    }
+                }
+            }
         }
         StringTemplateExpression::Part p;
         p.expr = e;

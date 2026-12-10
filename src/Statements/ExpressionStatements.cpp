@@ -439,6 +439,45 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
         return nullptr;   // rightType is dereferenced below
     }
 
+    // An operand that is a plain variable has not been expressed yet, so getType() above may hold a placeholder
+    // (it showed up as 'Int64' for a String). Ask the scope, the same way GetVariable::express does.
+    {
+        auto freshType = [&](const std::shared_ptr<Statement>& s, const std::shared_ptr<Type>& cur) -> std::shared_ptr<Type> {
+            if (auto gv = std::dynamic_pointer_cast<GetVariable>(s)) {
+                if (auto e = scope->get(gv->getName())) {
+                    if (e->getType()) return e->getType();
+                }
+            }
+            return cur;
+        };
+        leftType  = freshType(leftOrig,  leftType);
+        rightType = freshType(rightOrig, rightType);
+    }
+
+    // String concatenation with text on the left: `"Hello " + name` (or `char* + String`) becomes
+    // name.concatLeft("Hello "). `String + text` needs nothing here: String defines `can +`.
+    if (op.getType() == TokenTypes::Plus) {
+        auto isCStr = [](const std::shared_ptr<Type>& t) {
+            return t && t->isPointer() && t->getPointeeType() && t->getPointeeType()->isChar(8);
+        };
+        auto hasMethod = [&](const std::shared_ptr<Type>& t, const std::string& m) {
+            auto udt = std::dynamic_pointer_cast<UserDefinedType>(t);
+            if (!udt || t->isPointer()) return false;
+            for (const std::string& n : { udt->name, canonicalTypeName(udt->name) }) {
+                const std::string full = n + "." + m;
+                if (scope->get(full) || !scope->getOverloads(full).empty()) return true;
+            }
+            return false;
+        };
+        const bool leftIsText = std::dynamic_pointer_cast<StringLiteral>(leftOrig) || isCStr(leftType);
+        if (leftIsText && hasMethod(rightType, "concatLeft")) {
+            auto access = std::make_shared<MemberAccess>(rightOrig, "concatLeft");
+            access->setArguments({ leftOrig });
+            access->setSpan(getSpan());
+            return access->express(scope);
+        }
+    }
+
     // Operator overloading: `a <op> b` where a's type defines `can <op>` becomes the method call a.operator<op>(b).
     // Primitives, raw pointers and char* never match (hasOperatorMethod needs a user struct/class type).
     if (const char* opSuffix = operatorSuffix(op.getType())) {

@@ -201,6 +201,33 @@ struct String {
     /// `s += "text"`: appends the C string, in place.
     can += (src: char*) => void { this.append(src); }
 
+    /// `s + "text"`: a new String holding both; `s` is unchanged.
+    can + (other: char*) => String {
+        let out: String;
+        out.arena = this.arena;
+        out.appendN(this.cstr(), this.len);
+        out.append(other);
+        return out;
+    }
+
+    /// `s + &t`: a new String holding both. Operands are passed as pointers.
+    can + (other: String*) => String {
+        let out: String;
+        out.arena = this.arena;
+        out.appendN(this.cstr(), this.len);
+        out.appendN(other.cstr(), other.len);
+        return out;
+    }
+
+    /// Backs `"text" + s`: the compiler turns it into `s.concatLeft("text")`.
+    concatLeft(prefix: char*) => String {
+        let out: String;
+        out.arena = this.arena;
+        out.append(prefix);
+        out.appendN(this.cstr(), this.len);
+        return out;
+    }
+
     // ---- building ----
 
     /// Replaces the contents with the C string `src`.

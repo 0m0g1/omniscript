@@ -10,6 +10,19 @@ llvm_version = "23"
 -- Install with: pacman -S mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-gcc
 msys_root = os.getenv("MSYS2_ROOT") or "C:/msys64/ucrt64"
 
+-- Release folder extras. Files in the repo root that are copied next to Osengine.exe,
+-- so the bin/<cfg> folder can be zipped and shipped as it is.
+release_files = { "LICENSE", "THIRD_PARTY.md", "README.md" }
+
+-- Set to true to also ship docs/examples (can be large: tests, benchmarks, saved outputs).
+ship_examples = false
+
+-- Set to true to ship a smaller llvm-mingw: skips clangd, clang-tidy, clang-format, lldb*,
+-- llvm-cov/profdata/pdbutil, make, widl, gendef, sanitizer/fuzzer runtimes (libclang_rt.*), and the i686 / aarch64 / armv7 / arm64ec
+-- wrappers and sysroots, and the LLDB python folder (x86_64 Windows linking is kept). Delete bin/<cfg>/toolchain before
+-- rebuilding (robocopy /MIR does not remove files that are already there), then test --make.
+slim_toolchain = true
+
 -- Copies the needed LLVM files from MSYS2 into dependencies/llvm,
 -- but only the pieces that are missing. Runs when you run premake5.
 local function sync_llvm()
@@ -147,6 +160,17 @@ project "Osengine"
     local std_src = path.translate(_SCRIPT_DIR .. "/standard", "\\")
     local dep_src = path.translate(_SCRIPT_DIR .. "/dependencies", "\\")
     local tc_src  = path.translate(_SCRIPT_DIR .. "/dependencies/toolchain/llvm-mingw", "\\")
+    local tc_slim = slim_toolchain
+        and (" /XF clangd.exe clang-tidy.exe clang-format.exe lldb*.exe llvm-cov.exe llvm-profdata.exe"
+          .. " llvm-pdbutil.exe mingw32-make.exe widl.exe gendef.exe i686-*.exe aarch64-*.exe armv7-*.exe"
+          .. " liblldb.dll libpython3*.dll"
+          .. " libclang_rt.asan* libclang_rt.tsan* libclang_rt.msan* libclang_rt.lsan* libclang_rt.ubsan*"
+          .. " libclang_rt.dfsan* libclang_rt.hwasan* libclang_rt.fuzzer* libclang_rt.memprof* libclang_rt.xray*"
+          .. " libclang_rt.scudo* libclang_rt.rtsan* libclang_rt.nsan* libclang_rt.gwp_asan*"
+          .. " arm64ec-*.exe *uwp*.exe"
+          .. " /XD i686-w64-mingw32 aarch64-w64-mingw32 armv7-w64-mingw32 arm64ec-w64-mingw32"
+          .. " '" .. tc_src .. "\\python'")
+        or ""
 
     files { "src/**.cpp" }
 
@@ -196,14 +220,34 @@ project "Osengine"
             -- Runtime DLLs of dependencies/ (glfw, stb, libcurl, ...) keep their relative layout
             -- under bin/<cfg>/dependencies so extern paths like "dependencies/glfw/.../glfw3.dll"
             -- still resolve (relative to the toolchain root). Only *.dll are copied; headers,
-            -- import libs and the (already flattened) llvm folder are skipped.
-            "powershell -NoProfile -Command \"robocopy '" .. dep_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/dependencies' *.dll /S /XD llvm include /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 }\"",
+            -- import libs, the (already flattened) llvm folder, dependencies/toolchain and the OpenAL
+            -- settings GUI (alsoft-config, Qt5 DLLs) are skipped
+            -- (llvm-mingw is copied separately below; jdk/android are downloaded by the engine on demand).
+            "powershell -NoProfile -Command \"robocopy '" .. dep_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/dependencies' *.dll /S /XD llvm include toolchain alsoft-config /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 }\"",
             -- Bundled linker toolchain (llvm-mingw) -> bin/<cfg>/toolchain, used by --make before PATH.
             -- Skipped when dependencies/toolchain/llvm-mingw is absent (PATH linkers still work).
-            "powershell -NoProfile -Command \"if (Test-Path '" .. tc_src .. "') { robocopy '" .. tc_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/toolchain' /MIR /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } }\"",
+            "powershell -NoProfile -Command \"if (Test-Path '" .. tc_src .. "') { robocopy '" .. tc_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/toolchain' /MIR" .. tc_slim .. " /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } }\"",
             -- libcurl.dll must sit next to the exe
             "powershell -NoProfile -Command \"Copy-Item 'dependencies/libcurl/lib/dll-release-x64/libcurl.dll' -Destination 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}' -Force\""
         }
+
+        -- Docs, license and third-party notices for the release folder.
+        -- No "$" in these commands (make would expand it), so each file gets its own command.
+        local out_dir = "bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}"
+        local docs_src = path.translate(_SCRIPT_DIR .. "/docs", "\\")
+
+        -- docs/ -> bin/<cfg>/docs (/MIR keeps it in step; examples skipped unless ship_examples)
+        local xd = ship_examples and "" or " /XD examples"
+        postbuildcommands {
+            "powershell -NoProfile -Command \"if (Test-Path '" .. docs_src .. "') { robocopy '" .. docs_src .. "' '" .. out_dir .. "/docs' /MIR" .. xd .. " /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } } else { Write-Warning 'docs folder missing' }\""
+        }
+
+        -- LICENSE, THIRD_PARTY.md, README.md -> bin/<cfg>
+        for _, name in ipairs(release_files) do
+            postbuildcommands {
+                "powershell -NoProfile -Command \"if (Test-Path '" .. name .. "') { Copy-Item '" .. name .. "' -Destination '" .. out_dir .. "' -Force } else { Write-Warning '" .. name .. " missing in repo root' }\""
+            }
+        end
 
     filter {}
 

@@ -11,6 +11,7 @@ example.txt
 omniscript_errors.log
 Makefile
 Osengine.make
+zlib.make
 /dependencies/vk
 run_vkt.ps1
 dependencies/llvm/

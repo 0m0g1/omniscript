@@ -134,6 +134,9 @@ function println(v: bool) => void {
 /// Prints a `String` followed by a newline.
 function println(v: Str.String*) => void { printlnString(v); }
 
+/// Prints a `String` value (such as the result of `"Hello " + name`) followed by a newline.
+function println(v: Str.String) => void { println(v.cstr()); }
+
 /// 32-bit and unsigned integers, so `Console.println(someInt)` needs no cast.
 function println(v: i32) => void { println(v as i64); }
 function println(v: u32) => void { println(v as i64); }
@@ -183,6 +186,9 @@ function print(v: bool) => void {
 /// Prints a `String` without a trailing newline.
 function print(v: Str.String*) => void { printString(v); }
 
+/// Prints a `String` value without a trailing newline.
+function print(v: Str.String) => void { print(v.cstr()); }
+
 /// 32-bit and unsigned integers, so `Console.print(someInt)` needs no cast.
 function print(v: i32) => void { print(v as i64); }
 function print(v: u32) => void { print(v as i64); }
@@ -203,6 +209,8 @@ function log(v: i64) => void { println(v); }
 function log(v: f64) => void { println(v); }
 function log(v: bool) => void { println(v); }
 function log(v: Str.String*) => void { println(v); }
+/// Prints a `String` value (such as `"Hello " + name`) followed by a newline.
+function log(v: Str.String) => void { println(v.cstr()); }
 /// Prints a C string followed by a newline.
 function log(s: char*) => void { println(s); }
 
