@@ -1,0 +1,12 @@
+﻿PROBE  : pk14_up_with_dotdot
+TITLE  : pk14_up_with_dotdot - ../ may leave the package
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 1.15
+
+----- stdout -----
+OK 3
+
+----- stderr -----
+

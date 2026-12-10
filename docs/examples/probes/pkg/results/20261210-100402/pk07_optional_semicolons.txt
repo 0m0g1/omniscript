@@ -1,0 +1,12 @@
+﻿PROBE  : pk07_optional_semicolons
+TITLE  : pk07_optional_semicolons - semicolons optional after import statements
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 1.12
+
+----- stdout -----
+OK nosemi
+
+----- stderr -----
+

@@ -1,5 +1,5 @@
 oscache-4
-ae0c3b6c90a7236613fe8d1e6cc9f8f3a01ef36acf25de81f2e4cdd8d4bc9b0b
+3c7a053b64cf2ee0c458bd7d89b9e387b6e02f1668cb7d95da0e117f44c6d7c4
 5d9d05f62499c13fe247f02c1047a6f8a0ffee2b50ffbe6853b3656e32c064c4
 __top_level__
 504b5f6e20ddd727f3be1d001adcbaec4087d5e390457e2f9c0cbd954e4ddc92 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\omni.json
@@ -9,10 +9,6 @@ lib C:\dev\omniscript\omniscript\dependencies\glfw\glfw-3.4\bin\lib-mingw-w64\gl
 lib C:\dev\omniscript\omniscript\dependencies\glad\build\Windows_\lib\glad_gl.dll
 lib C:\dev\omniscript\omniscript\dependencies\glad\vulkan\bin\glad_vulkan.dll
 lib C:\dev\omniscript\omniscript\dependencies\libcurl\lib\dll-release-x64\libcurl.dll
-lib C:\WINDOWS\System32\WLDAP32.dll
-lib C:\WINDOWS\System32\Normaliz.dll
-lib C:\WINDOWS\System32\CRYPT32.dll
-lib C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
 lib C:\dev\omniscript\omniscript\dependencies\openal-soft-1.24.3-bin\bin\Win64\soft_oal.dll
 lib C:\WINDOWS\SYSTEM32\AVRT.dll
 lib C:\WINDOWS\SYSTEM32\WINMM.dll

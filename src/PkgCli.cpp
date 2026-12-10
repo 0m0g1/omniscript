@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -196,13 +197,15 @@ void usage(std::ostream& out) {
            "  init [name] [--lib]                           create a program, or with --lib a publishable library\n"
            "  add <alias> --path <folder> [--package <name>] add a local dependency\n"
            "  add <alias> --url <https .tar.gz>             download a dependency\n"
-           "  add <alias> github:user/repo[@tag]            download from GitHub (no tag: newest)\n"
+           "  add [alias] github:user/repo[@tag]            download from GitHub (no tag: newest)\n"
            "  update <alias> [tag]                          move a GitHub dependency to a newer tag\n"
            "  publish [patch|minor|major|x.y.z] [--dry-run] bump the version, tag and push (needs git)\n"
            "  remove <alias>                                remove a dependency\n"
            "  tree                                          show the dependency tree\n"
            "  install [--locked]                            check dependencies and write omni.lock.json\n"
-           "                                                (--locked: only verify it)\n";
+           "                                                (--locked: only verify it)\n"
+           "Shortcuts: `os pckg` = `os pkg`; `os i` / `os install` = `os pkg install`;\n"
+           "           `os i github:user/repo` adds it\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -450,14 +453,15 @@ int cmdTree() {
 // lockfile
 // ---------------------------------------------------------------------------
 
-// Hash of omni.json and everything under src/ (relative path + content, sorted). CRLF counts as LF so a
+// Hash of omni.json and everything under src/ and native/ (relative path + content, sorted). CRLF counts as LF so a
 // checkout with git's autocrlf gives the same hash. Names starting with '.' (.oscache etc.) are skipped.
 bool packageIntegrity(const fs::path& root, std::string& out, std::string& error) {
     std::map<std::string, fs::path> files;
     std::error_code ec;
     if (fs::is_regular_file(root / "omni.json", ec)) files["omni.json"] = root / "omni.json";
-    if (fs::is_directory(root / "src", ec)) {
-        fs::recursive_directory_iterator it(root / "src", ec), end;
+    for (const char* folder : {"src", "native"}) {
+        if (!fs::is_directory(root / folder, ec)) continue;
+        fs::recursive_directory_iterator it(root / folder, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
             if (it->path().filename().string().rfind(".", 0) == 0) {
                 if (it->is_directory(ec)) it.disable_recursion_pending();
@@ -465,13 +469,14 @@ bool packageIntegrity(const fs::path& root, std::string& out, std::string& error
             }
             if (it->is_regular_file(ec)) files[it->path().lexically_relative(root).generic_string()] = it->path();
         }
-        if (ec) { error = "cannot list " + (root / "src").string() + ": " + ec.message(); return false; }
+        if (ec) { error = "cannot list " + (root / folder).string() + ": " + ec.message(); return false; }
     }
     std::string listing;
     for (const auto& [name, file] : files) {
         std::string text, normal;
         if (!readText(file, text)) { error = "cannot read " + file.string(); return false; }
-        for (size_t i = 0; i < text.size(); ++i)
+        if (name.rfind("native/", 0) == 0 && text.find('\0') != std::string::npos) normal = text;   // binary: hash as is
+        else for (size_t i = 0; i < text.size(); ++i)
             if (!(text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n')) normal += text[i];
         listing += name + '\0' + sha256Hex(normal) + '\n';
     }
@@ -654,6 +659,82 @@ bool expandGithub(const std::string& spec, std::string& url, std::string& error)
 }
 
 // ---------------------------------------------------------------------------
+// GitHub CLI (only used to create a missing repository)
+// ---------------------------------------------------------------------------
+
+// Asks a yes/no question. No input (a script, CI) counts as no.
+bool confirm(const std::string& question) {
+    std::cout << question << " [y/N] " << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer)) return false;
+    return !answer.empty() && (answer[0] == 'y' || answer[0] == 'Y');
+}
+
+// Runs a command attached to this console, so it can prompt the user.
+int run(const std::string& command) {
+    std::cout.flush();
+#ifdef _WIN32
+    // cmd /c strips the outer quotes, which keeps a quoted program path intact.
+    return std::system(("\"" + command + "\"").c_str());
+#else
+    return std::system(command.c_str());
+#endif
+}
+
+// The gh command, or "" if it is not installed.
+std::string findGh() {
+#ifdef _WIN32
+    if (run("gh --version >nul 2>&1") == 0) return "gh";
+    // A fresh install is not on this process's PATH yet.
+    if (const char* programs = std::getenv("ProgramFiles")) {
+        const fs::path exe = fs::path(programs) / "GitHub CLI" / "gh.exe";
+        std::error_code ec;
+        if (fs::is_regular_file(exe, ec)) return "\"" + exe.string() + "\"";
+    }
+#else
+    if (run("gh --version >/dev/null 2>&1") == 0) return "gh";
+#endif
+    return "";
+}
+
+// A signed-in gh, installing it and signing in if the user agrees. "" if not available.
+std::string readyGh() {
+    std::string gh = findGh();
+    if (gh.empty()) {
+#ifdef _WIN32
+        if (confirm("GitHub CLI (gh) is not installed. Install it with winget?")) {
+            if (run("winget install --id GitHub.cli -e --source winget") == 0) gh = findGh();
+        }
+#endif
+        if (gh.empty()) {
+            std::cerr << "GitHub CLI is not available; get it from https://cli.github.com\n";
+            return "";
+        }
+    }
+    if (run(gh + " auth status") != 0) {
+        if (!confirm("Sign in to GitHub now?") || run(gh + " auth login --git-protocol https --web") != 0) return "";
+    }
+    run(gh + " auth setup-git");   // lets git push with the same sign-in
+    return gh;
+}
+
+// Creates the GitHub repository and makes sure 'origin' points at it.
+// `origin` is empty if there is no remote yet.
+bool createRepo(const std::string& name, const std::string& origin) {
+    std::string repo = name;
+    if (!origin.empty()) {
+        static const std::regex hub(R"(github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\.git)?/?$)");
+        std::smatch m;
+        if (!std::regex_search(origin, m, hub)) return false;
+        repo = m[1];
+    }
+    const std::string gh = readyGh();
+    if (gh.empty()) return false;
+    if (!confirm("Create PUBLIC GitHub repository " + repo + "?")) return false;
+    return run(gh + " repo create " + repo + " --public" + (origin.empty() ? " --source . --remote origin" : "")) == 0;
+}
+
+// ---------------------------------------------------------------------------
 // publish
 // ---------------------------------------------------------------------------
 
@@ -746,22 +827,47 @@ int cmdPublish(const Args& args) {
 
     std::string out;
     if (git("--version", &out) != 0) return fail("git is not installed (only publishing needs it)");
-    if (git("rev-parse --show-prefix", &out) != 0) return fail("not a git repository (run `git init` and commit first)");
+    const bool dryRun = args.flags.count("--dry-run") > 0;
+    if (git("rev-parse --show-prefix", &out) != 0) {
+        if (dryRun || !confirm("This is not a git repository. Create one and commit these files?"))
+            return fail("not a git repository (run `git init` and commit first)");
+        if (!fs::exists(".gitignore", ec)) writeText(".gitignore", ".omni/\n.oscache/\nomni.json.bak\n");
+        if (git("init -q") != 0 || git("add .") != 0 || git("commit -q -m \"first version\"") != 0)
+            return fail("git setup failed (is your git user.name and user.email set?)");
+        out.clear();
+        git("rev-parse --show-prefix", &out);
+    }
     if (!out.empty()) return fail("omni.json must be at the top of the git repository");
-    std::string origin;
-    if (git("remote get-url origin", &origin) != 0) return fail("no 'origin' remote (git remote add origin <url>)");
     if (git("symbolic-ref --short HEAD", &out) != 0) return fail("not on a branch");
     if (git("status --porcelain", &out) != 0) return fail("git status failed");
     if (!out.empty()) return fail("commit or ignore these changes first:\n" + out);
     if (git("ls-files src/mod.os", &out) != 0 || out.empty()) return fail("src/mod.os is not committed");
     if (git("tag --list " + tag, &out) != 0 || !out.empty()) return fail("tag " + tag + " already exists");
-    if (git("ls-remote --tags origin refs/tags/" + tag, &out) != 0) return fail("cannot reach origin");
+    std::string origin;
+    if (git("remote get-url origin", &origin) != 0) {
+        origin.clear();
+        if (dryRun || !createRepo(manifest->name, ""))
+            return fail("no 'origin' remote (create a repository, then git remote add origin <url>)");
+        if (git("remote get-url origin", &origin) != 0) return fail("'origin' was not added");
+    }
+#ifdef _WIN32
+    const std::string quiet = " 2>nul";
+#else
+    const std::string quiet = " 2>/dev/null";
+#endif
+    if (git("ls-remote --tags origin refs/tags/" + tag + quiet, &out) != 0) {
+        std::cout << "Cannot find the repository at " << origin << "\n"
+                  << "It may not exist yet. For GitHub, it can be created for you.\n";
+        if (dryRun || !createRepo(manifest->name, origin) ||
+            git("ls-remote --tags origin refs/tags/" + tag, &out) != 0)
+            return fail("cannot reach origin (does the repository exist, and can you access it?)");
+    }
     if (!out.empty()) return fail("tag " + tag + " is already on origin");
 
     std::string json;
     if (!readText("omni.json", json) || !setVersion(json, next.str())) return fail("cannot find \"version\" in omni.json");
     std::cout << "version: " << old->str() << " -> " << next.str() << "\n";
-    if (args.flags.count("--dry-run")) { std::cout << "dry run: nothing changed\n"; return 0; }
+    if (dryRun) { std::cout << "dry run: nothing changed\n"; return 0; }
 
     if (next != *old) {
         if (!writeText("omni.json", json)) return fail("cannot write omni.json");
@@ -811,10 +917,23 @@ int cmdUpdate(const Args& args) {
 } // namespace
 
 int runPkgCli(int argc, char* argv[]) {
-    // argv[0] = program, argv[1] = "pkg", argv[2] = command
-    if (argc < 3) { usage(std::cout); return 2; }
-    const std::string cmd = argv[2];
-    const Args args = parseArgs(argc, argv, 2);   // positional[0] is the command itself
+    // argv[0] = program, argv[1] = "pkg" or "pckg", argv[2] = command. `os install` / `os i` have the command in argv[1].
+    const std::string first = argv[1];
+    const int start = (first == "install" || first == "i") ? 1 : 2;
+    if (argc <= start) { usage(std::cout); return 2; }
+    Args args = parseArgs(argc, argv, start);   // positional[0] is the command itself
+    std::string cmd = argv[start];
+    if (cmd == "i") cmd = "install";
+    // `install <something>` means add it.
+    if (cmd == "install" && (args.positional.size() > 1 || !args.options.empty())) cmd = "add";
+    // `add github:user/repo` uses the repository name as the alias.
+    if (cmd == "add" && args.positional.size() == 2 && args.positional[1].rfind("github:", 0) == 0) {
+        const std::string spec = args.positional[1];
+        const std::string path = spec.substr(0, spec.find('@'));
+        std::string alias = path.substr(path.find_last_of("/:") + 1);
+        for (auto& c : alias) if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+        args.positional.insert(args.positional.begin() + 1, alias);
+    }
     if (cmd == "init") return cmdInit(args);
     if (cmd == "add") return cmdAdd(args);
     if (cmd == "remove" || cmd == "rm") return cmdRemove(args);

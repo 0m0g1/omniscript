@@ -26,6 +26,7 @@
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/FunctionInputExpression.h>
 #include <omniscript/extern/ExternResolver.h>
+#include <omniscript/Statements/ExternHeaderBlock.h>
 #include <omniscript/Modules/ModuleResolver.h>
 #include <omniscript/BuildCache.h>
 
@@ -738,6 +739,8 @@ bool collectDeclarations(const std::vector<std::shared_ptr<Statement>>& stmts,
                          std::vector<std::shared_ptr<Expression>>& importExprs) {
     for (const auto& stmt : stmts) {
         if (!stmt) continue;
+        // `extern "x.h" { }` is already expanded: its declarations follow it and the block itself does nothing.
+        if (auto header = std::dynamic_pointer_cast<ExternHeaderBlock>(stmt); header && header->resolved) continue;
         if (auto inc = std::dynamic_pointer_cast<IncludeStatement>(stmt)) {
             if (!collectDeclarations(inc->getStatements(), out, bad, scope, importExprs)) return false;
         } else if (auto imp = std::dynamic_pointer_cast<ImportModule>(stmt)) {

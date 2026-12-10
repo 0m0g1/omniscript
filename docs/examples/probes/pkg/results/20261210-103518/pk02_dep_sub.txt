@@ -1,0 +1,12 @@
+﻿PROBE  : pk02_dep_sub
+TITLE  : pk02_dep_sub - dependency submodule, dotted
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.73
+
+----- stdout -----
+OK 7
+
+----- stderr -----
+

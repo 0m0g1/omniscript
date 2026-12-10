@@ -1,0 +1,22 @@
+﻿PROBE  : pk13_duplicate_name_version
+TITLE  : pk13_duplicate_name_version - two folders claim the same name@version
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.37
+DIAGNOSTICS:
+L? runtime error: Two different packages are both 'acme.json@2.1.0':
+
+----- stdout -----
+runtime error: Two different packages are both 'acme.json@2.1.0':
+  C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\json2-a
+  C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\dupe
+To resolve this: give one of them a different name or version in its omni.json.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\src\pk13_duplicate_name_version.os:7:1-23
+   6 | module A = import json2;
+   7 | module B = import dupe;
+     | ^^^^^^^^^^^^^^^^^^^^^^
+   8 | function main() => int { return 0; }
+
+----- stderr -----
+

@@ -688,10 +688,13 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
         return std::unexpected("Too many arguments (" + std::to_string(argc - 1) + " given, the limit is " + std::to_string(MAX_ARGS) + ").");
     }
 
-    // `os pkg <command>`: package manager. Only when `pkg` is the FIRST argument, so `os main.os pkg` still
-    // passes `pkg` to the script.
-    if (argc > 1 && std::string_view(argv[1]) == "pkg") {
-        std::exit(runPkgCli(argc, argv));
+    // `os pkg <command>` (alias `pckg`) and the shortcuts `os install` / `os i`: package manager. Only as the
+    // FIRST argument, so `os main.os pkg` still passes `pkg` to the script.
+    if (argc > 1) {
+        const std::string_view first = argv[1];
+        if (first == "pkg" || first == "pckg" || first == "install" || first == "i") {
+            std::exit(runPkgCli(argc, argv));
+        }
     }
 
     if (hasFlag(argc, argv, "--format") || hasFlag(argc, argv, "--format-all")) {

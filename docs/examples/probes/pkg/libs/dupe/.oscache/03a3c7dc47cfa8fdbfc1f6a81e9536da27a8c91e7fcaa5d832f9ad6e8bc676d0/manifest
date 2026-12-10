@@ -1,5 +1,5 @@
 oscache-4
-ae0c3b6c90a7236613fe8d1e6cc9f8f3a01ef36acf25de81f2e4cdd8d4bc9b0b
+3c7a053b64cf2ee0c458bd7d89b9e387b6e02f1668cb7d95da0e117f44c6d7c4
 7de8981be20a0165c36a65c114427e2cef5a80d3a895a7ba1242db83efc8366e
 __top_level__
 e86824c506d50e2ec3193d302b6c2b62dbca0d93831656c5d9658f28ee29cb96 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\dupe\omni.json
@@ -9,13 +9,9 @@ lib C:\dev\omniscript\omniscript\dependencies\glfw\glfw-3.4\bin\lib-mingw-w64\gl
 lib C:\dev\omniscript\omniscript\dependencies\glad\build\Windows_\lib\glad_gl.dll
 lib C:\dev\omniscript\omniscript\dependencies\glad\vulkan\bin\glad_vulkan.dll
 lib C:\dev\omniscript\omniscript\dependencies\libcurl\lib\dll-release-x64\libcurl.dll
-lib C:\WINDOWS\System32\WLDAP32.dll
-lib C:\WINDOWS\System32\Normaliz.dll
-lib C:\WINDOWS\System32\CRYPT32.dll
-lib C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
 lib C:\dev\omniscript\omniscript\dependencies\openal-soft-1.24.3-bin\bin\Win64\soft_oal.dll
-lib C:\WINDOWS\SYSTEM32\WINMM.dll
 lib C:\WINDOWS\SYSTEM32\AVRT.dll
+lib C:\WINDOWS\SYSTEM32\WINMM.dll
 lib C:\dev\omniscript\omniscript\dependencies\openssl\openssl-3.5.0\x64\bin\libssl-3-x64.dll
 lib C:\dev\omniscript\omniscript\dependencies\openssl\openssl-3.5.0\x64\bin\libcrypto-3-x64.dll
 lib C:\dev\omniscript\omniscript\dependencies\sqlite\sqlite-dll-win-x64-3500000\sqlite3.dll

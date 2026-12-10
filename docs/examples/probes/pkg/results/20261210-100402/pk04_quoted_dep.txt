@@ -1,0 +1,12 @@
+﻿PROBE  : pk04_quoted_dep
+TITLE  : pk04_quoted_dep - quoted name reaches a dependency
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.87
+
+----- stdout -----
+OK 7
+
+----- stderr -----
+

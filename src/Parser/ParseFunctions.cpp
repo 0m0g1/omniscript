@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 
 namespace Omniscript {
 
@@ -51,6 +52,31 @@ bool looksLikeCHeader(const std::string& path) {
         if (lower.size() >= n && lower.compare(lower.size() - n, n, exts[i]) == 0) return true;
     }
     return false;
+}
+
+// A package ships its own headers and libraries, so a relative extern path written inside a package is looked up
+// next to the declaring file, then in the package root (the folder with omni.json). Anything not found there, and
+// bare library names such as "kernel32.dll", are returned unchanged for the usual search.
+std::string resolvePackagePath(const std::string& path, const std::string& declaringFile, bool isHeader) {
+    namespace fs = std::filesystem;
+    const fs::path given(path);
+    if (declaringFile.empty() || given.is_absolute()) return path;
+    if (!isHeader && path.find_first_of("/\\") == std::string::npos) return path;
+
+    std::error_code ec;
+    const fs::path fileDir = fs::absolute(declaringFile, ec).parent_path();
+    if (ec) return path;
+    for (fs::path root = fileDir; !root.empty(); root = root.parent_path()) {
+        if (fs::is_regular_file(root / "omni.json", ec)) {
+            for (const fs::path& base : {fileDir, root}) {
+                const fs::path candidate = base / given;
+                if (fs::is_regular_file(candidate, ec)) return candidate.lexically_normal().generic_string();
+            }
+            break;
+        }
+        if (root == root.parent_path()) break;
+    }
+    return path;
 }
 
 } // anonymous namespace
@@ -182,8 +208,10 @@ std::shared_ptr<Statement> Parser::parseExternFunction() {
     // Assigns library strings (dll/so/dylib/a/lib) to the matching LibraryPaths slots.
     auto assignLibraryPaths = [&](const std::vector<std::string>& libs, LibraryPaths& out) {
     
-    for (const auto& path : libs) {
-        auto [platform, libType] = classifyPath(path);
+    for (const auto& written : libs) {
+        // Classify what was written: the folders above a package must not decide the platform.
+        auto [platform, libType] = classifyPath(written);
+        const std::string path = resolvePackagePath(written, startToken.getFilePath(), false);
 
         if (platform == "linkage") {
             sawLinkage = true;
@@ -237,8 +265,10 @@ std::shared_ptr<Statement> Parser::parseExternFunction() {
         // that must override the stem-derived names for every generated declaration.
         std::vector<std::string> libStrings;
         for (const auto& p : paths) {
-            if (looksLikeCHeader(p)) headerBlock->headerPaths.push_back(p);
-            else libStrings.push_back(p);
+            const bool isHeader = looksLikeCHeader(p);
+            const std::string resolved = resolvePackagePath(p, startToken.getFilePath(), isHeader);
+            if (isHeader) headerBlock->headerPaths.push_back(resolved);
+            else libStrings.push_back(resolved);
         }
         headerBlock->libraryPaths = libStrings;   // ExternHeaderBlock::libraryPaths is a vector of path strings
 

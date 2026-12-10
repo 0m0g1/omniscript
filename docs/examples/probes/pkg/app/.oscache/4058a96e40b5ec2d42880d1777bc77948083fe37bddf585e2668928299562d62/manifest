@@ -1,5 +1,5 @@
 oscache-4
-ae0c3b6c90a7236613fe8d1e6cc9f8f3a01ef36acf25de81f2e4cdd8d4bc9b0b
+3c7a053b64cf2ee0c458bd7d89b9e387b6e02f1668cb7d95da0e117f44c6d7c4
 6c348177fffc8d2c0b1547ff5de76c2c292918492189ed5b0a5ad050a0c4698b
 __main
 ed118b6b629fd3344ee05b7a1670f66bf42d7fdd4cfecbea666b18da96243ab6 C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\Arena.os
@@ -36,10 +36,6 @@ lib C:\dev\omniscript\omniscript\dependencies\glfw\glfw-3.4\bin\lib-mingw-w64\gl
 lib C:\dev\omniscript\omniscript\dependencies\glad\build\Windows_\lib\glad_gl.dll
 lib C:\dev\omniscript\omniscript\dependencies\glad\vulkan\bin\glad_vulkan.dll
 lib C:\dev\omniscript\omniscript\dependencies\libcurl\lib\dll-release-x64\libcurl.dll
-lib C:\WINDOWS\System32\WLDAP32.dll
-lib C:\WINDOWS\System32\Normaliz.dll
-lib C:\WINDOWS\System32\CRYPT32.dll
-lib C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
 lib C:\dev\omniscript\omniscript\dependencies\openal-soft-1.24.3-bin\bin\Win64\soft_oal.dll
 lib C:\WINDOWS\SYSTEM32\AVRT.dll
 lib C:\WINDOWS\SYSTEM32\WINMM.dll
