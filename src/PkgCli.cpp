@@ -113,6 +113,7 @@ std::string dependencyJson(const Dependency& d) {
         case Dependency::Kind::Url:
             parts.push_back(field("\"url\"", d.location));
             parts.push_back(field("\"integrity\"", d.integrity));
+            if (!d.version.empty()) parts.push_back(field("\"version\"", d.version));
             if (renamed) parts.push_back(field("\"package\"", d.package));
             break;
         case Dependency::Kind::Git:
@@ -146,15 +147,242 @@ std::string manifestJson(const PackageManifest& m) {
     return out + "\n}\n";
 }
 
-// Rewrites <root>/omni.json from the manifest. Comments and fields this tool does not know are not kept,
-// so the previous file is saved as omni.json.bak first.
+// ---------------------------------------------------------------------------
+// Comment-keeping edits of omni.json: only the dependency entries that changed are touched.
+// ---------------------------------------------------------------------------
+bool sameDependency(const Dependency& a, const Dependency& b) {
+    return a.kind == b.kind && a.package == b.package && a.location == b.location &&
+           a.version == b.version && a.integrity == b.integrity;
+}
+
+struct JsonMember {
+    std::string key;
+    size_t keyStart = 0, valStart = 0, valEnd = 0;
+    size_t comma = std::string::npos;   // position of the comma after the value, if any
+};
+
+struct JsonObjectView {
+    size_t open = 0, close = 0;
+    std::vector<JsonMember> members;
+};
+
+class ManifestText {
+public:
+    explicit ManifestText(std::string& text) : t(text) {}
+
+    // Makes the `section` object ("dependencies") hold `after`, given that it holds `before` now.
+    // False when the text is not shaped as expected; the caller then rewrites the whole file.
+    bool syncSection(const char* section, const std::map<std::string, Dependency>& before,
+                     const std::map<std::string, Dependency>& after) {
+        JsonObjectView obj;
+        if (!find(section, obj)) return before.empty() && after.empty();
+
+        for (bool again = true; again;) {   // drop what is gone (one edit, then look again)
+            again = false;
+            if (!find(section, obj)) return false;
+            for (size_t i = obj.members.size(); i-- > 0 && !again;)
+                if (!after.count(obj.members[i].key)) { removeMember(obj, i); again = true; }
+        }
+
+        if (!find(section, obj)) return false;
+        for (size_t i = obj.members.size(); i-- > 0;) {   // last first, so earlier positions stay valid
+            const JsonMember& m = obj.members[i];
+            const auto want = after.at(m.key);
+            const auto had = before.find(m.key);
+            if (had != before.end() && sameDependency(had->second, want)) continue;
+            const std::string json = dependencyJson(want);
+            t.replace(m.valStart, m.valEnd - m.valStart, json);
+        }
+
+        for (const auto& [alias, dep] : after) {   // then add what is new, at the end
+            if (!find(section, obj)) return false;
+            bool present = false;
+            for (const auto& m : obj.members) present = present || m.key == alias;
+            if (!present) append(obj, jsonString(alias) + ": " + dependencyJson(dep));
+        }
+        return true;
+    }
+
+private:
+    std::string& t;
+    static constexpr size_t npos = std::string::npos;
+
+    std::string eol() const { return t.find("\r\n") != npos ? "\r\n" : "\n"; }
+
+    size_t skip(size_t i) const {   // whitespace and comments
+        while (i < t.size()) {
+            if (std::isspace(static_cast<unsigned char>(t[i]))) ++i;
+            else if (t.compare(i, 2, "//") == 0) i = std::min(t.find('\n', i), t.size());
+            else if (t.compare(i, 2, "/*") == 0) { const size_t e = t.find("*/", i + 2); i = e == npos ? t.size() : e + 2; }
+            else break;
+        }
+        return i;
+    }
+    size_t stringEnd(size_t i) const {   // index of the closing quote (t.size() if none)
+        for (++i; i < t.size() && t[i] != '"'; ++i)
+            if (t[i] == '\\') ++i;
+        return std::min(i, t.size());
+    }
+    size_t valueEnd(size_t i) const {   // one past the value starting at i, or npos
+        if (i >= t.size()) return npos;
+        if (t[i] == '"') { const size_t e = stringEnd(i); return e < t.size() ? e + 1 : npos; }
+        if (t[i] == '{' || t[i] == '[') {
+            int depth = 0;
+            for (size_t j = i; j < t.size();) {
+                if (t[j] == '"') { const size_t e = stringEnd(j); if (e >= t.size()) return npos; j = e + 1; continue; }
+                const size_t s = skip(j);
+                if (s != j) { j = s; continue; }
+                if (t[j] == '{' || t[j] == '[') ++depth;
+                else if ((t[j] == '}' || t[j] == ']') && --depth == 0) return j + 1;
+                ++j;
+            }
+            return npos;
+        }
+        size_t j = i;
+        while (j < t.size() && !std::isspace(static_cast<unsigned char>(t[j])) && t[j] != ',' && t[j] != '}' &&
+               t[j] != ']' && t.compare(j, 2, "//") != 0 && t.compare(j, 2, "/*") != 0) ++j;
+        return j > i ? j : npos;
+    }
+
+    bool object(size_t open, JsonObjectView& out) const {
+        if (open >= t.size() || t[open] != '{') return false;
+        out = JsonObjectView{};
+        out.open = open;
+        size_t i = open + 1;
+        for (;;) {
+            i = skip(i);
+            if (i >= t.size()) return false;
+            if (t[i] == '}') { out.close = i; return true; }
+            if (t[i] != '"') return false;
+            const size_t e = stringEnd(i);
+            if (e >= t.size()) return false;
+            JsonMember m;
+            m.key = t.substr(i + 1, e - i - 1);
+            m.keyStart = i;
+            size_t j = skip(e + 1);
+            if (j >= t.size() || t[j] != ':') return false;
+            m.valStart = skip(j + 1);
+            m.valEnd = valueEnd(m.valStart);
+            if (m.valEnd == npos) return false;
+            const size_t k = skip(m.valEnd);
+            if (k < t.size() && t[k] == ',') { m.comma = k; i = k + 1; } else i = k;
+            out.members.push_back(m);
+        }
+    }
+
+    bool find(const char* section, JsonObjectView& out) const {
+        JsonObjectView root;
+        if (!object(skip(t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0), root)) return false;
+        for (size_t i = root.members.size(); i-- > 0;)
+            if (root.members[i].key == section) return object(root.members[i].valStart, out);
+        return false;
+    }
+
+    size_t lineStart(size_t pos) const {
+        if (pos == 0) return 0;
+        const size_t n = t.rfind('\n', pos - 1);
+        return n == npos ? 0 : n + 1;
+    }
+    size_t lineStartIfBlank(size_t pos) const {   // start of pos's line when only blanks precede pos on it
+        const size_t ls = lineStart(pos);
+        for (size_t i = ls; i < pos; ++i)
+            if (t[i] != ' ' && t[i] != '\t') return pos;
+        return ls;
+    }
+    std::string indentOf(size_t pos) const {
+        const size_t ls = lineStart(pos);
+        size_t e = ls;
+        while (e < t.size() && (t[e] == ' ' || t[e] == '\t')) ++e;
+        return t.substr(ls, e - ls);
+    }
+
+    void removeMember(const JsonObjectView& obj, size_t index) {
+        const JsonMember& m = obj.members[index];
+        size_t j = m.comma != npos ? m.comma + 1 : m.valEnd;
+        while (j < t.size() && (t[j] == ' ' || t[j] == '\t')) ++j;
+        bool wholeLine = j >= t.size() || t[j] == '\n' || t[j] == '\r';
+        if (!wholeLine && t.compare(j, 2, "//") == 0) {   // a trailing // comment belongs to the entry
+            j = std::min(t.find('\n', j), t.size());
+            if (j > 0 && t[j - 1] == '\r') --j;
+            wholeLine = true;
+        }
+        size_t start = m.keyStart, stop = j;
+        if (wholeLine) {
+            if (j < t.size() && t[j] == '\r') ++j;
+            if (j < t.size() && t[j] == '\n') ++j;
+            start = lineStartIfBlank(m.keyStart);
+            stop = j;
+        }
+        t.erase(start, stop - start);
+        // The new last entry must not keep a comma that now separates nothing.
+        if (m.comma == npos && index > 0 && obj.members[index - 1].comma != npos)
+            t.erase(obj.members[index - 1].comma, 1);
+    }
+
+    void append(const JsonObjectView& obj, const std::string& entry) {
+        const std::string nl = eol();
+        if (obj.members.empty()) {
+            const size_t ls = lineStartIfBlank(obj.close);
+            if (ls < obj.close) {   // the closing brace starts its own line
+                t.insert(ls, t.substr(ls, obj.close - ls) + "  " + entry + nl);
+            } else {                // {} on one line
+                const std::string indent = indentOf(obj.open);
+                t.insert(obj.close, nl + indent + "  " + entry + nl + indent);
+            }
+            return;
+        }
+        const JsonMember& last = obj.members.back();
+        const size_t after = last.comma != npos ? last.comma + 1 : last.valEnd;
+        const size_t lineEnd = t.find('\n', after);
+        const bool oneLine = lineEnd == npos || lineEnd > obj.close;
+        const std::string trailing = last.comma != npos ? "," : "";   // keep a trailing-comma style
+        if (oneLine) {
+            if (last.comma == npos) t.insert(last.valEnd, ", " + entry);
+            else t.insert(after, " " + entry + trailing);
+            return;
+        }
+        const size_t at = (lineEnd > 0 && t[lineEnd - 1] == '\r') ? lineEnd - 1 : lineEnd;
+        t.insert(at, nl + indentOf(last.keyStart) + entry + trailing);
+        if (last.comma == npos) t.insert(last.valEnd, ",");
+    }
+};
+
+bool sameDependencies(const std::map<std::string, Dependency>& a, const std::map<std::string, Dependency>& b) {
+    if (a.size() != b.size()) return false;
+    for (const auto& [alias, dep] : a) {
+        const auto it = b.find(alias);
+        if (it == b.end() || !sameDependency(dep, it->second)) return false;
+    }
+    return true;
+}
+
+// Updates <root>/omni.json from the manifest. Comments, formatting and fields this tool does not know survive:
+// only the dependency entries that changed are edited. If the file is not shaped as expected, or the edit does
+// not read back as intended, it is rewritten whole and the previous file is saved as omni.json.bak.
 bool saveManifest(const PackageManifest& m) {
     const fs::path file = fs::path(m.root) / "omni.json";
     std::string old;
     if (readText(file, old)) {
+        std::string error;
+        auto before = readManifestInDir(m.root, error);
+        if (before && before->name == m.name && before->version == m.version &&
+            before->edition == m.edition && before->main == m.main) {
+            std::string text = old;
+            ManifestText editor(text);
+            if (editor.syncSection("dependencies", before->dependencies, m.dependencies) &&
+                editor.syncSection("devDependencies", before->devDependencies, m.devDependencies)) {
+                if (text == old) return true;
+                if (writeText(file, text)) {
+                    auto check = readManifestInDir(m.root, error);
+                    if (check && sameDependencies(check->dependencies, m.dependencies) &&
+                        sameDependencies(check->devDependencies, m.devDependencies))
+                        return true;
+                }
+            }
+        }
         writeText(fs::path(m.root) / "omni.json.bak", old);
         if (hasComments(old))
-            std::cerr << "note: omni.json had comments; they are not kept. The old file is saved as omni.json.bak\n";
+            std::cerr << "note: omni.json had comments that could not be kept. The old file is saved as omni.json.bak\n";
     }
     if (!writeText(file, manifestJson(m))) {
         std::cerr << "error: cannot write " << file.string() << "\n";
@@ -197,8 +425,8 @@ void usage(std::ostream& out) {
            "  init [name] [--lib]                           create a program, or with --lib a publishable library\n"
            "  add <alias> --path <folder> [--package <name>] add a local dependency\n"
            "  add <alias> --url <https .tar.gz>             download a dependency\n"
-           "  add [alias] github:user/repo[@tag]            download from GitHub (no tag: newest)\n"
-           "  update <alias> [tag]                          move a GitHub dependency to a newer tag\n"
+           "  add [alias] github:user/repo[@tag|@^1.2|@~1.2] download from GitHub (no tag: newest)\n"
+           "  update [alias] [tag|range]                    move to a newer tag; no alias: all ranged ones\n"
            "  publish [patch|minor|major|x.y.z] [--dry-run] bump the version, tag and push (needs git)\n"
            "  remove <alias>                                remove a dependency\n"
            "  tree                                          show the dependency tree\n"
@@ -211,7 +439,8 @@ void usage(std::ostream& out) {
 // ---------------------------------------------------------------------------
 // commands
 // ---------------------------------------------------------------------------
-bool expandGithub(const std::string& spec, std::string& url, std::string& error);   // defined below
+bool expandGithub(const std::string& spec, std::string& url, std::string& range, std::string& error);   // defined below
+int cmdInstall(const Args& args);   // defined below; add/remove refresh the lockfile through it
 
 int cmdInit(const Args& args) {
     const fs::path cwd = fs::current_path();
@@ -282,7 +511,7 @@ int cmdAdd(const Args& args) {
         dep.kind = Dependency::Kind::Url;
         std::string error;
         if (!hub) dep.location = args.options.at("--url");
-        else if (!expandGithub(args.positional[2], dep.location, error)) {
+        else if (!expandGithub(args.positional[2], dep.location, dep.version, error)) {
             std::cerr << "error: " << error << "\n";
             return 1;
         }
@@ -297,7 +526,7 @@ int cmdAdd(const Args& args) {
         if (!saveManifest(*manifest)) return 1;
         std::cout << "added " << alias << " (" << got->name << "@" << got->version << ")\n"
                   << "use it with: " << importLine(alias) << "\n";
-        return 0;
+        return cmdInstall(Args{});   // keep omni.lock.json in step with omni.json
     }
 
     std::error_code ec;
@@ -335,7 +564,7 @@ int cmdAdd(const Args& args) {
     std::cout << "added " << alias << " -> " << location;
     if (depManifest) std::cout << "  (" << depManifest->name << "@" << depManifest->version << ")";
     std::cout << "\nuse it with: " << importLine(alias) << "\n";
-    return 0;
+    return cmdInstall(Args{});
 }
 
 int cmdRemove(const Args& args) {
@@ -347,7 +576,7 @@ int cmdRemove(const Args& args) {
     if (n == 0) { std::cerr << "error: no dependency '" << alias << "'\n"; return 1; }
     if (!saveManifest(*manifest)) return 1;
     std::cout << "removed " << alias << "\n";
-    return 0;
+    return cmdInstall(Args{});   // drops the removed package from omni.lock.json
 }
 
 // The folder a path or url dependency of `m` lives in.
@@ -639,30 +868,61 @@ std::string githubUrl(const std::string& repo, const std::string& tag) {
     return "https://github.com/" + repo + "/archive/refs/tags/" + tag + ".tar.gz";
 }
 
-// The highest vX.Y.Z (or X.Y.Z) tag of "user/repo"; pre-releases are ignored.
-bool latestTag(const std::string& repo, std::string& tag, std::string& error) {
-    std::string body;
-    if (!httpGet("https://api.github.com/repos/" + repo + "/tags?per_page=100", body, error)) {
-        error += " (cannot list the tags of " + repo + "; GitHub limits anonymous requests, so you can name a tag instead)";
+// "^1.2.3": up to the next change of the first non-zero part. "~1.2.3": same minor. Missing parts are 0.
+struct Range {
+    Version from, below;
+    bool contains(const Version& v) const { return v >= from && v < below; }
+};
+
+std::optional<Range> parseRange(const std::string& s) {
+    static const std::regex re(R"(([\^~])v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?)");
+    std::smatch m;
+    if (!std::regex_match(s, m, re)) return std::nullopt;
+    Range r;
+    r.from = {std::stol(m[2]), m[3].matched ? std::stol(m[3]) : 0, m[4].matched ? std::stol(m[4]) : 0};
+    const Version& f = r.from;
+    if (m[1] == "~") r.below = m[3].matched ? Version{f.major, f.minor + 1, 0} : Version{f.major + 1, 0, 0};
+    else if (f.major > 0 || !m[3].matched) r.below = {f.major + 1, 0, 0};
+    else if (f.minor > 0 || !m[4].matched) r.below = {0, f.minor + 1, 0};
+    else r.below = {0, 0, f.patch + 1};
+    return r;
+}
+
+// The highest vX.Y.Z (or X.Y.Z) tag of "user/repo", within `range` if one is given; pre-releases are ignored.
+bool latestTag(const std::string& repo, std::string& tag, std::string& error, const std::string& range = "") {
+    std::optional<Range> limit;
+    if (!range.empty() && !(limit = parseRange(range))) {
+        error = "'" + range + "' is not a version range (use ^1.2.3 or ~1.2.3)";
         return false;
     }
-    static const std::regex re(R"RX("name"\s*:\s*"(v?)(\d+\.\d+\.\d+)")RX");
+    std::string body;
+    // The list git itself reads: all tags, current right after a push (the REST API can lag) and not rate limited like it.
+    if (!httpGet("https://github.com/" + repo + ".git/info/refs?service=git-upload-pack", body, error)) {
+        error += "\n  (cannot list the tags of " + repo + ")";
+        return false;
+    }
+    // Lines end "refs/tags/v1.2.3"; the end-of-line check skips pre-releases such as v1.2.3-rc1.
+    static const std::regex re(R"RX(refs/tags/(v?)(\d+\.\d+\.\d+)(?=\n|\^))RX");
     std::optional<Version> best;
     for (std::sregex_iterator it(body.begin(), body.end(), re), end; it != end; ++it) {
         const auto v = parseVersion((*it)[2]);
-        if (v && (!best || *v > *best)) { best = v; tag = (*it)[1].str() + (*it)[2].str(); }
+        if (v && (!limit || limit->contains(*v)) && (!best || *v > *best)) { best = v; tag = (*it)[1].str() + (*it)[2].str(); }
     }
-    if (!best) { error = repo + " has no version tags (such as v1.0.0)"; return false; }
+    if (!best) {
+        error = repo + (range.empty() ? " has no version tags (such as v1.0.0)" : " has no version tag matching " + range);
+        return false;
+    }
     return true;
 }
 
-// "github:user/repo[@tag]" -> the tag's archive url.
-bool expandGithub(const std::string& spec, std::string& url, std::string& error) {
-    static const std::regex re(R"(github:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:@([A-Za-z0-9_.+-]+))?)");
+// "github:user/repo[@tag|@^range|@~range]" -> a tag's archive url; `range` is set if one was written.
+bool expandGithub(const std::string& spec, std::string& url, std::string& range, std::string& error) {
+    static const std::regex re(R"(github:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:@([A-Za-z0-9_.+^~-]+))?)");
     std::smatch m;
     if (!std::regex_match(spec, m, re)) { error = "write it as github:user/repo or github:user/repo@v1.0.0"; return false; }
     std::string tag = m[2];
-    if (tag.empty() && !latestTag(m[1], tag, error)) return false;
+    if (!tag.empty() && (tag[0] == '^' || tag[0] == '~')) { range = tag; tag.clear(); }
+    if (tag.empty() && !latestTag(m[1], tag, error, range)) return false;
     url = githubUrl(m[1], tag);
     return true;
 }
@@ -896,7 +1156,21 @@ int cmdPublish(const Args& args) {
 }
 
 int cmdUpdate(const Args& args) {
-    if (args.positional.size() < 2) { std::cerr << "usage: os pkg update <alias> [tag]\n"; return 2; }
+    if (args.positional.size() < 2) {
+        // Every dependency that has a version range moves to the newest tag inside it.
+        auto manifest = currentManifest();
+        if (!manifest) return 1;
+        int ranged = 0;
+        for (const auto& [name, dep] : manifest->dependencies) {
+            if (dep.kind != Dependency::Kind::Url || dep.version.empty()) continue;
+            ++ranged;
+            Args one;
+            one.positional = {"update", name};
+            if (const int rc = cmdUpdate(one)) return rc;
+        }
+        if (!ranged) std::cout << "no dependency has a version range; use: os pkg update <alias> [tag]\n";
+        return 0;
+    }
     const std::string alias = args.positional[1];
     auto manifest = currentManifest();
     if (!manifest) return 1;
@@ -911,7 +1185,14 @@ int cmdUpdate(const Args& args) {
 
     std::string tag = args.positional.size() > 2 ? args.positional[2] : "";
     std::string error;
-    if (tag.empty() && !latestTag(m[1], tag, error)) return fail(error);
+    if (tag.empty() && !latestTag(m[1], tag, error, it->second.version)) return fail(error);
+    if (!tag.empty() && (tag[0] == '^' || tag[0] == '~')) {   // a new range
+        it->second.version = tag;
+        if (!latestTag(m[1], tag, error, it->second.version)) return fail(error);
+        if (tag == m[2] && !saveManifest(*manifest)) return 1;
+    } else if (args.positional.size() > 2) {
+        it->second.version.clear();   // an exact tag replaces the range
+    }
     if (tag == m[2]) { std::cout << alias << " is already at " << tag << "\n"; return 0; }
 
     std::string integrity;

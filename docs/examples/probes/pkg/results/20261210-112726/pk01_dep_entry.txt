@@ -1,0 +1,12 @@
+﻿PROBE  : pk01_dep_entry
+TITLE  : pk01_dep_entry - dependency entry, dotted
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.74
+
+----- stdout -----
+OK 21
+
+----- stderr -----
+

@@ -10,10 +10,16 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <sstream>
 #include <vector>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -31,7 +37,7 @@ size_t onData(char* data, size_t size, size_t count, void* user) {
     return n;
 }
 
-bool download(const std::string& url, std::string& body, std::string& error) {
+bool download(const std::string& url, std::string& body, std::string& error, long* status = nullptr) {
     if (url.rfind("https://", 0) != 0) { error = "only https:// urls are allowed"; return false; }
     curl_global_init(CURL_GLOBAL_DEFAULT);
     CURL* c = curl_easy_init();
@@ -56,9 +62,102 @@ bool download(const std::string& url, std::string& body, std::string& error) {
     curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
 #endif
     const CURLcode rc = curl_easy_perform(c);
+    if (status) { long code = 0; curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code); *status = code; }
     if (rc != CURLE_OK) error = "download failed: " + std::string(curl_easy_strerror(rc));
     curl_easy_cleanup(c);
     return rc == CURLE_OK;
+}
+
+// ---------------------------------------------------------------------------
+// Private repositories. GitHub answers 404 (or 401) for a private repository it will not show you. When the
+// GitHub CLI (gh) is installed and signed in it can fetch the same thing with the user's own login, so `os`
+// never sees or stores a token. (gh also honours GH_TOKEN, which is how CI signs in.)
+// ---------------------------------------------------------------------------
+
+// The `gh api` call that returns what `url` would have returned, for the two kinds of GitHub URL `os` uses.
+// Owner, repo and tag are restricted to plain characters because the command goes through a shell.
+bool ghRequestFor(const std::string& url, std::string& args) {
+    static const std::regex archive(R"(https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/archive/refs/tags/([A-Za-z0-9_.+-]+)\.tar\.gz)");
+    static const std::regex refs(R"(https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)\.git/info/refs\?service=git-upload-pack)");
+    std::smatch m;
+    if (std::regex_match(url, m, archive)) {
+        args = "\"repos/" + m[1].str() + "/" + m[2].str() + "/tarball/" + m[3].str() + "\"";
+        return true;
+    }
+    if (std::regex_match(url, m, refs)) {
+        // One "refs/tags/<name>" per line, the shape the tag reader expects from git's own listing.
+        args = "\"repos/" + m[1].str() + "/" + m[2].str() + "/git/matching-refs/tags\" --paginate --jq \".[].ref\"";
+        return true;
+    }
+    return false;
+}
+
+int exitCodeOf(int status) {
+#ifdef _WIN32
+    return status;
+#else
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+std::string firstLine(std::string s) {
+    s = s.substr(0, s.find('\n'));
+    while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+// Runs `gh api <args>`; on failure `why` says what to do about it.
+bool ghFetch(const std::string& args, std::string& body, std::string& why) {
+    std::error_code ec;
+    const std::string stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const fs::path outFile = fs::temp_directory_path(ec) / ("omni-gh-" + stamp + ".out");
+    const fs::path errFile = fs::temp_directory_path(ec) / ("omni-gh-" + stamp + ".err");
+    std::string command = "gh api " + args + " > \"" + outFile.string() + "\" 2> \"" + errFile.string() + "\"";
+#ifdef _WIN32
+    command = "\"" + command + "\"";   // cmd /c strips one outer pair of quotes
+#endif
+    const int rc = exitCodeOf(std::system(command.c_str()));
+
+    auto slurp = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    const std::string out = slurp(outFile), err = slurp(errFile);
+    fs::remove(outFile, ec);
+    fs::remove(errFile, ec);
+
+    if (rc == 0) {
+        if (out.size() > kMaxDownload) { why = "the download is larger than the 50 MB limit"; return false; }
+        body = out;
+        return true;
+    }
+    if (rc == 9009 || rc == 127) {   // cmd.exe / sh: command not found
+        why = "If this is a private repository, install the GitHub CLI (https://cli.github.com) and run `gh auth login`.";
+    } else if (err.find("gh auth login") != std::string::npos || err.find("GH_TOKEN") != std::string::npos ||
+               err.find("authentication") != std::string::npos) {
+        why = "The GitHub CLI is installed but not signed in: run `gh auth login`.";
+    } else {
+        const std::string line = firstLine(err);
+        why = "The GitHub CLI could not fetch it either" + (line.empty() ? std::string() : " (" + line + ")") +
+              ". Check the repository name and tag, and that your GitHub account can see the repository.";
+    }
+    return false;
+}
+
+// download(), then the GitHub CLI for a private repository (GitHub answers 401/403/404 to anonymous requests for one).
+bool fetchUrl(const std::string& url, std::string& body, std::string& error) {
+    long status = 0;
+    if (download(url, body, error, &status)) return true;
+    std::string args;
+    if ((status == 401 || status == 403 || status == 404) && ghRequestFor(url, args)) {
+        std::string why;
+        body.clear();
+        if (ghFetch(args, body, why)) { error.clear(); return true; }
+        error += "\n  " + why;
+    }
+    return false;
 }
 
 bool gunzip(const std::string& in, std::string& out, std::string& error) {
@@ -217,11 +316,11 @@ bool unpackPackage(const std::string& gz, const fs::path& projectRoot, std::stri
     return true;
 }
 
-bool httpGet(const std::string& url, std::string& body, std::string& error) { return download(url, body, error); }
+bool httpGet(const std::string& url, std::string& body, std::string& error) { return fetchUrl(url, body, error); }
 
 bool fetchPackage(const std::string& url, const fs::path& projectRoot, std::string& integrity, std::string& error) {
     std::string body;
-    return download(url, body, error) && unpackPackage(body, projectRoot, integrity, error);
+    return fetchUrl(url, body, error) && unpackPackage(body, projectRoot, integrity, error);
 }
 
 } // namespace Omniscript

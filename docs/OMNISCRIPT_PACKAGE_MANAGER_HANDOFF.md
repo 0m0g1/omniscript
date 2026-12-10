@@ -1,5 +1,5 @@
 <!-- C:\dev\omniscript\omniscript\docs\OMNISCRIPT_PACKAGE_MANAGER_HANDOFF.md -->
-# OmniScript package manager handoff (v32, 2026-12-10)
+# OmniScript package manager handoff (v34, 2026-12-10)
 
 ## Rules
 - Keep this file current and SHORT: edit in place, no history log; bump the version.
@@ -26,7 +26,8 @@
 - Resolution: `std`/`standard` names are reserved; `./`, `../`, absolute = file only; unquoted = own package, then dependencies; other quoted = package/dependency, else local file, and both matching is an error.
 - Strict visibility: a package sees itself and its direct dependencies. File search stops at the package root. Package entry is `src/mod.os` (`main` ignored).
 - Two folders with one `name@version` = error, except two downloaded ones (later ones get `+2`).
-- Quoted `"owner/repo"` resolves to that GitHub dependency. This and the clash rule: written, not run.
+- Quoted `"owner/repo"` resolves to that GitHub dependency.
+- Ranges `@^x.y.z`/`@~x.y.z` stored as `version` beside `url`; `update` (alias optional) stays inside; no solver.
 - Per-project only: downloads go to `<project>/.omni/packages/<hash32>/`. No registry server; publishing = pushing a git tag. git needed only for `publish`.
 - `publish` offers (y/N each) to `git init`, install `gh` (winget), sign in and create a public repo. No tokens handled by `os`.
 - Path deps: hash = omni.json + src/** + native/** (CRLF as LF, binaries as is), checked only by `install --locked`. Url deps: hash = all unpacked files, checked on every load. No install scripts.
@@ -38,18 +39,17 @@ Aliases: `os pckg`; `os i`/`os install` (with a spec = add; `add github:...` may
 `init [name] [--lib]`, `add <alias> --path|--url|github:user/repo[@tag]`, `remove`, `update <alias> [tag]`, `install [--locked]`, `tree`, `publish [patch|minor|major|x.y.z] [--dry-run]`
 
 ## Status
-**Verified on Windows:** `init`, `add --path`, `remove`, `tree`, `install`, running a path dependency, cache invalidation on omni.json change, lockfile write and `--locked`, zlib + libcurl build, https download, `publish 0.1.0` with `gh` install, sign-in and repo creation (github.com/0m0g1/greet), patch `publish`, `add github:...@tag`, url dependency loading and running, `update` with no tag, `init --lib` with import, probes pk01-pk15 (15/15).
+**Verified on Windows:** path deps, lockfile and `--locked`, `publish` (first, patch, minor), GitHub add/run/`update`, version ranges (`^`, `~`, new range via `update <alias> "^x"`, `update` with no alias, no-match error leaves `omni.json` alone), lockfile refreshed by `add`/`remove`, `init --lib`, native header + DLL package (`0m0g1/cadd`), `"owner/repo"` import, `os i`, `os pckg`, probes pk01-pk15 pass.
 
-**Written, not verified on Windows:** `publish` minor/major and its `git init` step, quieter missing-repo message, `add` with no tag.
+**Written, not verified on Windows:** comment-keeping `saveManifest` (PkgCli.cpp; `.bak` only on fallback), one identity per file in ModuleResolver.cpp (path import of `<pkg>/src/x.os` = package import; loader checked: cache keyed by `registryKey()`, nothing special-cases `"path"` except the key hash), private GitHub repos via `gh api` fallback in PkgFetch.cpp (tarball + tag list; tested only against a fake `gh`), same-named downloaded packages, `publish`'s `git init` step. `PACKAGES.md` has the quick start and "not supported" list.
 
 ## Next
-1. Author: build, test a package with a native header + DLL (`C:\dev\pkgtest\cadd`). First run: path resolution worked; module files rejected the header block, fix written.
-2. Then version ranges, private repos.
+1. Author: build, run the comment test and the double-load repro, rerun probes.
+2. Test private repos: one private repo with `gh` signed in, one without `gh auth`, one without `gh` installed.
+3. Then tag v1: announce with a GitHub topic convention (e.g. `omniscript-package`) and a curated list; no registry yet.
 
 ## Known gaps
-- `devDependencies` not resolved; registry and plain git sources unsupported; no version ranges or solver.
+- `devDependencies` not resolved; registry and plain git sources unsupported; no solver across packages.
 - Native: no per-platform manifest or build step; an absolute static-library path containing "mac"/"win" may be misclassified in header blocks.
-- `add`/`remove`/`update` rewrite `omni.json` and drop comments (`.bak` saved); `publish` keeps them.
-- A file imported both by path and by package name loads twice.
+- `omni.json` edits keep comments, except when the file is not shaped as expected (full rewrite, `.bak` saved); a comment above a removed dependency stays.
 - `module X = import * from "f"` does not bind `X.` if `f` declares no module.
-- Private GitHub repos unsupported.

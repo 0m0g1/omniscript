@@ -1,0 +1,19 @@
+﻿PROBE  : pk15_walk_stops_at_root
+TITLE  : pk15_walk_stops_at_root - the search for bare quoted files stops at the package root
+MODE   : jit
+STATUS : PASS
+EXIT   : 1
+SECONDS: 0.22
+DIAGNOSTICS:
+L5 runtime error: Module 'outside.os' not found.
+
+----- stdout -----
+runtime error: Module 'outside.os' not found.
+  --> C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\src\pk15_walk_stops_at_root.os:5:1-31
+   4 | module Console = import "standard/1/Console.os";
+   5 | module O = import "outside.os";
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   6 | function main() => int { return 0; }
+
+----- stderr -----
+

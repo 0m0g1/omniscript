@@ -1,0 +1,12 @@
+﻿PROBE  : pk03_own_package
+TITLE  : pk03_own_package - own package module
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.74
+
+----- stdout -----
+OK 42
+
+----- stderr -----
+

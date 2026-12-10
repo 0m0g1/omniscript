@@ -11,6 +11,8 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <unordered_map>
+#include <utility>
 
 namespace Omniscript {
 
@@ -77,6 +79,29 @@ fs::path importerDirOf(const ModuleRequest& req) {
     return req.importerFile.empty() ? fs::path() : fs::path(req.importerFile).parent_path();
 }
 
+std::string packageVersion(const PackageManifest& m) { return m.version.empty() ? "0" : m.version; }
+
+// The name a file under <root>/src has as a package module, as `import "<package>.<name>"` would spell it
+// (dots shown as '/'): src/mod.os -> "mod", src/a/mod.os -> "a", src/a/b.os -> "a/b". Nothing for other files.
+std::optional<std::string> packageModuleName(const fs::path& file, const fs::path& root) {
+    if (file.extension() != ".os") return std::nullopt;
+    std::error_code ec;
+    const fs::path rel = fs::relative(fs::weakly_canonical(file, ec), fs::weakly_canonical(root / "src", ec), ec);
+    if (ec || rel.empty()) return std::nullopt;
+    std::vector<std::string> parts;
+    for (const auto& c : rel) {
+        const std::string s = c.generic_string();
+        if (s == "..") return std::nullopt;   // not under src/
+        if (!s.empty() && s != ".") parts.push_back(s);
+    }
+    if (parts.empty()) return std::nullopt;
+    parts.back() = stripOsExtension(parts.back());
+    if (parts.back() == "mod" && parts.size() > 1) parts.pop_back();   // dir/mod.os is the module `dir`
+    std::string name;
+    for (const auto& p : parts) name += (name.empty() ? "" : "/") + p;
+    return name;
+}
+
 // File imports: import "./helpers.os"; and the local-file fallback of bare quoted names.
 class PathSource : public ModuleSource {
 public:
@@ -123,9 +148,22 @@ public:
 
         std::error_code ec;
         ModuleId id{"path", "", fs::weakly_canonical(*found, ec).generic_string()};
-        return load(*found, id, tried);
+        auto m = load(*found, id, tried);
+        if (m) adoptPackageIdentity(*m);
+        return m;
     }
 private:
+    // A file under <package>/src is the module `import "<package>.<name>"` would find, so it gets that
+    // identity (and package root) when reached by path too: both spellings then load the file once.
+    void adoptPackageIdentity(ResolvedModule& m) const {
+        const PackageIndex::Owner owner = packages_->ownerOf(m.displayPath);
+        if (!owner.owns || !owner.manifest || owner.manifest->name.empty()) return;
+        const PackageManifest& pkg = *owner.manifest;
+        const auto name = packageModuleName(fs::path(m.displayPath), fs::path(pkg.root));
+        if (!name) return;
+        m.id = ModuleId{pkg.name, packageVersion(pkg), *name};
+        m.packageRoot = pkg.root;
+    }
     std::shared_ptr<PackageIndex> packages_;
 };
 
@@ -197,8 +235,6 @@ public:
 private:
     std::string root_, edition_;
 };
-
-std::string packageVersion(const PackageManifest& m) { return m.version.empty() ? "0" : m.version; }
 
 // The importing file's own package: <name>.util -> <root>/src/util.os, <name> -> <root>/src/mod.os
 class PackageSource : public ModuleSource {
@@ -378,6 +414,32 @@ void unifyStdIdentity(ResolvedModule& m) {
     known.emplace_back(fs::path(m.displayPath), *derived);
 }
 
+// A source file is one module, however it was reached ("pkg.a.mod" and "pkg.a" are both src/a/mod.os; a path
+// import and a package import can name the same file). The first identity given to a file is kept for it.
+struct FileIdentities {
+    std::mutex mu;
+    std::unordered_map<std::string, std::pair<ModuleId, std::string>> known;   // file -> id, package root
+};
+FileIdentities& fileIdentities() {
+    static FileIdentities instance;
+    return instance;
+}
+
+void unifyFileIdentity(ResolvedModule& m) {
+    if (m.id.package == "std") return;   // unifyStdIdentity covers these
+    std::error_code ec;
+    std::string key = fs::weakly_canonical(fs::path(m.displayPath), ec).generic_string();
+#ifdef _WIN32
+    key = toLower(key);
+#endif
+    FileIdentities& ids = fileIdentities();
+    std::lock_guard<std::mutex> lock(ids.mu);
+    const auto [it, inserted] = ids.known.emplace(key, std::make_pair(m.id, m.packageRoot));
+    if (inserted) return;
+    m.id = it->second.first;
+    if (m.packageRoot.empty()) m.packageRoot = it->second.second;
+}
+
 std::unique_ptr<ModuleResolver>& globalSlot() {
     static std::unique_ptr<ModuleResolver> instance;
     return instance;
@@ -456,6 +518,10 @@ ModuleResolver::ModuleResolver(std::string toolchainRoot,
                                std::optional<PackageManifest> manifest,
                                std::optional<Lockfile> lock) {
     (void)lock;   // P1: dependency integrity checks
+    {   // a new resolver starts with no file known
+        std::lock_guard<std::mutex> guard(fileIdentities().mu);
+        fileIdentities().known.clear();
+    }
     const std::string edition = manifest ? manifest->edition : "1";
     packages_ = std::make_shared<PackageIndex>(std::move(manifest));
     std_ = std::make_unique<StdSource>(std::move(toolchainRoot), edition);
@@ -552,6 +618,7 @@ ResolveResult ModuleResolver::resolve(const ModuleRequest& req) {
     if (found) {
         unifyStdIdentity(*found);
         if (claimPackage(*found, result.error)) {
+            unifyFileIdentity(*found);
             recordWatchDependency(found->displayPath);
             result.module = std::move(found);
         }

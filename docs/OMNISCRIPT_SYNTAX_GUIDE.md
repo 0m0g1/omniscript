@@ -3,6 +3,8 @@
 
 Status (2026-12-09): compiler patches 1-23 verified; interfaces and `can as` (v1) verified on the 77 `conv` probes (JIT and AOT); everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected before the class work (§7); the author reported it OK on 2026-12-09 after the interface work (count not recorded).
 
+Packages: the package manager (`os pkg`, §19) is described from the author's `PACKAGES.md` and tagged `[author]`; none of it has a probe result yet (P26).
+
 **This file holds only what is verified or stated by the author.** Anything unverified lives in `OMNISCRIPT_OPEN_PROBES.md` under a `P<n>` id; this guide points to it where it matters. Do not depend on a `P<n>` item until its probe has a recorded result. Safety work in progress (plan, open decisions, next steps) lives in `OMNISCRIPT_SAFETY_CONTEXT.txt`, which points back to this guide for verified behaviour; probe ids `sNN` (e.g. `S04g`, `s15b`) are safety probes recorded there.
 
 Syntax is frozen: only new features and edge-case fixes, no breaking changes [author]. Class work (§7) is built [test, P25]. Interfaces and `can as` (v1) are built [test, conv probes, JIT and AOT] (§7).
@@ -15,6 +17,7 @@ One language, one toolchain, from a script to bare metal:
 - **C interop**: import a C or C++ header and call the library directly (libclang-based, §11). The standard library is built this way over sqlite, libcurl, Vulkan, OpenGL, GLFW, OpenAL, OpenSSL, ffmpeg and others.
 - **Bare metal**: freestanding UEFI apps, inline `asm`, `interrupt`/`naked` functions, `packed`, `align`, `volatile` (§14).
 - **Single language**: tools, tests, build steps and helper scripts are plain `.os` files run by the JIT. No `.py`, `.ps1` or Makefile layer.
+- **Packages** [author]: `os pkg` adds, locks and publishes libraries straight from GitHub tags; no separate package tool (§19).
 - **Speed** [author; Nov 2026 run, i7-1165G7, Windows 10]: geomean slowdown vs C is 1.20x (AOT) and 1.21x (JIT); Rust is 1.21x in the same run. Treat OmniScript as comparable to Rust on this suite, not faster. Beats Rust on nbody and spectral; sieve and fannkuch are faster than C. `trees` is slower than the GC languages (malloc/free, expected). An earlier run also listed Go 1.28x, Java 1.16x, .NET 1.18x, Node 1.85x; its setup was not recorded (P1). Weak case: `fib` (call-heavy recursion) at about 2.2-2.45x C. Harness: `docs/examples/bench/`, run `run_bench.ps1` (§12). Do not quote these figures without the setup.
 - Syntax is close to TypeScript with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
 
@@ -26,6 +29,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Writing a server: §2 (`--watch`), §5, §12 (HttpServer).
 - Windows, drawing, GUI, terminal UI: `OMNISCRIPT_UI_CANVAS_GUIDE.md` (Canvas, Ui, TitleBar, TUI).
 - Wrapping a C library: §11 (header form first).
+- Using or publishing a package (`os i`, `omni.json`, `os pkg publish`): §19.
 - Targeting bare metal: §14.
 - Using or checking `safe` blocks: §18.
 - Interfaces and `can as` conversions (built, v1): §7 and `OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`.
@@ -43,6 +47,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - C libraries: import the C header with `extern "lib.h", "lib.dll" { }`. Hand-write `extern` declarations only when no header exists. Do not retype prototypes from documentation (§11).
 - `safe` blocks and functions exist but are only partly implemented (§18). Never tell the user that code inside `safe` is memory-safe; check the §18 lists before claiming a check exists.
 - Interfaces and `can as` v1 are built (§7). Use only the forms listed there. Interface inheritance, generic interfaces, statics, default bodies and generic bounds (`T can I`) are NOT built; say so instead of guessing. A downcast `I*` to `T*` is unchecked.
+- Packages (§19): use only the `os pkg` commands listed there. Do not invent package names, versions or registry URLs; ask the user for the `github:owner/repo` they mean. To learn a package's API, give the user the `--doc-show` command on its `src/mod.os` (§13), do not guess. Tell the user to commit `omni.json` and `omni.lock.json` and to ignore `.omni/`.
 - Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
 
 **Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[draft]` spelling sketched with the author, not final and not built · `[bug]` probe-confirmed compiler defect or silent footgun · `P<n>` unverified, see `OMNISCRIPT_OPEN_PROBES.md`.
@@ -59,6 +64,7 @@ os file.os --make -o out.exe    // AOT build.  --dry = compile only.  --entry <f
 os file.os --target uefi --make -o out.efi --run   // freestanding UEFI app, then boot in QEMU (§14)
 os a.os b.os                    // extra files are processed too
 os --help | --version | --list-targets
+os pkg <command> | os i github:user/repo[@tag]   // package manager, see §19 (`os pckg` = `os pkg`; `os i` = `os install`)
 ```
 - Options go BEFORE the `.os` file; everything after it is passed to the script (`main(argc, argv)`).
 - IR: `os --emit-ir -O 2 -o out.ll file.os` writes LLVM IR to the `-o` file. Also `--emit-assembly`, `--emit-staticlib`, `--emit-sharedlib`, `--log-final-code`.
@@ -87,9 +93,10 @@ function main() => int { return 0; }               // optional; runs automatical
 ```
 import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x.os";   // * flattens
 ```
-- Paths in `import` and `include` resolve from the launch dir, not from the importing `.os` file; from a subfolder use project-root paths (nested-import behaviour: P4).
-- Use string paths. Dotted `import std.console;` means the literal path "std.console". `import "*.h"` alone silently becomes `include`; add `as` or a list to force an import.
+- Paths in `import` and `include` resolve from the launch dir, not from the importing `.os` file; from a subfolder use project-root paths (nested-import behaviour: P4). Package imports are the exception: a bare name or `"owner/repo"` resolves through `omni.json` (§19).
+- Use string paths. Dotted `import std.console;` means the literal path "std.console". A bare `import json` is the package form [author] (§19); how it is told apart from a literal path is P26. `import "*.h"` alone silently becomes `include`; add `as` or a list to force an import.
 - Inside `module {}` bodies use `module X = import "..."` (plain `import` there: P5). Members may take `public`/`private`.
+- Package imports [author, P26]: `module Json = import "json";` (preferred), `import json`, or `module A = import "alice/chemistry";` when two packages share a name (§19).
 - `M.COUNTER` reads and writes a global, and imported functions see the write [test]. `include` exposes globals/functions unqualified over the same shared globals.
 
 ## 4. Types
@@ -389,7 +396,9 @@ extern "dependencies/glad/gl/bin/glad_gl.dll", "dependencies/glad/gl/bin/libglad
 
 **C++ libraries**: templates and overloaded functions in imported C++ headers work [test]. Exceptions and non-trivial classes: P16; do not promise them until probed. A public list of libraries known to work is still to be written.
 
-**FFI is not an ecosystem** [author]. Header import removes the per-library binding cost. It does not provide a package registry (`dependencies/` + `deps.json` is vendoring, not resolution), in-language libraries built on OmniScript generics/closures, or C++ behavioural interop: headers give signatures, not semantics (vtables, exceptions, ownership across the boundary).
+**FFI is not an ecosystem by itself** [author]. Header import removes the per-library binding cost. It does not give C++ behavioural interop: headers give signatures, not semantics (vtables, exceptions, ownership across the boundary). Sharing code is the package manager's job (§19, GitHub tags; no central registry). `dependencies/` + `deps.json` is the engine's own bundled C libraries (vendoring, not resolution) and is unrelated to a project's `omni.json`.
+
+**Native files in a package** [author, P26]: put headers and binaries under `native/` and write `extern` paths relative to the package root, e.g. `extern "native/include/mylib.h", "native/win64/mylib.dll", "native/linux64/libmylib.so" { }`. Inside a package a relative extern path is looked up next to the declaring file, then in the package root. One set of files per package: no per-platform manifest or build step. Details and size limits: §19.
 
 ## 12. Standard library (`standard/1/<File>.os`)
 
@@ -520,6 +529,8 @@ Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 
+**Not yet built (packages, §19)**: `devDependencies` are read but not resolved; no sources other than GitHub tags, `--url` archives and local folders (no central registry, no plain `git` URLs); no solver across packages (you pick each of your own dependencies' versions, and a package sees only its own direct dependencies); no per-platform native manifest or build step; Git LFS files are not downloaded.
+
 **Not yet built**: traits, interface inheritance / generics / statics / default bodies / generic bounds (§7; interfaces and `can as` v1 are built), smart pointer library types, untyped lambda parameters `(x) => ...`, `private`/`protected` inheritance (§7), runtime safety checks (bounds, null, divide, overflow) and most of the static `safe` rules (§18). `try/catch` is experimental (§5). Ranges, `match`, `for-in` and classes are built (§5, §7).
 
 Everything else that is unverified is in `OMNISCRIPT_OPEN_PROBES.md`.
@@ -591,3 +602,51 @@ Valid constant and variable indexes in `safe` produce no error [test, s13]. `CMe
 **Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds, null dereference (including a call through a null `I*`), divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
 
 **Planned, not decided or built** (details in the context file): abort protocol for failed checks (flush stdout, message, nonzero exit); runtime bounds/null/divide/shift checks; a library `Slice<T>` with checked indexing; audit mode `--safe-audit` that treats all code as `safe`, logs would-be errors and would-be runtime-check sites as warnings, and changes no code generation.
+
+## 19. Packages (`os pkg`) [author; none probed yet: P26]
+
+GitHub tags are the registry. A package is a repository with `src/mod.os`, the file other programs import. Shortcuts: `os pckg` = `os pkg`; `os i` / `os install` installs; `os i github:user/repo[@tag]` adds a dependency using the repo name as its alias.
+
+**Use a package**
+```
+os pkg init app
+os pkg add json github:alice/json@v1.2.0     // leave out @tag for the newest
+os pkg install                               // download what is missing, write omni.lock.json
+```
+```
+module Json = import "json";                 // preferred
+import json                                  // also works
+```
+- Commit `omni.json` and `omni.lock.json`; ignore `.omni/`.
+- `add`, `remove` and `update` keep the lockfile in step and edit only the dependency entries that change (comments and layout in `omni.json` stay). `install --locked` only checks that the lock matches (use it in CI).
+- Name clash: `os i github:alice/chemistry` and `os i bobchem github:bob/chemistry`, then `module A = import "alice/chemistry";` and `module B = import "bob/chemistry";`.
+- Downloaded files are checked against the hash in `omni.json`.
+
+**Write and publish a library**
+```
+os pkg init greet --lib                      // creates src/mod.os
+function answer() => int { return 42; }      // in src/mod.os
+os pkg publish 0.1.0                         // tags v0.1.0 and pushes to GitHub
+```
+- Later: commit, then `os pkg publish` (patch), `publish minor`, `publish major` or `publish 2.0.0`. Users get it with `os pkg update greet`.
+- `publish` asks before it creates the git repository, installs GitHub CLI (`gh`, via winget), signs you in or creates the public GitHub repository. `--dry-run` runs the checks and changes nothing (the repository must exist). Only publishing needs git.
+
+**Version ranges**: `os i "github:alice/json@^1.2"` (newest 1.x from 1.2.0), `"@~1.2.0"` (newest 1.2.x). `^0.1.2` stays below `0.2.0`. The range is saved in `omni.json`; `install` keeps the chosen tag until `update`. `os pkg update` moves every ranged dependency; `os pkg update json "^2"` gives one a new range; `os pkg update json v1.4.0` (exact tag) removes the range. Ranges apply to your own dependencies only.
+
+**Private repositories**: if GitHub answers "not found" for a repository you can see, `os` asks the GitHub CLI to fetch it with your sign-in. Install `gh`, run `gh auth login` once. `os` never reads or stores a token. In CI set `GH_TOKEN`.
+
+**Native headers and libraries**: see §11. Limits: 50 MB download, 200 MB unpacked. Commit the binaries (check `.gitignore`).
+
+| Command | Does |
+|---|---|
+| `init [name] [--lib]` | new program or library |
+| `add <alias> --path <folder>` | use a local folder |
+| `add <alias> github:user/repo[@tag]` | use a GitHub tag |
+| `add <alias> --url <https .tar.gz>` | use any archive |
+| `remove <alias>` | drop a dependency |
+| `update [alias] [tag or range]` | no alias = every ranged one; a range such as `"^2"` = new range |
+| `install [--locked]` | fetch and lock; `--locked` only checks the lock |
+| `tree` | show dependencies |
+| `publish [version]` | bump, tag, push |
+
+**Not supported yet**: see §16 (Not yet built, packages).

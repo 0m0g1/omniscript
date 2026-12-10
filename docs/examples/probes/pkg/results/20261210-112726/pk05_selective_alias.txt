@@ -1,0 +1,12 @@
+﻿PROBE  : pk05_selective_alias
+TITLE  : pk05_selective_alias - module X = import { names } from dep
+MODE   : jit
+STATUS : PASS
+EXIT   : 0
+SECONDS: 0.72
+
+----- stdout -----
+OK sel
+
+----- stderr -----
+
