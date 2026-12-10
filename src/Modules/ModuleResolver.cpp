@@ -235,9 +235,20 @@ public:
     std::optional<ResolvedModule> resolve(const ModuleRequest& req, std::vector<std::string>& tried) override {
         const PackageIndex::Owner owner = packages_->ownerOf(req.importerFile);
         if (!owner.manifest) return std::nullopt;
-        const auto dot = req.name.find('.');
-        const std::string alias = req.name.substr(0, dot);
+        auto dot = req.name.find('.');
+        std::string alias = req.name.substr(0, dot);
         auto it = owner.manifest->dependencies.find(alias);
+        if (it == owner.manifest->dependencies.end()) {
+            // "owner/repo[/module]" names a GitHub dependency; it arrives here as "owner.repo[.module]".
+            for (auto d = owner.manifest->dependencies.begin(); d != owner.manifest->dependencies.end(); ++d) {
+                const std::string full = githubName(d->second);
+                if (full.empty() || (lowered(req.name) != full && !startsWith(lowered(req.name), full + "."))) continue;
+                it = d;
+                alias = d->first;
+                dot = req.name.size() == full.size() ? std::string::npos : full.size();
+                break;
+            }
+        }
         if (it == owner.manifest->dependencies.end()) return std::nullopt;
         const Dependency& dep = it->second;
         if (dep.kind != Dependency::Kind::Path && dep.kind != Dependency::Kind::Url) {
@@ -269,6 +280,21 @@ public:
         return m;
     }
 private:
+    static std::string lowered(std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+    // "owner.repo" (lower case) for a GitHub url dependency, else "".
+    static std::string githubName(const Dependency& dep) {
+        const std::string prefix = "https://github.com/";
+        if (dep.kind != Dependency::Kind::Url || !startsWith(dep.location, prefix)) return "";
+        const auto slash = dep.location.find('/', prefix.size());
+        if (slash == std::string::npos) return "";
+        const auto end = dep.location.find('/', slash + 1);
+        if (end == std::string::npos) return "";
+        return lowered(dep.location.substr(prefix.size(), slash - prefix.size()) + "." +
+                       dep.location.substr(slash + 1, end - slash - 1));
+    }
     // Downloaded files must still match the manifest's hash; each folder is hashed once per run.
     bool verified(const fs::path& dir, const std::string& integrity) {
         const std::string key = dir.string() + "|" + integrity;
@@ -458,13 +484,24 @@ ModuleResolver& ModuleResolver::global() {
     return *globalSlot();
 }
 
-bool ModuleResolver::claimPackage(const ResolvedModule& m, std::string& error) {
+bool ModuleResolver::claimPackage(ResolvedModule& m, std::string& error) {
     if (m.packageRoot.empty() || m.id.package == "std" || m.id.package == "path") return true;
-    const std::string key = m.id.package + "@" + m.id.version;
-    const auto inserted = packageRoots_.emplace(key, m.packageRoot);
-    if (inserted.second) return true;
+    auto downloaded = [](const std::string& root) {
+        return fs::path(root).generic_string().find("/.omni/packages/") != std::string::npos;
+    };
+    const std::string version = m.id.version;
+    std::string key = m.id.package + "@" + version;
+    auto inserted = packageRoots_.emplace(key, m.packageRoot);
     std::error_code ec;
-    if (fs::equivalent(inserted.first->second, m.packageRoot, ec) || (ec && inserted.first->second == m.packageRoot)) return true;
+    // Two downloaded packages may share a name and version (different authors): number the later ones.
+    for (int n = 2; !inserted.second; ++n) {
+        if (fs::equivalent(inserted.first->second, m.packageRoot, ec) || (ec && inserted.first->second == m.packageRoot)) return true;
+        if (!downloaded(inserted.first->second) || !downloaded(m.packageRoot)) break;
+        m.id.version = version + "+" + std::to_string(n);
+        key = m.id.package + "@" + m.id.version;
+        inserted = packageRoots_.emplace(key, m.packageRoot);
+    }
+    if (inserted.second) return true;
     error = "Two different packages are both '" + key + "':\n  " + inserted.first->second + "\n  " + m.packageRoot +
             "\nTo resolve this: give one of them a different name or version in its omni.json.";
     return false;

@@ -87,7 +87,7 @@ public:
 
 private:
     // Two different folders must not both claim the same name@version (they would share one registry key).
-    bool claimPackage(const ResolvedModule& m, std::string& error);
+    bool claimPackage(ResolvedModule& m, std::string& error);
 
     std::shared_ptr<PackageIndex> packages_;
     std::unique_ptr<ModuleSource> std_, path_, package_, dependency_;

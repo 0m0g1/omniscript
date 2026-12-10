@@ -271,7 +271,8 @@ int cmdAdd(const Args& args) {
     auto manifest = currentManifest();
     if (!manifest) return 1;
     if (manifest->dependencies.count(alias) || manifest->devDependencies.count(alias)) {
-        std::cerr << "error: dependency '" << alias << "' already exists (use `os pkg remove " << alias << "` first)\n";
+        std::cerr << "error: dependency '" << alias << "' already exists. Give the new one another name: os i <alias> github:user/repo\n"
+                     "       or remove the old one first: os pkg remove " << alias << "\n";
         return 1;
     }
 
@@ -416,7 +417,9 @@ void walkTree(const PackageManifest& m, const std::string& prefix, TreeState& st
             continue;
         }
         auto claim = st.claimed.emplace(id, key);
-        if (!claim.second && claim.first->second != key) {
+        const bool bothDownloaded = !claim.second && key.find("/.omni/packages/") != std::string::npos &&
+                                    claim.first->second.find("/.omni/packages/") != std::string::npos;
+        if (!claim.second && claim.first->second != key && !bothDownloaded) {
             line(label + "  (CONFLICT: " + id + " is also at " + claim.first->second + ")");
             ++st.problems;
             continue;
@@ -496,16 +499,22 @@ bool lockDependencies(const PackageManifest& m, const fs::path& rootDir, Lockfil
         LockedPackage p;
         p.name = sub ? sub->name : (dep.package.empty() ? alias : dep.package);
         p.version = sub ? (sub->version.empty() ? "0" : sub->version) : "path";
-        const std::string key = p.name + "@" + p.version;
-        keys.push_back(key);
-
         std::error_code ec;
         const fs::path rel = fs::relative(dir, rootDir, ec);
         p.source = dep.kind == Dependency::Kind::Url
                        ? "url+" + dep.location
                        : "path+" + ((ec || rel.empty()) ? dir.generic_string() : rel.generic_string());
 
-        const auto seen = lock.packages.find(key);
+        // Two downloaded packages may share a name and version: the later ones get "+2", "+3".
+        const std::string base = p.name + "@" + p.version;
+        std::string key = base;
+        auto seen = lock.packages.find(key);
+        for (int n = 2; seen != lock.packages.end() && seen->second.source != p.source &&
+                        dep.kind == Dependency::Kind::Url && seen->second.source.rfind("url+", 0) == 0; ++n) {
+            key = base + "+" + std::to_string(n);
+            seen = lock.packages.find(key);
+        }
+        keys.push_back(key);
         if (seen != lock.packages.end()) {
             if (seen->second.source != p.source) {
                 error = key + " is in two folders: " + seen->second.source + " and " + p.source;
