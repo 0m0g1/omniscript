@@ -394,4 +394,16 @@ std::optional<PackageManifest> findManifest(const std::string& startDir, std::st
     return std::nullopt;
 }
 
+std::optional<PackageManifest> readManifestInDir(const std::string& dir, std::string& error) {
+    error.clear();
+    std::error_code ec;
+    const fs::path file = fs::absolute(fs::path(dir), ec).lexically_normal() / "omni.json";
+    if (!fs::is_regular_file(file, ec)) {
+        BuildCache::global().recordMissing(file.string());
+        return std::nullopt;
+    }
+    BuildCache::global().record(file.string());
+    return readManifestFile(file, error);
+}
+
 } // namespace Omniscript

@@ -1,0 +1,50 @@
+oscache-4
+ae0c3b6c90a7236613fe8d1e6cc9f8f3a01ef36acf25de81f2e4cdd8d4bc9b0b
+ad623a398960e15593ba00248556b744db0653a3b4c69814ec4662f868eacf8b
+__main
+ed118b6b629fd3344ee05b7a1670f66bf42d7fdd4cfecbea666b18da96243ab6 C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\Arena.os
+d48757ae08a8ab59a9482b6b4363f52dfc57fe3f3d3064c044be63eacd00ce32 C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\Console.os
+aebcec1f93f124a49e03885c939352d2133cf3072b0c0bd8ac697578a1e21c1f C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\String.os
+26454ba55c47f1a0e78f31e34803494629ac2afb6aea596eff3d125810336213 C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\c\console.os
+171afdf635c530321939be32a6779596c63425cc24d53901acab841af952bb6d C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\c\sink.os
+504b5f6e20ddd727f3be1d001adcbaec4087d5e390457e2f9c0cbd954e4ddc92 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\omni.json
+4491524682953feb353a6cacafc00daf6bede3f8442f092c6343105d4a20fc28 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\src\pk11_dep_own_name.os
+4cda2288c3c6c5a00d60aaacf34057274bf1ca0d349426c86f3b12d366798d31 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\other\omni.json
+58b6f4171a92016aa4eb1721ae4ddca27ea07f3d351838065661c83bfdaa2876 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\other\src\helper.os
+54578fd4f398680578c6b0cea9239a37747f3d42b9ec8f8229f3b551bd90a233 C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\other\src\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\Arena.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\Arena\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\Console.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\Console\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\String.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\String\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\c\console.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\c\console\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\c\sink.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\desktop\c\sink\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\Arena.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\Arena\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\Console.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\Console\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\String.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\String\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\c\console.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\c\console\mod.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\c\sink.os
+missing C:\dev\omniscript\omniscript\bin\Release-windows-x86_64\standard\1\platform\windows\c\sink\mod.os
+missing C:\dev\omniscript\omniscript\docs\examples\probes\pkg\app\src\omni.json
+missing C:\dev\omniscript\omniscript\docs\examples\probes\pkg\libs\other\src\omni.json
+lib C:\dev\omniscript\omniscript\dependencies\glfw\glfw-3.4\bin\lib-mingw-w64\glfw3.dll
+lib C:\dev\omniscript\omniscript\dependencies\glad\build\Windows_\lib\glad_gl.dll
+lib C:\dev\omniscript\omniscript\dependencies\glad\vulkan\bin\glad_vulkan.dll
+lib C:\dev\omniscript\omniscript\dependencies\libcurl\lib\dll-release-x64\libcurl.dll
+lib C:\WINDOWS\System32\WLDAP32.dll
+lib C:\WINDOWS\System32\Normaliz.dll
+lib C:\WINDOWS\System32\CRYPT32.dll
+lib C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
+lib C:\dev\omniscript\omniscript\dependencies\openal-soft-1.24.3-bin\bin\Win64\soft_oal.dll
+lib C:\WINDOWS\SYSTEM32\AVRT.dll
+lib C:\WINDOWS\SYSTEM32\WINMM.dll
+lib C:\dev\omniscript\omniscript\dependencies\openssl\openssl-3.5.0\x64\bin\libssl-3-x64.dll
+lib C:\dev\omniscript\omniscript\dependencies\openssl\openssl-3.5.0\x64\bin\libcrypto-3-x64.dll
+lib C:\dev\omniscript\omniscript\dependencies\sqlite\sqlite-dll-win-x64-3500000\sqlite3.dll

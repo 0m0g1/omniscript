@@ -17,6 +17,7 @@
 #include <omniscript/Parser.h>
 #include <omniscript/DocGen.h>
 #include <omniscript/Formatter.h>
+#include <omniscript/PkgCli.h>
 #include <omniscript/BuildCache.h>
 #include <omniscript/Modules/Sha256.h>
 #include <omniscript/Modules/ModuleResolver.h>
@@ -39,6 +40,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <vector>
+#include <string_view>
 
 namespace Omniscript {
 
@@ -684,6 +686,12 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     OMNISCRIPT_PROFILE_FUNCTION();
     if (argc > MAX_ARGS) OMNISCRIPT_UNLIKELY {
         return std::unexpected("Too many arguments (" + std::to_string(argc - 1) + " given, the limit is " + std::to_string(MAX_ARGS) + ").");
+    }
+
+    // `os pkg <command>`: package manager. Only when `pkg` is the FIRST argument, so `os main.os pkg` still
+    // passes `pkg` to the script.
+    if (argc > 1 && std::string_view(argv[1]) == "pkg") {
+        std::exit(runPkgCli(argc, argv));
     }
 
     if (hasFlag(argc, argv, "--format") || hasFlag(argc, argv, "--format-all")) {

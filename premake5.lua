@@ -152,7 +152,9 @@ project "Osengine"
 
     includedirs {
         "include",
-        "dependencies/llvm/include"
+        "dependencies/llvm/include",
+        "dependencies/zlib",
+        "dependencies/libcurl/include"
     }
 
     libdirs { "dependencies/llvm/lib" }
@@ -160,14 +162,22 @@ project "Osengine"
     links {
         "LLVM-" .. llvm_version,
         "pthread",
-        "quadmath"
+        "quadmath",
+        "zlib"
     }
+
+    filter "system:not windows"
+        links { "curl" }
 
     filter "system:windows"
         defines { "PLATFORM_WINDOWS" }
         systemversion "latest"
         -- buildoptions { "-mno-stack-arg-probe" }
         linkoptions { "-Wl,--stack,8388608" }
+
+        -- libcurl: the release x64 DLL is used for both configurations
+        libdirs { "dependencies/libcurl/lib/dll-release-x64" }
+        links { "libcurl" }
 
         -- No explicit "ucrt"/"msvcrt" links: the ucrt64 toolchain already links
         -- UCRT, and naming both pulls two C runtimes into the exe.
@@ -190,7 +200,17 @@ project "Osengine"
             "powershell -NoProfile -Command \"robocopy '" .. dep_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/dependencies' *.dll /S /XD llvm include /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 }\"",
             -- Bundled linker toolchain (llvm-mingw) -> bin/<cfg>/toolchain, used by --make before PATH.
             -- Skipped when dependencies/toolchain/llvm-mingw is absent (PATH linkers still work).
-            "powershell -NoProfile -Command \"if (Test-Path '" .. tc_src .. "') { robocopy '" .. tc_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/toolchain' /MIR /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } }\""
+            "powershell -NoProfile -Command \"if (Test-Path '" .. tc_src .. "') { robocopy '" .. tc_src .. "' 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/toolchain' /MIR /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } }\"",
+            -- libcurl.dll must sit next to the exe
+            "powershell -NoProfile -Command \"Copy-Item 'dependencies/libcurl/lib/dll-release-x64/libcurl.dll' -Destination 'bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}' -Force\""
         }
 
     filter {}
+
+project "zlib"
+    kind "StaticLib"
+    language "C"
+    targetdir ("bin-int/" .. outputdir .. "/lib")
+    objdir ("bin-int/" .. outputdir .. "/zlib")
+    files { "dependencies/zlib/*.c", "dependencies/zlib/*.h" }
+    warnings "Off"

@@ -42,4 +42,7 @@ public:
 // Walks up from `startDir` looking for omni.json. nullopt => single-file script mode.
 std::optional<PackageManifest> findManifest(const std::string& startDir, std::string& error);
 
+// Reads the omni.json that sits directly in `dir` (no walking up). nullopt with an empty `error` => none there.
+std::optional<PackageManifest> readManifestInDir(const std::string& dir, std::string& error);
+
 } // namespace Omniscript

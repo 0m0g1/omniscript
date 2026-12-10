@@ -2,6 +2,7 @@
 #include <omniscript/Modules/ModuleResolver.h>
 #include <omniscript/Modules/Sha256.h>
 #include <omniscript/BuildCache.h>
+#include <omniscript/PkgFetch.h>
 #include <omniscript/utils.h>
 #include <algorithm>
 #include <cctype>
@@ -76,30 +77,34 @@ fs::path importerDirOf(const ModuleRequest& req) {
     return req.importerFile.empty() ? fs::path() : fs::path(req.importerFile).parent_path();
 }
 
-// Explicit file imports: import "./helpers.os";
+// File imports: import "./helpers.os"; and the local-file fallback of bare quoted names.
 class PathSource : public ModuleSource {
 public:
+    explicit PathSource(std::shared_ptr<PackageIndex> packages) : packages_(std::move(packages)) {}
     std::string describe() const override { return "explicit path"; }
     std::optional<ResolvedModule> resolve(const ModuleRequest& req, std::vector<std::string>& tried) override {
-        if (!req.isPath) return std::nullopt;
-
         std::vector<fs::path> candidates;
         const fs::path given(req.name);
         const fs::path dir = importerDirOf(req);
 
-        // 1. cwd-relative (absolute paths pass through here unchanged).
-        candidates.push_back(given);
+        // A file inside a package only searches inside that package: its folder is the last ancestor tried.
+        const PackageIndex::Owner owner = packages_->ownerOf(req.importerFile);
+        const bool inPackage = owner.owns && owner.manifest;
+        const fs::path packageRoot = inPackage ? fs::path(owner.manifest->root) : fs::path();
 
-        // 2. importer-relative, then every ancestor of the importer's dir.
-        //    Handles the "<project-root>/browser/main.os imports
-        //    'browser/browser.os'" idiom: the target sits at
-        //    <project-root>/browser/browser.os, which is one level ABOVE
-        //    the importer's directory. First hit wins, so the closest path
-        //    shadows anything farther up.
+        // 1. cwd-relative (absolute paths pass through here unchanged). Skipped inside a package: the result
+        //    would depend on where the compiler was started.
+        if (!inPackage || given.is_absolute() || dir.empty()) candidates.push_back(given);
+
+        // 2. importer-relative, then every ancestor of the importer's dir (up to the package root).
+        //    Handles the "<project-root>/browser/main.os imports 'browser/browser.os'" idiom: the target sits
+        //    one level ABOVE the importer's directory. First hit wins, so the closest path shadows the rest.
         if (!dir.empty() && given.is_relative()) {
             fs::path up = dir;
             for (;;) {
                 candidates.push_back(up / given);
+                std::error_code ec;
+                if (inPackage && fs::equivalent(up, packageRoot, ec)) break;   // never above the package
                 const fs::path parent = up.parent_path();
                 if (parent.empty() || parent == up) break;   // reached root
                 up = parent;
@@ -120,6 +125,8 @@ public:
         ModuleId id{"path", "", fs::weakly_canonical(*found, ec).generic_string()};
         return load(*found, id, tried);
     }
+private:
+    std::shared_ptr<PackageIndex> packages_;
 };
 
 // std.* (logical) and std/* (legacy path form) -> <root>/standard/<edition>/...
@@ -191,54 +198,112 @@ private:
     std::string root_, edition_;
 };
 
-// The current package's own modules: <manifest.name>.util -> <root>/src/util.os
+std::string packageVersion(const PackageManifest& m) { return m.version.empty() ? "0" : m.version; }
+
+// The importing file's own package: <name>.util -> <root>/src/util.os, <name> -> <root>/src/mod.os
 class PackageSource : public ModuleSource {
 public:
-    explicit PackageSource(PackageManifest m) : manifest_(std::move(m)) {}
-    std::string describe() const override { return "package '" + manifest_.name + "'"; }
+    explicit PackageSource(std::shared_ptr<PackageIndex> packages) : packages_(std::move(packages)) {}
+    std::string describe() const override { return "own package"; }
     std::optional<ResolvedModule> resolve(const ModuleRequest& req, std::vector<std::string>& tried) override {
-        if (req.isPath || manifest_.name.empty()) return std::nullopt;
-        const std::string prefix = manifest_.name + ".";
-        if (!startsWith(req.name, prefix)) return std::nullopt;
-        const std::string rest = dottedToPath(req.name.substr(prefix.size()));
+        const PackageIndex::Owner owner = packages_->ownerOf(req.importerFile);
+        if (!owner.error.empty()) tried.push_back("  ignoring an omni.json above the importing file: " + owner.error);
+        if (!owner.manifest || owner.manifest->name.empty()) return std::nullopt;
+        const PackageManifest& pkg = *owner.manifest;
+        std::string rest;
+        if (req.name == pkg.name) rest = "mod";
+        else if (startsWith(req.name, pkg.name + ".")) rest = dottedToPath(req.name.substr(pkg.name.size() + 1));
+        else return std::nullopt;
         std::vector<fs::path> candidates;
-        addModuleCandidates(candidates, fs::path(manifest_.root) / "src", rest);
+        addModuleCandidates(candidates, fs::path(pkg.root) / "src", rest);
         auto found = firstExisting(candidates, tried);
         if (!found) return std::nullopt;
-        return load(*found, ModuleId{manifest_.name, manifest_.version, rest}, tried);
+        auto m = load(*found, ModuleId{pkg.name, packageVersion(pkg), rest}, tried);
+        if (m) m->packageRoot = pkg.root;
+        return m;
     }
 private:
-    PackageManifest manifest_;
+    std::shared_ptr<PackageIndex> packages_;
 };
 
-// Manifest dependencies. Only `path` dependencies work today; registry/url/git are reserved.
+// The direct dependencies of the importing file's package. `path` and `url` dependencies work;
+// registry/git are reserved. A dependency's real name and version come from its own omni.json.
 class DependencySource : public ModuleSource {
 public:
-    DependencySource(PackageManifest m, std::optional<Lockfile> l) : manifest_(std::move(m)), lock_(std::move(l)) {}
+    explicit DependencySource(std::shared_ptr<PackageIndex> packages) : packages_(std::move(packages)) {}
     std::string describe() const override { return "dependencies"; }
     std::optional<ResolvedModule> resolve(const ModuleRequest& req, std::vector<std::string>& tried) override {
-        if (req.isPath) return std::nullopt;
+        const PackageIndex::Owner owner = packages_->ownerOf(req.importerFile);
+        if (!owner.manifest) return std::nullopt;
         const auto dot = req.name.find('.');
         const std::string alias = req.name.substr(0, dot);
-        auto it = manifest_.dependencies.find(alias);
-        if (it == manifest_.dependencies.end()) return std::nullopt;
+        auto it = owner.manifest->dependencies.find(alias);
+        if (it == owner.manifest->dependencies.end()) return std::nullopt;
         const Dependency& dep = it->second;
-        if (dep.kind != Dependency::Kind::Path) {
-            tried.push_back("  dependency '" + alias + "': registry/url/git sources are not supported yet");
+        if (dep.kind != Dependency::Kind::Path && dep.kind != Dependency::Kind::Url) {
+            tried.push_back("  dependency '" + alias + "': registry/git sources are not supported yet");
             return std::nullopt;
         }
         const std::string rest = dot == std::string::npos ? "mod" : dottedToPath(req.name.substr(dot + 1));
+        fs::path depRoot = (fs::path(owner.manifest->root) / dep.location).lexically_normal();
+        if (dep.kind == Dependency::Kind::Url) {
+            depRoot = packageStoreDir(packages_->rootDir(), dep.integrity);
+            if (!verified(depRoot, dep.integrity)) {
+                tried.push_back("  dependency '" + alias + "': not downloaded or modified (run `os pkg install`)");
+                return std::nullopt;
+            }
+        }
         std::vector<fs::path> candidates;
-        addModuleCandidates(candidates, fs::path(manifest_.root) / dep.location / "src", rest);
+        addModuleCandidates(candidates, depRoot / "src", rest);
         auto found = firstExisting(candidates, tried);
         if (!found) return std::nullopt;
-        // TODO: read the dependency's own omni.json for its real name/version; verify integrity via lock_
-        return load(*found, ModuleId{dep.package.empty() ? alias : dep.package, "path", rest}, tried);
+
+        std::string name = dep.package.empty() ? alias : dep.package;
+        std::string version = "path";
+        if (const PackageManifest* own = packages_->manifestIn(depRoot.string())) {
+            if (!own->name.empty()) name = own->name;
+            version = packageVersion(*own);
+        }
+        auto m = load(*found, ModuleId{name, version, rest}, tried);
+        if (m) m->packageRoot = depRoot.string();
+        return m;
     }
 private:
-    PackageManifest manifest_;
-    std::optional<Lockfile> lock_;
+    // Downloaded files must still match the manifest's hash; each folder is hashed once per run.
+    bool verified(const fs::path& dir, const std::string& integrity) {
+        const std::string key = dir.string() + "|" + integrity;
+        if (verified_.count(key)) return true;
+        std::string actual, error;
+        if (!treeIntegrity(dir, actual, error) || actual != integrity) return false;
+        verified_.insert(key);
+        return true;
+    }
+    std::shared_ptr<PackageIndex> packages_;
+    std::unordered_set<std::string> verified_;
 };
+
+// Std names are reserved: "std", "std.x", "std/x", "standard/1/x.os". They never reach a local file or a dependency.
+bool isStdReserved(const std::string& name) {
+    const size_t sep = name.find_first_of("./\\");
+    const std::string first = name.substr(0, sep);
+    if (first == "std") return true;
+    return first == "standard" && sep != std::string::npos && name[sep] != '.';
+}
+
+// "./x", "../x", ".\x", absolute and drive-letter paths: always a file, never a dependency.
+bool isPathShaped(const std::string& name) {
+    if (startsWith(name, "./") || startsWith(name, ".\\") || startsWith(name, "../") || startsWith(name, "..\\")) return true;
+    if (name.size() >= 2 && std::isalpha(static_cast<unsigned char>(name[0])) && name[1] == ':') return true;
+    return fs::path(name).has_root_path();
+}
+
+// "json2/parser.os" -> "json2.parser": the dotted name the package and dependency sources understand.
+std::string logicalName(std::string name) {
+    name = stripOsExtension(name);
+    std::replace(name.begin(), name.end(), '/', '.');
+    std::replace(name.begin(), name.end(), '\\', '.');
+    return name;
+}
 
 // One module per standard-library file. The same file can be reached under different spellings (`Fs.os` /
 // `fs.os`) and from different copies of the library (the repo's standard/ via a cwd-relative import, the
@@ -324,17 +389,53 @@ std::vector<fs::path> stdSearchDirs(const fs::path& root, const std::string& edi
     return dirs;
 }
 
+PackageIndex::Owner PackageIndex::ownerOf(const std::string& importerFile) {
+    Owner owner;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!importerFile.empty()) {
+        std::error_code ec;
+        const std::string dir = fs::absolute(fs::path(importerFile), ec).parent_path().lexically_normal().string();
+        auto it = above_.find(dir);
+        if (it == above_.end()) {
+            std::string error;
+            auto manifest = findManifest(dir, error);
+            it = above_.emplace(dir, std::move(manifest)).first;
+            if (!error.empty()) aboveError_[dir] = error;
+        }
+        if (it->second) {
+            owner.manifest = &*it->second;
+            owner.owns = true;
+            return owner;
+        }
+        const auto err = aboveError_.find(dir);
+        if (err != aboveError_.end()) owner.error = err->second;
+    }
+    if (root_) owner.manifest = &*root_;
+    return owner;
+}
+
+const PackageManifest* PackageIndex::manifestIn(const std::string& dir) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::error_code ec;
+    const std::string key = fs::absolute(fs::path(dir), ec).lexically_normal().string();
+    auto it = exact_.find(key);
+    if (it == exact_.end()) {
+        std::string error;
+        it = exact_.emplace(key, readManifestInDir(key, error)).first;
+    }
+    return it->second ? &*it->second : nullptr;
+}
+
 ModuleResolver::ModuleResolver(std::string toolchainRoot,
                                std::optional<PackageManifest> manifest,
                                std::optional<Lockfile> lock) {
+    (void)lock;   // P1: dependency integrity checks
     const std::string edition = manifest ? manifest->edition : "1";
-    // std first: std/ and standard/ can't be shadowed by a ./std in cwd.
-    sources_.push_back(std::make_unique<StdSource>(std::move(toolchainRoot), edition));
-    sources_.push_back(std::make_unique<PathSource>());
-    if (manifest) {
-        sources_.push_back(std::make_unique<PackageSource>(*manifest));
-        sources_.push_back(std::make_unique<DependencySource>(*manifest, std::move(lock)));
-    }
+    packages_ = std::make_shared<PackageIndex>(std::move(manifest));
+    std_ = std::make_unique<StdSource>(std::move(toolchainRoot), edition);
+    path_ = std::make_unique<PathSource>(packages_);
+    package_ = std::make_unique<PackageSource>(packages_);
+    dependency_ = std::make_unique<DependencySource>(packages_);
 }
 
 void ModuleResolver::configureGlobal(std::string toolchainRoot,
@@ -357,18 +458,68 @@ ModuleResolver& ModuleResolver::global() {
     return *globalSlot();
 }
 
+bool ModuleResolver::claimPackage(const ResolvedModule& m, std::string& error) {
+    if (m.packageRoot.empty() || m.id.package == "std" || m.id.package == "path") return true;
+    const std::string key = m.id.package + "@" + m.id.version;
+    const auto inserted = packageRoots_.emplace(key, m.packageRoot);
+    if (inserted.second) return true;
+    std::error_code ec;
+    if (fs::equivalent(inserted.first->second, m.packageRoot, ec) || (ec && inserted.first->second == m.packageRoot)) return true;
+    error = "Two different packages are both '" + key + "':\n  " + inserted.first->second + "\n  " + m.packageRoot +
+            "\nTo resolve this: give one of them a different name or version in its omni.json.";
+    return false;
+}
+
 ResolveResult ModuleResolver::resolve(const ModuleRequest& req) {
     ResolveResult result;
-    for (auto& src : sources_) {
-        result.tried.push_back("[" + src->describe() + "]");
-        if (auto m = src->resolve(req, result.tried)) {
-            unifyStdIdentity(*m);
-            recordWatchDependency(m->displayPath);
-            result.module = std::move(m);
-            return result;
+    const bool quoted = req.quoted || req.isPath;
+    std::optional<ResolvedModule> found;
+
+    auto attempt = [&](ModuleSource& src, const ModuleRequest& r) {
+        result.tried.push_back("[" + src.describe() + "]");
+        return src.resolve(r, result.tried);
+    };
+
+    if (isStdReserved(req.name)) {
+        found = attempt(*std_, req);
+    } else if (quoted && isPathShaped(req.name)) {
+        found = attempt(*path_, req);
+    } else if (!quoted) {
+        found = attempt(*package_, req);
+        if (!found) found = attempt(*dependency_, req);
+    } else {
+        // Bare quoted name: the package / a dependency first, then a local file; both matching is an error.
+        ModuleRequest lib = req;
+        lib.name = logicalName(req.name);
+        lib.isPath = lib.quoted = false;
+        auto fromLib = attempt(*package_, lib);
+        if (!fromLib) fromLib = attempt(*dependency_, lib);
+        if (!fromLib) {
+            found = attempt(*path_, req);
+        } else {
+            std::vector<std::string> scratch;
+            auto fromFile = path_->resolve(req, scratch);
+            std::error_code ec;
+            if (fromFile && !fs::equivalent(fromFile->displayPath, fromLib->displayPath, ec)) {
+                result.error = "Import \"" + req.name + "\" is ambiguous: it matches the package module '" +
+                               fromLib->id.toString() + "' (" + fromLib->displayPath + ") and the local file " +
+                               fromFile->displayPath + ".\nTo resolve this: write \"./" + req.name +
+                               (fs::path(req.name).extension().empty() ? ".os" : "") +
+                               "\" for the file, or rename one of them.";
+            } else {
+                found = std::move(fromLib);
+            }
         }
     }
-    result.error = "Module '" + req.name + "' not found.";
+
+    if (found) {
+        unifyStdIdentity(*found);
+        if (claimPackage(*found, result.error)) {
+            recordWatchDependency(found->displayPath);
+            result.module = std::move(found);
+        }
+    }
+    if (!result.module && result.error.empty()) result.error = "Module '" + req.name + "' not found.";
     return result;
 }
 

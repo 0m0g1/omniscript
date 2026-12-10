@@ -940,6 +940,7 @@ std::shared_ptr<Expression> ImportModule::express(SymbolTableType scope) {
     ModuleRequest request;
     request.name = path;
     request.isPath = isPathImport || pathLooksLikeFile;
+    request.quoted = isPathImport || moduleName.empty();   // a string literal (the parser sets moduleName only for dotted names)
     request.importerFile = getSpan().start.filePath;
 
     ModuleResolver& resolver = ModuleResolver::global();
@@ -949,7 +950,7 @@ std::shared_ptr<Expression> ImportModule::express(SymbolTableType scope) {
         for (const auto& line : found.tried) tried += "\n" + line;
         console.reportError(
             Console::RUNTIME_ERROR,
-            Console::formatString("Module '%s' not found.", path.c_str()),
+            found.error.empty() ? Console::formatString("Module '%s' not found.", path.c_str()) : found.error,
             "Searched:" + tried + "\n\nTo resolve this:\n"
             "1. Check the module name (e.g. 'std.console', 'std.vulkan')\n"
             "2. Use a quoted path for a file: import \"./helpers.os\";\n"

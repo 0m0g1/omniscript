@@ -176,6 +176,29 @@ std::shared_ptr<Statement> Parser::parseModuleImport() {
         return true;
     };
 
+    // `from` is a keyword for the lexer only before a string literal; before a dotted name (`from json2`)
+    // it arrives as a plain identifier. Accept both.
+    auto eatFrom = [&](const char* what) {
+        if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "from") {
+            eat(TokenTypes::Identifier);
+            return;
+        }
+        eat(TokenTypes::From, [&]() {
+            console.reportError(
+                Console::SYNTAX_ERROR,
+                Console::formatString("Expected 'from' after %s, found '%s'", what,
+                    getTokenTypeName(currentToken.getType()).c_str()),
+                Console::formatString(
+                    "To resolve this:\n"
+                    "1. Use 'from' after %s\n"
+                    "2. Check import syntax\n"
+                    "3. Expected token: 'from', found '%s'",
+                    what, getTokenTypeName(currentToken.getType()).c_str()),
+                span
+            );
+        });
+    };
+
     // Handle selective import: `import { console } from "std";`
     if (currentToken.getType() == TokenTypes::LeftBrace) {
         eat(TokenTypes::LeftBrace, [&]() {
@@ -270,22 +293,7 @@ std::shared_ptr<Statement> Parser::parseModuleImport() {
                 span
             );
         });
-        eat(TokenTypes::From, [&]() {
-            std::string suggestion = Console::formatString(
-                "To resolve this:\n"
-                "1. Use 'from' after selective import\n"
-                "2. Check import syntax\n"
-                "3. Expected token: 'from', found '%s'",
-                getTokenTypeName(currentToken.getType()).c_str()
-            );
-            console.reportError(
-                Console::SYNTAX_ERROR,
-                Console::formatString("Expected 'from' after selective import, found '%s'", 
-                    getTokenTypeName(currentToken.getType()).c_str()),
-                suggestion,
-                span
-            );
-        });
+        eatFrom("selective import");
 
         if (currentToken.getType() == TokenTypes::Identifier) {
             if (!parseDottedModuleName(moduleName, span)) return nullptr;
@@ -308,22 +316,7 @@ std::shared_ptr<Statement> Parser::parseModuleImport() {
     // Handle wildcard import: `import * from "test.os";`
     else if (currentToken.getType() == TokenTypes::Multiply) {
         eat(TokenTypes::Multiply);
-        eat(TokenTypes::From, [&]() {
-            std::string suggestion = Console::formatString(
-                "To resolve this:\n"
-                "1. Use 'from' after wildcard import\n"
-                "2. Check import syntax\n"
-                "3. Expected token: 'from', found '%s'",
-                getTokenTypeName(currentToken.getType()).c_str()
-            );
-            console.reportError(
-                Console::SYNTAX_ERROR,
-                Console::formatString("Expected 'from' after wildcard import, found '%s'", 
-                    getTokenTypeName(currentToken.getType()).c_str()),
-                suggestion,
-                span
-            );
-        });
+        eatFrom("wildcard import");
         if (currentToken.getType() == TokenTypes::Identifier) {
             if (!parseDottedModuleName(moduleName, span)) return nullptr;
             path = moduleName;

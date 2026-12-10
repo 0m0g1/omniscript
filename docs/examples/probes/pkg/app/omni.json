@@ -1,0 +1,7 @@
+{ "name": "probeapp", "version": "1.0.0",
+  "dependencies": {
+    "json2": { "path": "../libs/json2-a" },
+    "other": { "path": "../libs/other" },
+    "bad":   { "path": "../libs/bad" },
+    "dupe":  { "path": "../libs/dupe" }
+  } }

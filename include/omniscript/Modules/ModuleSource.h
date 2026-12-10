@@ -10,7 +10,8 @@ namespace Omniscript {
 // What an import statement asks for.
 struct ModuleRequest {
     std::string name;            // "std.json" (dotted) or "./helpers.os" (path)
-    bool isPath = false;         // true => explicit file import
+    bool isPath = false;         // true => explicit file import (quoted, or the name looks like a file)
+    bool quoted = false;         // written as a string literal: import "x"; (see ModuleResolver::resolve)
     ModuleId importer;           // who is asking (own-package lookup)
     std::string importerFile;    // file containing the import (for relative paths)
 };
@@ -20,6 +21,7 @@ struct ResolvedModule {
     std::string sourceText;      // or empty if served from a bytecode cache
     std::string displayPath;     // for diagnostics only
     std::string contentHash;     // sha256 of source; cache key + lockfile integrity
+    std::string packageRoot;     // folder of the owning package ("" for std and plain file imports)
 };
 
 // One place modules can come from. Resolver tries sources in order.
