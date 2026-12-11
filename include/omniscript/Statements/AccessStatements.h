@@ -167,6 +167,7 @@ private:
     std::shared_ptr<Type> validateAndGetElementType(
         std::shared_ptr<Type> containerType);
     std::shared_ptr<Expression> processAssignment(SymbolTableType scope);
+    void checkBounds(uint64_t size);   // --safety-check on a fixed-size array of `size` elements
 
 public:
     IndexAccess(std::shared_ptr<Statement> expr, std::shared_ptr<Statement> index);

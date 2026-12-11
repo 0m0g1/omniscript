@@ -83,6 +83,14 @@ struct Fix {
     std::string replacement;
     std::string old;     // source text in the range; a fix is skipped if the file differs
     std::string title;   // shown by editors
+    // The diagnostic this fix belongs to (1-based line and column). 0 = the diagnostic starts where the
+    // edit does. Lets a warning on one line offer an edit on another (e.g. a loop's limit).
+    size_t anchorLine = 0, anchorCol = 0;
+    // false = offered in the editor only; --fix leaves it alone (it changes what the program does).
+    bool automatic = true;
+
+    size_t diagLine() const { return anchorLine ? anchorLine : line; }
+    size_t diagCol() const  { return anchorLine ? anchorCol : start + 1; }
 };
 
 inline bool& enabled() {
@@ -98,7 +106,8 @@ inline std::map<std::string, std::vector<Fix>>& pending() {
 inline void add(const std::string& path, const Fix& fix) {
     auto& fixes = pending()[path];
     for (const Fix& f : fixes)   // a node can be checked more than once
-        if (f.line == fix.line && f.start == fix.start && f.end == fix.end && f.replacement == fix.replacement) return;
+        if (f.line == fix.line && f.start == fix.start && f.end == fix.end && f.replacement == fix.replacement &&
+            f.diagLine() == fix.diagLine() && f.diagCol() == fix.diagCol()) return;
     fixes.push_back(fix);
 }
 
@@ -110,9 +119,10 @@ std::string fixesJson(const std::string& path, size_t line, size_t column, Quote
     if (found == pending().end()) return "";
     std::string out;
     for (const Fix& f : found->second) {
-        if (f.line != line || f.start + 1 != column) continue;
+        if (f.diagLine() != line || f.diagCol() != column) continue;
         if (!out.empty()) out += ",";
-        out += "{\"title\":" + quote(f.title) + ",\"edits\":[{\"file\":" + quote(path) +
+        out += "{\"title\":" + quote(f.title) + ",\"isPreferred\":" + (f.automatic ? "true" : "false") +
+               ",\"edits\":[{\"file\":" + quote(path) +
                ",\"line\":" + std::to_string(f.line) + ",\"col\":" + std::to_string(f.start + 1) +
                ",\"endLine\":" + std::to_string(f.line) + ",\"endCol\":" + std::to_string(f.end + 1) +
                ",\"old\":" + quote(f.old) + ",\"text\":" + quote(f.replacement) + "}]}";
@@ -135,6 +145,7 @@ inline size_t applyAll() {
         });
         size_t count = 0, lastLine = 0, lastStart = 0;
         for (const Fix& f : fixes) {
+            if (!f.automatic) continue;                               // editor-only fix
             if (f.line == lastLine && f.end > lastStart) continue;   // duplicate or overlapping
             size_t at = 0;
             for (size_t n = 1; n < f.line && at != std::string::npos; ++n) {

@@ -5,6 +5,7 @@
 #include <vector>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
@@ -717,6 +718,12 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     setSpanFromPosition(span.start.line, span.start.col, span.start.filePath);
 
     if (const auto* matchInfo = SafeRegions::findMatch(variable)) checkSafeMatch(*matchInfo, scope);
+
+    // --safety-check: remember `let` values inside counted loops, forget reassigned ones (SafeRanges.h).
+    if (SafeRegions::checkEverything() && SafeRanges::active()) {
+        if (isReassign) SafeRanges::reassign(variable);
+        else SafeRanges::declare(variable, value);
+    }
 
     // `count = v;` inside a class's code where `count` is a static field: assign "Owner.count" instead.
     if (isReassign && !scope->exists(variable)) {

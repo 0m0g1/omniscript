@@ -33,6 +33,7 @@ public:
 
     std::string getName() const override { return variable; }
     void setName(const std::string newVarName) { variable = newVarName; }
+    bool reassigns() const { return isReassign; }   // `x = ...` rather than `let x = ...`
     std::shared_ptr<Statement> evaluate(SymbolTableType scope) override { return nullptr; }
     std::shared_ptr<Expression> express(SymbolTableType scope) override;
     std::string toString() const override {

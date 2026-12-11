@@ -18,9 +18,146 @@
 #include <omniscript/Symboltable.h>
 #include <omniscript/SafeRegions.h>
 #include <omniscript/SafeConstant.h>
+#include <omniscript/SafeRanges.h>
+#include <omniscript/FixSuggestions.h>
+#include <cctype>
 #include <omniscript/Types/DerivedTypes.h>
 
 namespace Omniscript {
+
+namespace {
+
+// Line `line` (1-based) of `path`, without its line ending; "" when unreadable.
+std::string sourceLine(const std::string& path, size_t line) {
+    std::ifstream file(path);
+    std::string text;
+    for (size_t n = 0; n < line; ++n)
+        if (!std::getline(file, text)) return "";
+    if (!text.empty() && text.back() == '\r') text.pop_back();
+    return text;
+}
+
+// Source text of the index whose span starts at `col` (1-based) on `text`: up to the `]` that closes it.
+std::string indexText(const std::string& text, size_t col) {
+    if (col == 0 || col > text.size()) return "";
+    int depth = 0;
+    for (size_t i = col - 1; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '(' || c == '[') ++depth;
+        else if (c == ')' || c == ']') {
+            if (depth == 0) {
+                std::string out = text.substr(col - 1, i - (col - 1));
+                while (!out.empty() && std::isspace(static_cast<unsigned char>(out.back()))) out.pop_back();
+                return out;
+            }
+            --depth;
+        } else if (c == '"' || c == '\'' || c == '`' || c == ';') return "";
+    }
+    return "";
+}
+
+// `a[i] = v;` on a line of its own -> `if (i < 6) { a[i] = v; }`. Declarations stay unwrapped:
+// the guard's braces would hide the name from the code after it.
+void addGuardFix(const FileSpan& at, const std::string& line, const std::string& index, bool needsLower,
+                 uint64_t size) {
+    const size_t first = line.find_first_not_of(" \t");
+    if (first == std::string::npos || index.empty()) return;
+    std::string body = line.substr(first);
+    while (!body.empty() && std::isspace(static_cast<unsigned char>(body.back()))) body.pop_back();
+    if (body.size() < 2 || body.back() != ';' || body.find_first_of("{}") != std::string::npos) return;
+    if (body.find("//") != std::string::npos) return;
+    for (const char* kw : {"let ", "const ", "var ", "return", "static "})
+        if (body.rfind(kw, 0) == 0) return;
+
+    const bool simple = std::all_of(index.begin(), index.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.';
+    });
+    const std::string idx = simple ? index : "(" + index + ")";
+    const std::string test = (needsLower ? idx + " >= 0 && " : std::string()) + idx + " < " + std::to_string(size);
+    FixSuggestions::Fix fix{at.start.line, first, first + body.size(), "if (" + test + ") { " + body + " }",
+                            body, "Only run this when " + test};
+    fix.anchorLine = at.start.line;
+    fix.anchorCol = at.start.col;
+    fix.automatic = false;
+    FixSuggestions::add(at.start.filePath, fix);
+}
+
+// The index is a loop counter whose literal limit lets it run past the array: offer the array's size.
+void addLimitFix(const FileSpan& at, const SafeRanges::Entry& counter, uint64_t size) {
+    const auto& lim = counter.limit;
+    if (!lim.literal || !lim.at.hasPosition() || lim.at.start.filePath != at.start.filePath) return;
+    const std::string line = sourceLine(lim.at.start.filePath, lim.at.start.line);
+    const std::string old = std::to_string(lim.value);
+    const size_t start = lim.at.start.col - 1;
+    if (start + old.size() > line.size() || line.compare(start, old.size(), old) != 0) return;
+    const std::string replacement = std::to_string(lim.inclusive ? size - 1 : size);
+    FixSuggestions::Fix fix{lim.at.start.line, start, start + old.size(), replacement, old,
+                            "Stop the loop at " + replacement + (lim.inclusive ? " (the last index)" : " (the array's size)")};
+    fix.anchorLine = at.start.line;
+    fix.anchorCol = at.start.col;
+    fix.automatic = false;
+    FixSuggestions::add(at.start.filePath, fix);
+}
+
+} // namespace
+
+// --safety-check on `container[index]` where the container is a fixed-size array of `size` elements.
+void IndexAccess::checkBounds(uint64_t size) {
+    const FileSpan at = getSpan();
+    const bool strict = SafeRegions::contains(at);
+    const std::string sizeText = std::to_string(size);
+    const int64_t last = static_cast<int64_t>(size) - 1;
+
+    int64_t k = 0;
+    if (safeConstant(index, k)) {
+        if (k < 0 || k > last)
+            console.reportSafety(strict,
+                "Index " + std::to_string(k) + " is out of bounds for an array of " + sizeText + " elements",
+                "Use an index from 0 to " + std::to_string(last), at);
+        return;
+    }
+
+    const SafeRanges::Range r = SafeRanges::rangeOf(index);
+    if (r.known && r.lo >= 0 && r.hi <= last) return;   // proven inside: nothing to say
+
+    const std::string line = sourceLine(at.start.filePath, at.start.line);
+    const FileSpan isp = index->getSpan();
+    std::string text = (isp.hasPosition() && isp.start.line == at.start.line) ? indexText(line, isp.start.col) : "";
+    const std::string key = text.empty() ? index->toString() : text;
+    const std::string shown = text.empty() ? "this index" : "`" + text + "`";
+
+    if (r.known) {
+        // The reachable values are known and some fall outside: say which.
+        if (!SafeRanges::firstReport(at.start.filePath, key, size)) return;
+        std::string reach = r.lo == r.hi ? std::to_string(r.lo)
+                                         : std::to_string(r.lo) + " to " + std::to_string(r.hi);
+        std::string help = r.hi > last ? "The largest valid index is " + std::to_string(last)
+                                       : "Indexes start at 0";
+        if (auto var = std::dynamic_pointer_cast<GetVariable>(index)) {
+            if (const auto* counter = SafeRanges::find(var->getName()); counter && counter->limit.literal && r.hi > last) {
+                addLimitFix(at, *counter, size);
+                help += "; the loop's limit lets it go further";
+            }
+        }
+        addGuardFix(at, line, text, r.lo < 0, size);
+        console.reportSafety(strict,
+            "Index " + shown + " can be " + reach + ", but the array has " + sizeText + " elements",
+            help, at);
+        return;
+    }
+
+    // Nothing is known about the index: this is a guess, so it can be turned off and is said once per loop.
+    auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(index);
+    const bool limited = bin && (bin->getOperator().getType() == TokenTypes::Modulo ||
+                                 bin->getOperator().getType() == TokenTypes::BitwiseAnd);   // `i % n`, `i & mask`
+    if (limited || !SafeRegions::boundsGuesses()) return;
+    if (!SafeRanges::firstReport(at.start.filePath, key, size)) return;
+    addGuardFix(at, line, text, true, size);
+    console.reportSafety(strict,
+        "Index " + shown + " might be out of bounds: the array has " + sizeText + " elements",
+        "Check that it is below " + sizeText + " before using it, or index with a counted loop "
+        "(`for (let i = 0; i < " + sizeText + "; i++)`) so the check can prove it", at);
+}
 
 IndexAccess::IndexAccess(std::shared_ptr<Statement> expr, std::shared_ptr<Statement> index) 
     : index(index) {
@@ -116,23 +253,7 @@ std::shared_ptr<Expression> IndexAccess::express(SymbolTableType scope) {
     // --safety-check: indexes into a fixed-size array that are, or might be, outside it.
     if (SafeRegions::linting(getSpan())) {
         auto fixed = std::dynamic_pointer_cast<FixedArrayType>(containerExpr->getType());
-        if (fixed && fixed->size > 0) {
-            int64_t k = 0;
-            auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(index);
-            const bool limited = bin && (bin->getOperator().getType() == TokenTypes::Modulo ||
-                                         bin->getOperator().getType() == TokenTypes::BitwiseAnd);   // `i % n`, `i & mask`
-            const std::string size = std::to_string(fixed->size);
-            if (safeConstant(index, k)) {
-                if (k < 0 || static_cast<uint64_t>(k) >= fixed->size)
-                    console.reportSafety(SafeRegions::contains(getSpan()),
-                        "Index " + std::to_string(k) + " is out of bounds for an array of " + size + " elements",
-                        "Use an index from 0 to " + std::to_string(fixed->size - 1), getSpan());
-            } else if (!limited && SafeRegions::boundsGuesses()) {
-                console.reportSafety(SafeRegions::contains(getSpan()),
-                    "This index might be out of bounds: the array has " + size + " elements",
-                    "Check that the index is below " + size + " before using it", getSpan());
-            }
-        }
+        if (fixed && fixed->size > 0) checkBounds(fixed->size);
     }
     
     // Handle assignment if present

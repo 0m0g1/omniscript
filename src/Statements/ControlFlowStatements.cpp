@@ -13,6 +13,8 @@
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/Expressions/CastExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 
 namespace Omniscript {
 
@@ -440,6 +442,9 @@ std::shared_ptr<Expression> ForLoop::express(SymbolTableType scope) {
         }
     }
     DEBUG_LOG("Created its update expression");
+
+    // --safety-check: the counter's range is known inside the body (see SafeRanges.h).
+    SafeRanges::LoopFrame rangeFrame(SafeRegions::checkEverything(), initialization, condition, increment);
 
     body->isGlobal = false;
     inheritEnclosingType(this, body);
