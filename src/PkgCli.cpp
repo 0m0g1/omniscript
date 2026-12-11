@@ -429,7 +429,7 @@ void usage(std::ostream& out) {
            "  update [alias] [tag|range]                    move to a newer tag; no alias: all ranged ones\n"
            "  publish [patch|minor|major|x.y.z] [--dry-run] bump the version, tag and push (needs git)\n"
            "  remove <alias>                                remove a dependency\n"
-           "  tree                                          show the dependency tree\n"
+           "  tree [--json]                                 show the dependency tree\n"
            "  install [--locked]                            check dependencies and write omni.lock.json\n"
            "                                                (--locked: only verify it)\n"
            "Shortcuts: `os pckg` = `os pkg`; `os i` / `os install` = `os pkg install`;\n"
@@ -665,9 +665,86 @@ void walkTree(const PackageManifest& m, const std::string& prefix, TreeState& st
     }
 }
 
-int cmdTree() {
+std::string jsonQuote(const std::string& text) {
+    std::string out = "\"";
+    for (const unsigned char c : text) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (c < 0x20) {
+            char escape[8];
+            std::snprintf(escape, sizeof escape, "\\u%04x", c);
+            out += escape;
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out + "\"";
+}
+
+// True when following `m`'s dependencies leads back to a folder already on `stack`.
+bool hasCycle(const PackageManifest& m, const fs::path& rootDir, std::set<std::string>& stack,
+              std::set<std::string>& cleared) {
+    for (const auto& [alias, dep] : m.dependencies) {
+        if (dep.kind != Dependency::Kind::Path && dep.kind != Dependency::Kind::Url) continue;
+        std::error_code ec;
+        const fs::path dir = dependencyDir(m, dep, rootDir);
+        const std::string key = fs::weakly_canonical(dir, ec).generic_string();
+        if (stack.count(key)) return true;
+        if (cleared.count(key)) continue;
+        std::string error;
+        auto sub = readManifestInDir(dir.string(), error);
+        if (!sub || !error.empty()) continue;
+        stack.insert(key);
+        const bool found = hasCycle(*sub, rootDir, stack, cleared);
+        stack.erase(key);
+        if (found) return true;
+        cleared.insert(key);
+    }
+    return false;
+}
+
+// `pkg tree --json`: the direct dependencies and devDependencies. Only reads; never downloads.
+void printTreeJson(const PackageManifest& root) {
+    std::error_code ec;
+    const std::string rootKey = fs::weakly_canonical(fs::path(root.root), ec).generic_string();
+    std::string items;
+    for (const auto* group : {&root.dependencies, &root.devDependencies}) {
+        for (const auto& [alias, dep] : *group) {
+            std::string version, problem;
+            if (dep.kind != Dependency::Kind::Path && dep.kind != Dependency::Kind::Url) {
+                problem = "unsupported source";
+            } else {
+                const fs::path dir = dependencyDir(root, dep, root.root);
+                if (!fs::is_directory(dir, ec)) {
+                    problem = dep.kind == Dependency::Kind::Url ? "not downloaded" : "missing folder";
+                } else {
+                    std::string error;
+                    auto sub = readManifestInDir(dir.string(), error);
+                    if (!error.empty()) {
+                        problem = "invalid omni.json";
+                    } else if (sub) {
+                        version = sub->version;
+                        std::set<std::string> stack{rootKey}, cleared;
+                        const std::string key = fs::weakly_canonical(dir, ec).generic_string();
+                        const bool self = !stack.insert(key).second;
+                        if (self || hasCycle(*sub, root.root, stack, cleared)) problem = "cycle";
+                    }
+                }
+            }
+            if (!items.empty()) items += ",";
+            items += "{\"alias\":" + jsonQuote(alias) + ",\"version\":" + jsonQuote(version) +
+                     ",\"problem\":" + jsonQuote(problem) + "}";
+        }
+    }
+    std::cout << "{\"dependencies\":[" << items << "]}\n";
+}
+
+int cmdTree(const Args& args) {
     auto manifest = currentManifest();
     if (!manifest) return 1;
+    if (args.flags.count("--json")) {
+        printTreeJson(*manifest);
+        return 0;
+    }
     TreeState st;
     st.root = manifest->root;
     std::error_code ec;
@@ -1227,7 +1304,7 @@ int runPkgCli(int argc, char* argv[]) {
     if (cmd == "init") return cmdInit(args);
     if (cmd == "add") return cmdAdd(args);
     if (cmd == "remove" || cmd == "rm") return cmdRemove(args);
-    if (cmd == "tree" || cmd == "list") return cmdTree();
+    if (cmd == "tree" || cmd == "list") return cmdTree(args);
     if (cmd == "install") return cmdInstall(args);
     if (cmd == "update") return cmdUpdate(args);
     if (cmd == "publish") return cmdPublish(args);

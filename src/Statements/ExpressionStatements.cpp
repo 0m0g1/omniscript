@@ -1,5 +1,6 @@
 // src/Statements/ExpressionStatements.cpp
 #include <omniscript/Statements/Statement.h>
+#include <omniscript/FixSuggestions.h>
 #include <omniscript/SafeRegions.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
@@ -487,13 +488,15 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
         const bool leftLit  = std::dynamic_pointer_cast<StringLiteral>(leftOrig)  != nullptr;
         const bool rightLit = std::dynamic_pointer_cast<StringLiteral>(rightOrig) != nullptr;
         if ((leftLit && isNumber(rightType)) || (rightLit && isNumber(leftType))) {
+            const FileSpan at = getSpan();
+            const std::string fix = FixSuggestions::templateFromConcatAt(at.start.filePath, at.start.line, at.start.col);
             console.reportError(Console::TYPE_ERROR,
                 "Cannot add a number to a text literal: `\"text\" + number` moves the pointer, it does not join",
                 "To resolve this:\n"
-                "1. Use a template string: `n = ${value}`\n"
+                "1. Use a template string: " + (fix.empty() ? std::string("`n = ${value}`") : fix) + "\n"
                 "2. Or build a String: Str.String(\"n = \") + Str.String(...) / s.appendInt(value)\n"
                 "3. For real pointer arithmetic, use a `char*` variable",
-                getSpan());
+                at);
             return nullptr;
         }
     }

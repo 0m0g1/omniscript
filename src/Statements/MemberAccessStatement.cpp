@@ -21,6 +21,8 @@
 #include <omniscript/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Symboltable.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/NullCheckLint.h>
 #include <omniscript/Expressions/EntityExpressions.h>
 #include <omniscript/Expressions/NullableExpressions.h>   // NEW: NullableValueExpression, NullableValueOrExpression
 
@@ -302,6 +304,14 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
     // method paths below, which unwrap to T and would look up "<null>.value" / "<null>.valueOr".
     if (auto nullable = std::dynamic_pointer_cast<NullableType>(baseExpr->getType())) {
         if (memberName == "value" && !isMethodCall() && arguments.empty() && !assignmentValue) {
+            if (SafeRegions::linting(getSpan())) {
+                const std::string name = NullCheckLint::uncheckedValue(getSpan().start.filePath, getSpan().start.line);
+                if (!name.empty()) {
+                    console.reportSafety(SafeRegions::contains(getSpan()),
+                        "'" + name + ".value' is used without a null check; it reads as 0 when empty",
+                        "Check `" + name + " != null` first, or use `" + name + ".valueOr(...)`", getSpan());
+                }
+            }
             auto valueExpr = std::make_shared<NullableValueExpression>(baseExpr, nullable->innerType);
             valueExpr->setSpan(getSpan());
             this->type = nullable->innerType;

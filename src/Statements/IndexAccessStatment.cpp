@@ -113,6 +113,28 @@ std::shared_ptr<Expression> IndexAccess::express(SymbolTableType scope) {
         }
     }
     
+    // --safety-check: indexes into a fixed-size array that are, or might be, outside it.
+    if (SafeRegions::linting(getSpan())) {
+        auto fixed = std::dynamic_pointer_cast<FixedArrayType>(containerExpr->getType());
+        if (fixed && fixed->size > 0) {
+            int64_t k = 0;
+            auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(index);
+            const bool limited = bin && (bin->getOperator().getType() == TokenTypes::Modulo ||
+                                         bin->getOperator().getType() == TokenTypes::BitwiseAnd);   // `i % n`, `i & mask`
+            const std::string size = std::to_string(fixed->size);
+            if (safeConstant(index, k)) {
+                if (k < 0 || static_cast<uint64_t>(k) >= fixed->size)
+                    console.reportSafety(SafeRegions::contains(getSpan()),
+                        "Index " + std::to_string(k) + " is out of bounds for an array of " + size + " elements",
+                        "Use an index from 0 to " + std::to_string(fixed->size - 1), getSpan());
+            } else if (!limited) {
+                console.reportSafety(SafeRegions::contains(getSpan()),
+                    "This index might be out of bounds: the array has " + size + " elements",
+                    "Check that the index is below " + size + " before using it", getSpan());
+            }
+        }
+    }
+    
     // Handle assignment if present
     auto assignmentExpr = processAssignment(scope);
     if (assignmentValue && !assignmentExpr) {

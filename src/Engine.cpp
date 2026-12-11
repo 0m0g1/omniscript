@@ -13,6 +13,8 @@
 #include <sys/wait.h>
 #endif
 #include <omniscript/Engine.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/FixSuggestions.h>
 #include <omniscript/Lexer.h>
 #include <omniscript/Parser.h>
 #include <omniscript/DocGen.h>
@@ -751,6 +753,10 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             config.mode = CompileMode::AOT;
         } else if (arg == "--dry") {
             config.mode = CompileMode::DryCompile;
+        } else if (arg == "--safety-check" || arg == "--safety-warnings") {
+            SafeRegions::checkEverything() = true;
+        } else if (arg == "--fix") {
+            FixSuggestions::enabled() = true;
         } else if (arg == "--no-cache") {
             g_noCache = true;
         } else if (arg == "--clear-cache") {
@@ -962,7 +968,7 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             fileSpecified = true;
         } else {
             static const char* const otherOptions[] = {
-                "--verbose", "--diag-json", "--execute", "--make", "--dry", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
+                "--verbose", "--diag-json", "--execute", "--make", "--dry", "--safety-check", "--safety-warnings", "--fix", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
                 "--doc", "--doc-all", "--doc-search", "--doc-list", "--doc-show", "--all", "--entry", "--output", "--keep-obj", "--log-asm",
                 "--run", "--qemu", "--ovmf",
                 "--log-final-code", "--show-metadata", "--no-cache", "--clear-cache", "--enable-parallel-gc", "--enable-concurrent-gc"};
@@ -1026,6 +1032,11 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     // A debug build steps line by line: -O 0 unless -O was given explicitly.
     if (config.debugInfo && !hasFlag(argc, argv, "-O") && !hasFlag(argc, argv, "--optimization-level"))
         config.optimization.level = 0;
+
+    // Both only inspect the program, whatever mode flag came with them.
+    if (SafeRegions::checkEverything() || FixSuggestions::enabled()) config.mode = CompileMode::DryCompile;
+
+    console.setKeepGoing(config.isDryRun());
 
     resolveTargetConfiguration(config);
     if ((config.outputPath.empty() || config.outputPath == "a.out") && config.isAOTMode()) {
@@ -1586,7 +1597,8 @@ Engine::runImpl(const Config& config) noexcept {
 
     perf::MemoryTracker memTracker;
     perf::ScopedTimer compileTimer(currentStats_.compileTime);
-    if (config.isAOTMode() || config.isHybridMode()) {
+    // A dry run goes through the JIT front end, which stops before running anything.
+    if (!config.isDryRun() && (config.isAOTMode() || config.isHybridMode())) {
         Compiler compiler;
         auto compileResult = config.parallelJobs > 1 ? 
             compiler.compileParallel(statements, config, config.parallelJobs) :
@@ -1621,10 +1633,8 @@ Engine::runImpl(const Config& config) noexcept {
         }
         if (config.mode == CompileMode::AOT) {
             if (config.diagnostics.verbose) console.log("Compilation done. Output emitted to: " + config.outputPath);
-        } else if (config.isDryRun()) {
-            console.log("Dry compilation complete. Output written to: " + config.outputPath);
         }
-    } else if (config.isJITMode()) {
+    } else if (config.isJITMode() || config.isDryRun()) {
         if (config.diagnostics.debugMode) {
             DEBUG_LOG("JIT execution using target: " + config.getTargetSummary());
         }
@@ -1639,6 +1649,7 @@ Engine::runImpl(const Config& config) noexcept {
                 std::to_string(console.getErrorCount()) + " error(s).");
         }
         currentStats_.compileTime = std::chrono::duration_cast<std::chrono::milliseconds>(jitEnd - jitStart);
+        if (config.isDryRun()) console.log("Dry run complete: no errors, " + std::to_string(console.getWarningCount()) + " warning(s).");
     }
 
     currentStats_.memoryUsage = memTracker.getPeakUsage();
@@ -1830,7 +1841,10 @@ void Engine::printUsage() noexcept {
     console.log("  --watch-inproc           With --watch: re-run inside this process (only for programs that exit)");
     console.log("  --watch-interval <ms>    Poll interval for --watch (default 500, min 50)");
     console.log("  --watch-no-clear         Do not clear the screen between rebuilds");
-    console.log("  --dry                    Compile to object file only");
+    console.log("  --dry                    Check the program without running or building it");
+    console.log("  --safety-check           Warn about likely mistakes: null checks, match cases, array bounds");
+    console.log("  --safety-warnings        Same check; findings inside `safe` are errors (use with --diag-json)");
+    console.log("  --fix                    Dry run that applies the available quick fixes to your files");
     console.log("  --entry <function>       Set entry function");
     console.log("  --doc <module|file>      Print the file's /// docs as Markdown (add -o <file> to save, --html for a web page)");
     console.log("  --doc-all <root.os>      Document a whole library from its root file (add --split, --html, -o <out>)");

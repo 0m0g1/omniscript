@@ -459,6 +459,8 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
 
     report("verify_ms", Clock::now() - phaseStart);
 
+    if (config.isDryRun()) return;   // --dry, --safety-check, --fix: nothing is run
+
     phaseStart = Clock::now();
     if (config.optimization.level > 0) {
         // for (const auto& [pass, options] : config.optimization.customPasses) {

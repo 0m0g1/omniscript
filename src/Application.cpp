@@ -1,5 +1,6 @@
 #include <omniscript/Application.h>
 #include <omniscript/Core.h>
+#include <omniscript/FixSuggestions.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -54,6 +55,9 @@ int Application::run() noexcept {
     DEBUG_NOTE("Configuration loaded successfully");
 
     if (config_->hotReload.enabled) {
+        // Only watch mode polls shutdownRequested_. Everywhere else Ctrl-C keeps its default
+        // action, so a script blocked in Console.input or in a loop terminates at once.
+        setupSignalHandlers();
         if (config_->hotReload.inProcess) {
             static_cast<void>(Engine::runWithHotReload(*config_, shutdownRequested_));   // returns on Ctrl-C; never an error
         } else {
@@ -70,6 +74,10 @@ int Application::run() noexcept {
     }
 
     auto result = Engine::run(*config_);
+    if (FixSuggestions::enabled()) {
+        const size_t fixed = FixSuggestions::applyAll();
+        console.info("Applied " + std::to_string(fixed) + " quick fix(es). Run again to check the result.");
+    }
     if (!result) {
         OMNISCRIPT_UNLIKELY
         // Use proper console error reporting
@@ -133,8 +141,6 @@ void Application::initializeGlobalState() noexcept {
     error::globalErrorCollector.clear();
     detail::globalInterner.clear();
     
-    // Setup signal handlers early in initialization
-    setupSignalHandlers();
     setupMemoryLimits();
     
     DEBUG_LOG("Global state initialization complete");
@@ -166,6 +172,9 @@ void Application::cleanupGlobalState() noexcept {
 }
 
 void Application::signalHandler(int signal) {
+    // A second Ctrl-C kills the process, even if the watched script never returns.
+    std::signal(signal, SIG_DFL);
+
     // Use proper console reporting for signal handling
     console.reportWarning("Received signal " + std::to_string(signal) + " - initiating graceful shutdown", FileSpan{});
     shutdownRequested_.store(true, std::memory_order_release);

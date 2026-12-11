@@ -671,7 +671,8 @@ static std::shared_ptr<Expression> buildDefaultStructInstance(
 // Inside `safe`, a statement match over an enum must name every member or have `_`. The enum is taken from the
 // qualified patterns (`Color.Red`), because an enum-typed parameter does not keep its enum's name as its type.
 static void checkSafeMatch(const SafeRegions::MatchInfo& info, SymbolTableType scope) {
-    if (info.hasDefault || !SafeRegions::contains(info.span)) return;
+    const bool strict = SafeRegions::contains(info.span);
+    if (info.hasDefault || !(strict || SafeRegions::linting(info.span))) return;
 
     std::shared_ptr<EnumExpression> enumExpr;
     for (const auto& pattern : info.patterns) {
@@ -702,6 +703,11 @@ static void checkSafeMatch(const SafeRegions::MatchInfo& info, SymbolTableType s
 
     std::string names;
     for (const auto& m : missing) names += (names.empty() ? "" : ", ") + m.second;
+    if (!strict) {
+        console.reportSafety(false, "match is missing a case: " + names,
+            "Add an arm for each missing member, or a `_ => ...` arm", info.span);
+        return;
+    }
     console.reportError(Console::TYPE_ERROR, "match is not exhaustive: missing " + names,
         "To resolve this:\n1. Add an arm for each missing member\n2. Or add a `_ => ...` arm",
         info.span);

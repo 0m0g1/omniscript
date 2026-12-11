@@ -1,4 +1,6 @@
 #include <omniscript/Console.h>
+#include <omniscript/FixSuggestions.h>
+#include <omniscript/SafeRegions.h>
 #include <cstdarg>
 #include <cstdlib>
 #include <string_view>
@@ -331,6 +333,7 @@ void Console::showSourceContext(const FileSpan& rawSpan, int contextLines) {
 void Console::beginBuild() {
     resetCounts();
     seenDiagnostics.clear();
+    FixSuggestions::pending().clear();   // fixes belong to the previous build's source
     displayedErrors = 0;
     suppressedErrors = 0;
     lastDiagnosticShown = true;
@@ -411,7 +414,9 @@ void Console::reportError(ErrorType errorType, const std::string& rawMessage, co
                   << ",\"message\":" << jsonStr(message)
                   << ",\"help\":" << (jsonHelp.empty() ? "null" : jsonStr(jsonHelp))
                   << ",\"location\":" << spanJson(span)
-                  << ",\"related\":[]}" << std::endl;
+                  << ",\"related\":[]"
+                  << FixSuggestions::fixesJson(span.start.filePath, span.start.line, span.start.col, jsonStr)
+                  << "}" << std::endl;
       } else {
         std::cout << getColorCode(ERR) << getErrorTypeName(errorType) << ": "
                   << "\033[0m" << message << std::endl;
@@ -424,6 +429,7 @@ void Console::reportError(ErrorType errorType, const std::string& rawMessage, co
         writeToLogFile(getErrorTypeName(errorType) + " at " + location + ": " + message);
     }
 
+    if (keepGoing && errorType == RUNTIME_ERROR) return;
     if (errorType == RUNTIME_ERROR || errorType == FATAL_ERROR || errorType == INTERNAL_ERROR) {
         if (throwOnFatal) throw FatalDiagnostic(message);   // watch mode: keep the watcher alive
         std::exit(EXIT_FAILURE);
@@ -441,14 +447,31 @@ void Console::reportError(ErrorType errorType, const std::string& message,
     }
 }
 
+void Console::reportSafety(bool strict, const std::string& message, const std::string& help,
+                           const FileSpan& span) {
+    if (strict) {
+        reportError(TYPE_ERROR, message, help, span);
+        return;
+    }
+    warningHelp = help;
+    reportWarning(message, span);
+}
+
 void Console::reportWarning(const std::string& message, const FileSpan& span) {
+    const std::string help = std::move(warningHelp);
+    warningHelp.clear();
+    // The safety pass is about the user's own code.
+    if (SafeRegions::checkEverything() && SafeRegions::isStandardLibrary(span.start.filePath)) return;
     warningCount++;
 
     std::string location = formatSpan(span);
     if (!shouldDisplay("warning\n" + message + "\n" + location, false)) return;
     if (diagJson) {
         std::cout << "{\"severity\":\"warning\",\"type\":\"warning\",\"message\":" << jsonStr(message)
-                  << ",\"help\":null,\"location\":" << spanJson(span) << ",\"related\":[]}" << std::endl;
+                  << ",\"help\":" << (help.empty() ? "null" : jsonStr(help))
+                  << ",\"location\":" << spanJson(span) << ",\"related\":[]"
+                  << FixSuggestions::fixesJson(span.start.filePath, span.start.line, span.start.col, jsonStr)
+                  << "}" << std::endl;
         return;
     }
     std::cout << getColorCode(WARN) << "warning: " << "\033[0m" << message << std::endl;
@@ -457,6 +480,7 @@ void Console::reportWarning(const std::string& message, const FileSpan& span) {
         std::cout << getColorCode(INFO) << "  --> " << location << "\033[0m" << std::endl;
         showSourceContext(span, 1);
     }
+    if (!help.empty()) std::cout << getColorCode(HELP) << "help: " << "\033[0m" << help << std::endl;
 }
 
 void Console::reportNote(const std::string& message, const FileSpan& span) {

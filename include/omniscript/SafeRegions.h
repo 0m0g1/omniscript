@@ -32,6 +32,17 @@ inline void add(const std::string& filePath, size_t startLine, size_t startCol, 
     all().push_back({filePath, startLine, startCol, endLine, endCol});
 }
 
+// --safety-check: warn about likely mistakes in all of the user's code. It never turns on the `safe` bans.
+inline bool& checkEverything() {
+    static bool on = false;
+    return on;
+}
+
+inline bool isStandardLibrary(std::string path) {
+    for (char& c : path) if (c == '\\') c = '/';
+    return path.find("standard/1/") != std::string::npos;
+}
+
 // True when the START of `span` lies inside a recorded region of the same file.
 inline bool contains(const FileSpan& span) {
     if (!span.hasPosition()) return false;
@@ -43,6 +54,11 @@ inline bool contains(const FileSpan& span) {
         return true;
     }
     return false;
+}
+
+// True when --safety-check should look at this span (the standard library is skipped).
+inline bool linting(const FileSpan& span) {
+    return checkEverything() && span.hasPosition() && !isStandardLibrary(span.start.filePath);
 }
 
 // A statement `match`, recorded by the parser under the name of its hidden temp, for the exhaustiveness check.
