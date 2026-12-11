@@ -15,8 +15,8 @@ These should feel effortless. Any friction here matters most, because every new 
 
 | # | Project | Exercises | Gap-hunting questions |
 |---|---|---|---|
-| 1 | **Hello, name** (ask a name, greet) | Console input/output, `char*`/String, `main` | Is reading a line from the console easy? Do you have to manage buffers yourself? |
-| 2 | **Calculator** (read two numbers and an operator) | parsing text to numbers, `switch`/`match`, `int`/`f64` | Is there a clean "string to int / float" (`as`, `can as`, library)? What happens on bad input? |
+| 1 | **Hello, name** (ask a name, greet) | Console input/output, `char*`/String, `main` | `Console.input` returns a `String`: can you greet with `"Hello " + name` and `` `Hello ${name}` `` without `.cstr()` or a buffer? (Worked on 2026-12-10.) Does input end cleanly with Ctrl+Z / Ctrl+D? |
+| 2 | **Calculator** (read two numbers and an operator) | parsing text to numbers, `switch`/`match`, `int`/`f64` | Does `Console.readInt/readDouble/readChar` make parsing unnecessary? What if the user types `abc` or hits Ctrl+Z? Is `readInt` in a `while` loop safe when input ends? |
 | 3 | **Guess the number** | loops, random, comparisons, `break` | Is there a random number API? Seeding? Time? |
 | 4 | **FizzBuzz and times tables** | `for`, ranges, `%`, formatting | Are ranges, `for-in` and string building comfortable? Backtick templates? |
 | 5 | **Temperature / unit converter** | `f32`/`f64`, functions, casts | Float printing: precision control? Rounding functions? |
@@ -29,6 +29,10 @@ These should feel effortless. Any friction here matters most, because every new 
 Beginner checklist (tick as you hit them):
 
 - [ ] Read a line from the keyboard
+- [ ] Read a number with `readInt` / `readDouble` without writing any parsing code
+- [ ] Join text with a string variable, with a number and with a char, in one expression
+- [ ] Type bad input (`abc`, blank line, Ctrl+Z) and the program still behaves
+- [ ] Make one typing mistake and get ONE clear error, not dozens
 - [ ] Convert text to a number and back, with error handling
 - [ ] Format a float with a fixed number of decimals
 - [ ] Get the current time and a random number
@@ -113,7 +117,7 @@ Numbering continues. Same rules: write by hand, log every stumble.
 
 | # | Project | Exercises | Gap-hunting questions |
 |---|---|---|---|
-| 41 | **Greeter v2**: ask name and age, print a sentence | input, number parsing, templates | Does "read text, build a sentence" take 3 lines? (The `Console.input` gap.) |
+| 41 | **Greeter v2**: ask name and age, print a sentence | input, number parsing, templates | Does "read text, build a sentence" take 3 lines (`input`, `readInt`, one `"..." + x + "..."` or template)? Does a number join the text (`"age: " + age`)? |
 | 42 | **Rock, paper, scissors** | enums, random, `match` | Enum to text, random in a range, replay loop |
 | 43 | **Multiplication quiz with a score** | loops, random, counters | Timing, reading numbers repeatedly, bad input |
 | 44 | **Palindrome / anagram checker** | strings, indexing, sorting chars | `s[i]`, reversing, lowercasing, comparing |
@@ -186,7 +190,12 @@ For each case below, write the broken program, then rate the message:
 | Forget a semicolon, brace, or closing quote or backtick | Error points at the right line, not 40 lines later |
 | Call a function with too many or too few arguments | Shows the expected signature |
 | Wrong argument type (`int` where `char*` expected) | Says what it got and what it wanted, in OmniScript spelling (not `* Char`) |
-| `"a" + name` (string concatenation) | Suggests a template or `Str.String` |
+| `"a" + name` (string concatenation) | Works for `Str.String`; if it fails, the error must name `Str.String` or a template, not `Int64` |
+| `"n = " + 5`, `"x" + 1.5`, `"ok: " + true` | Works, or says to use a template; never a pointer cast error |
+| `a + b + c` with three `String` variables (no literal) | Works or says why not; today `Cannot take a reference to expression: Call` |
+| Call a function that is declared further down the file | Says "declare it above or add a prototype", not just `Callable 'b' not found` (no hoisting, §3) |
+| Divide by a variable that is zero; index an array with a variable past the end; use a null pointer | Any message at all? Today: hardware trap with no text (about 6 s, exit `0xC0000094`), or silent wrong reads (§4) |
+| Declare `let x: string = "Bo"` | Tells the beginner to use `char*` or `Str.String` |
 | Use a variable before declaring it / use after scope end | Says "not declared" vs "not found" clearly |
 | Missing return in a non-void function | Detected at all? |
 | Wrong module path in `import`, or a missing file | Names the path that was tried |
@@ -201,6 +210,55 @@ For each case below, write the broken program, then rate the message:
 Also test the **tools** with wrong input: `os` with no arguments, a missing file, a misspelled flag, a bad `--target`, `os pkg` with unknown commands.
 
 ---
+
+## Beginner friction probes (B1-B12): 5-line programs
+
+Each program is something a beginner writes in the first week. Write it, run it, record what happened next to "Expected". Items marked `[known]` already failed or are documented as sharp edges.
+
+| # | Program | Expected | Why it limits beginners |
+|---|---|---|---|
+| B1 | `main` first, helper function below it, `main` calls the helper | Works, or a clear "declare above" message [known: `Callable 'b' not found`, §3] | Beginners put `main` first. Fix idea: hoist function declarations in a pre-pass |
+| B2 | ``let a = `x${1}`;`` then build 9 more templates, then print `a` | `x1` [known footgun: overwritten after 8 templates, §4, §16] | Silent wrong output. Fix idea: a stored template becomes an owned `String` |
+| B3 | A 600-character message built with a template | The whole text [known: cut at 512 bytes] | Same buffer, silent truncation |
+| B4 | `let z = 0; Console.println(10 / z);` | A message with file and line [known: hardware trap, no text] | A crash with no explanation is the worst first impression |
+| B5 | An array of 3, loop to 5 with a variable index | A bounds message, or at least a warning [known: silent reads/writes, §4] | Beginners overrun arrays constantly |
+| B6 | One call with a wrong argument type, count the errors printed | 1 or 2 [known: 107 errors from three lines on 2026-12-10] | Follow-on errors bury the real one. Fix idea: do not report `Argument count mismatch` for an argument that already failed |
+| B7 | Any type error; read the text | Types spelled as written in source (`char*`, `i64`) and no invented methods [known: `* Char`, `Int64`, ``value.to_* Char()``] | Messages must match what the beginner typed |
+| B8 | `Console.readInt` in a loop, run with empty piped input (an empty `.txt` file as stdin) | Program ends [risk: `readInt` returns 0 forever if the loop waits for non-zero] | Hangs look like crashes |
+| B9 | `import "utils.os";` from a file in a subfolder | Resolves next to the importing file [known: resolves from the launch folder, §3] | Beginners reorganise folders and imports break |
+| B10 | `let x: string = "hi";` | Helpful message [known: fails; `string` is scaffolding, §4] | `string` is the first type beginners try |
+| B11 | `let b: i8 = 200;` then print `b` | A warning with a caret [known: wraps to -56 with a warning] | Fine if the warning is clear; check the wording |
+| B12 | `Console.println(someStruct)` and `Console.println(someEnum)` | A readable error or output | Beginners print everything they declare |
+
+### Regression programs for the string and console work
+
+Run each with the inputs shown; expected output is in the comments. R1 and the string cases of R2 passed in an author run on 2026-12-10; `"n = " + 5` is not run yet.
+
+```
+// R1 [test]: input "Davis"
+module Console = import "standard/1/Console.os";
+function main() {
+    let name = Console.input("What is your name? ");
+    Console.log("Hello " + name);        // Hello Davis
+    Console.log(`Hello ${name}`);        // Hello Davis
+    let c = name + "!";                  // String + text
+    Console.log(c);                      // Davis!
+}
+```
+```
+// R2: inputs "x" then "y"
+module Console = import "standard/1/Console.os";
+function main() {
+    let a = Console.input("First: ");
+    let b = Console.input("Second: ");
+    Console.log(a + b);                      // xy            (String + String, by value)
+    Console.log("[" + a + "] [" + b + "]");  // [x] [y]       (chain with literals, one template)
+    Console.log(`${a} and ${b}`);            // x and y       (two Strings in one template)
+    Console.log("Hello " + a);               // Hello x
+    Console.log("n = " + 5);                 // n = 5         (text + int)
+}
+```
+Not supported or unprobed (expect an error, log the message): `char*` variable `+` a `String`, `a + b + c` of three Strings, `"x" + 1.5` and `"ok: " + true` (extend the template path if they fail).
 
 ## Standard library tour: one program per module
 
@@ -310,4 +368,4 @@ Review the log after every three or four projects. Patterns (for example "five g
 
 ## Suggested order for the first release
 
-If you only do some of this before 0.1.0: projects **1, 2, 4, 6, 9, 11, 12, 15, 21, 22, 23, 41, 58, 67, 68** , the **diagnostics tests**, the **JIT vs AOT** comparison and the **string/number conversion** probe table. They cover what a newcomer does in their first week, and they hit the import, conversion and C-wrapping paths the guide marks as risky.
+If you only do some of this before 0.1.0: projects **1, 2, 4, 6, 9, 11, 12, 15, 21, 22, 23, 41, 58, 67, 68** , the **diagnostics tests**, the **JIT vs AOT** comparison and the **string/number conversion** probe table, the **beginner friction probes B1-B12** and regression programs R1-R2. They cover what a newcomer does in their first week, and they hit the import, conversion and C-wrapping paths the guide marks as risky.

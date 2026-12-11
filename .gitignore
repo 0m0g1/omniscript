@@ -14,6 +14,7 @@ Osengine.make
 zlib.make
 /dependencies/vk
 run_vkt.ps1
+/dist/
 dependencies/llvm/
 dependencies/ffmpeg/
 dependencies/openssl/

@@ -48,6 +48,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - `safe` blocks and functions exist but are only partly implemented (§18). Never tell the user that code inside `safe` is memory-safe; check the §18 lists before claiming a check exists.
 - Interfaces and `can as` v1 are built (§7). Use only the forms listed there. Interface inheritance, generic interfaces, statics, default bodies and generic bounds (`T can I`) are NOT built; say so instead of guessing. A downcast `I*` to `T*` is unchecked.
 - Packages (§19): use only the `os pkg` commands listed there. Do not invent package names, versions or registry URLs; ask the user for the `github:owner/repo` they mean. To learn a package's API, give the user the `--doc-show` command on its `src/mod.os` (§13), do not guess. Tell the user to commit `omni.json` and `omni.lock.json` and to ignore `.omni/`.
+- Text and input: read with `Console.input` / `readInt` / `readDouble` / `readChar` / `readYesNo` (§10); join text with `"Hello " + name` or a backtick template (§4); print a `Str.String` with `.cstr()` or `&s`. Do not write buffers by hand or `let x: string`.
 - Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
 
 **Tags**: `[test]` verified by a probe or demo run · `[author]` stated by the language author · `[parser]` read from parser source, not run · `[old-doc]` from the older FFI document, not re-verified · `[draft]` spelling sketched with the author, not final and not built · `[bug]` probe-confirmed compiler defect or silent footgun · `P<n>` unverified, see `OMNISCRIPT_OPEN_PROBES.md`.
@@ -116,7 +117,7 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - `nullptr` is for any pointer/ref/fnptr; `null` only for `T?` (`let p: T* = null` is an error). `T?` has `.value`, `.valueOr(d)`, `== null`. `.value` on an empty `T?` returns 0 silently [test, S04g]. **[gap, S04c]** `let o: int? = null;` types `o` as `Int32` (`Method '<null>.valueOr' not found`); an `int?` parameter or `let o: int? = 5;` works [test, S04e, S04f].
 - Implicit conversions: int to wider int, int to float, float to wider float, `char` as small int, `T[N]` to `T*`, `T` to `T?`. Narrowing is also accepted, with a warning (callout above).
 - Literals: `0xFF`, `"a\nb"`, `r"raw"`, `'&'`. Bare int is `int`, bare float is `double`. An int literal starts as `i8` and is retyped by context (`let x: i8 = 200` is -56; use `int`), while `let y = 200;` infers `int`. **Two untyped literals in one expression**: if either is outside the `int` range the expression is `i64` [test: `3217031168 + 512` prints 3217031680]. Safest form for a large constant: `const K: i64 = 3217031168;` then `K + 512` [test, no warning]; `let b: i64 = ...` and `let c: u32 = ...` also compile without warning [test].
-- Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate; `"n=" + 5` is a compile error. `"a" + "b"` concatenates literals and `==` compares contents [test]. `+` on non-literal strings is NOT concatenation [test]: use a backtick template or `Str.String`.
+- Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate. `"a" + "b"` concatenates literals and `==` compares contents [test]. Join text with `+` or a template: `"Hello " + name`, `name + "!"`, `a + b`, `"[" + a + "] " + b` and `` `Hello ${name}` `` all work with `Str.String` values [test]; a `+` with a text literal on either side becomes one template. Join numbers with a template (`` `n = ${n}` ``). `+` on two `char*` values is pointer arithmetic [test]: use a template.
   - **[bug] footgun**: a backtick template writes into one of 8 rotating 512-byte buffers, so copy the result (into a `Str.String`) if you keep it past several more templates; an older result is silently overwritten.
   - A backtick string works inferred and as `char*` [test: `let t: char* = `n = ${n}`;` prints `n = 7`]. `let x: string = "Bo"` fails [test]; use `char*`.
 - Casts `x as T`, `sizeof(T)`. No heterogeneous arrays.
@@ -284,7 +285,7 @@ class Counter {
     - classes in imported modules (vtables, generics across modules).
 - Traits are untested. Smart pointer library types are planned, not built.
 
-**Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`.
+**Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`. `a + b` with `b` a value needs a by-value overload `can + (o: T)`; with only `T*` overloads write `a + &b`.
 
 ### Interfaces and `can as` (v1 built 2026-12-09 [author]; verified by `conv` probes, JIT and AOT)
 
@@ -343,17 +344,21 @@ s.append("abc"); s.appendChar(c); s.appendInt(n); s.appendString(&o); s.appendN(
 s.cstr(); s.len; s.set("x"); s.clear(); s.truncate(n); s.startsWith(..); s.endsWith(..); s.equalsC(..); s.free();
 ```
 `s += "x"`, `s == "x"`, `s[i]` work. `StrView` (`standard/1/StrView.os`, no alloc): `SV.view(cstr)`, `.slice(a,b)`, `.trim()`, `.indexOf(..)`, `==`, `[]`. `res.html/text/json(char*)` copy their argument: pass `s.cstr()`, then free your own String. A backtick string is usable as `char*` [test]; its exact type name is P19.
+More [author]: `toInt([fallback]) toLong toDouble parseInt(&v) parseDouble(&v) isInt isNumber trim toUpper toLower replace indexOf contains substr equalsIgnoreCase isEmpty copy() clone(&out)`, `s as i32`. Never assign a `String` with `=`. `+` returns a new String [test]: `s + "x"`, `s + t`, `"x" + s`. For 3 or more parts with no literal, or any number, use a template.
 
 ## 10. Console (`module Console = import "standard/1/Console.os"`)
 
 ```
-Console.println(x)    // overloads: char*, i64, f64, bool, Str.String*   (pass &s for a String)
-Console.print(char*)  Console.log(char* | i32 | f32)  Console.info/warn/error(char*)   // warn+error go to STDERR
+Console.println(x) / print(x) / log(x)   // char*, ints, f32/f64, bool, char, Str.String* (&s) or Str.String by value; println() = empty line
+Console.println(v, 2)                    // f64 with exactly 2 decimals (0-30); otherwise up to 10 digits
+Console.info/warn/error(char*)  Console.setColor(on: bool)     // warn+error go to STDERR
 Console.printString / printlnString / infoString / warnString / errorString (s: Str.String*)
-Console.readLine(out: Str.String*) => bool     // one line from stdin; false = EOF/fail
-Console.flush()  Console.clear()  Console.setColor(on: bool)  Console.out() / err() => void*
+Console.flush()  Console.clear()  Console.pause()  Console.out() / err() => void*
+let name = Console.input("Name: ");      // prompt + one line, returns a Str.String [test]; print with name.cstr() or &name
+Console.readLine() => Str.String         Console.readLine(&s) / Console.input(prompt, &s) => bool     // false = end of input
+Console.readInt(p) / readInt(p, lo, hi) / readLong(p) / readDouble(p) / readChar(p) / readYesNo(p)   // [author] re-ask until valid; 0/false at end of input
 ```
-No string formatting: use backtick interpolation or `Str.String`.
+No printf-style formatting: use `println(v, n)`, a backtick template or `Str.String`.
 
 ## 11. FFI: using C libraries
 
@@ -524,8 +529,12 @@ Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - BUG-012: return-only overloads accepted.
 - Open safety-related defects (no BUG ids yet; tracked in `OMNISCRIPT_SAFETY_CONTEXT.txt`): `let o: int? = null;` types `o` as `Int32` [test, S04c]; `.value` on an empty `T?` returns 0 silently [test, S04g]; no escape check for pointers to locals (§4, S10); constant UB folds silently outside `safe` (§4, S08).
 - Interface diagnostics (no BUG ids yet): literal `%s` in the "Type mismatch" help text; follow-on errors after the first error (§7).
-- Backtick templates share 8 rotating 512-byte buffers (§4).
 - AOT exit codes (`main`'s return value, an uncaught throw) are not probed yet; under the JIT both reach the exit code (§5).
+
+**In progress [author]** (these are being worked on; use the workaround meanwhile, and do not report them as new bugs):
+- Templates: `` `...` `` and every `"text" + x` work, but the result lives in one of 8 rotating 512-byte buffers (longer text is cut off, and a stored result is overwritten after a few more templates). Workaround: print it at once, or copy it into a `Str.String`. Planned: a stored template becomes an owned `String`.
+- Error messages: the first error is correct. Follow-on errors (`Argument count mismatch`, `Failed to generate code for argument`; 107 from three bad lines once) and the spelling `* Char` / `Int64` (source spelling is `char*` / `i64`) are known; the help text ``value.to_* Char()`` names a method that does not exist. Read the first error only. Planned: no follow-on errors for an argument that already failed; source spelling.
+- Text joining: `a + b`, `s + "x"`, `"x" + s` and `"a" + x + "b"` work. Not yet: `a + b + c` of three Strings with no literal (a method or operator cannot be called on a temporary, `Cannot take a reference to expression: Call`), a `char*` variable `+` a `String`, `"x" + 1.5`, `"ok: " + true`. Workaround: a template (`` `${a}${b}${c}` ``).
 
 Fixed (kept for reference): BUG-001, 002, 003, 006, 008, 009, 011, 013, 015.
 

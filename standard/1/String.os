@@ -32,7 +32,8 @@
 //! let v: i64 = 0;
 //! if (line.parseInt(&v)) { }          // when you must tell "0" apart from "not a number"
 //!
-//! let x = line as i32;                // `can as` conversion, same as line.toInt()
+//! let x = line as i32?;               // `int?`: null if the text is not a whole number that fits
+//! if (x == null) { }                  // check before `.value`; or use x.valueOr(0)
 //! ```
 
 module A = import "standard/1/Arena.os";
@@ -207,6 +208,15 @@ struct String {
         out.arena = this.arena;
         out.appendN(this.cstr(), this.len);
         out.append(other);
+        return out;
+    }
+
+    /// `s + t`: a new String holding both (the right side is passed by value, so no `&` is needed).
+    can + (other: String) => String {
+        let out: String;
+        out.arena = this.arena;
+        out.appendN(this.cstr(), this.len);
+        out.appendN(other.cstr(), other.len);
         return out;
     }
 
@@ -448,6 +458,38 @@ struct String {
         return v;
     }
 
+    // ---- conversions that can fail: `T?` is `null` when the text is not valid ----
+
+    /// The text as an `i64?`: `null` if it is not a whole number.
+    tryLong() => i64? {
+        let v: i64 = 0;
+        if (!this.parseInt(&v)) return null;
+        return v;
+    }
+
+    /// The text as an `int?`: `null` if it is not a whole number that fits in an `int`.
+    tryInt() => int? {
+        let v: i64 = 0;
+        if (!this.parseInt(&v)) return null;
+        if (v < I32_MIN || v > I32_MAX) return null;
+        return v as int;
+    }
+
+    /// The text as an `f64?`: `null` if it is not a number.
+    tryDouble() => f64? {
+        let v: f64 = 0.0;
+        if (!this.parseDouble(&v)) return null;
+        return v;
+    }
+
+    /// The first character that is not whitespace, or `null` if there is none.
+    tryChar() => char? {
+        for (i in 0..<this.len) {
+            if (!isSpaceChar(byteOf(this.data[i]))) return this.data[i];
+        }
+        return null;
+    }
+
     // ---- editing in place ----
 
     /// Removes leading and trailing whitespace, in place.
@@ -507,16 +549,20 @@ struct String {
         return true;
     }
 
-    // ---- conversions: `x as i32`, `x as i64`, `x as f64` (user-defined `can as`) ----
-    // These only forward to the methods above. They return 0 when the text is not a number,
-    // so use `parseInt` / `parseDouble` when you need to know.
+    // ---- conversions: `x as i32?`, `x as i64?`, `x as f64?`, `x as char?` (user-defined `can as`) ----
+    // The text may not be a number, so the result is optional: `null` means "not valid".
+    // Check `== null` before `.value`, or use `.valueOr(fallback)`. For a plain number with a
+    // default use `toInt(fallback)`, `toLong(fallback)`, `toDouble(fallback)`.
 
-    /// `s as i64` is `s.toLong()`.
-    can as i64 { return this.toLong(); }
+    /// `s as i64?` is `s.tryLong()`.
+    can as i64? { return this.tryLong(); }
 
-    /// `s as i32` (or `s as int`) is `s.toInt()`.
-    can as i32 { return this.toInt(); }
+    /// `s as i32?` (or `s as int?`) is `s.tryInt()`.
+    can as i32? { return this.tryInt(); }
 
-    /// `s as f64` is `s.toDouble()`.
-    can as f64 { return this.toDouble(); }
+    /// `s as f64?` is `s.tryDouble()`.
+    can as f64? { return this.tryDouble(); }
+
+    /// `s as char?` is `s.tryChar()`.
+    can as char? { return this.tryChar(); }
 }

@@ -175,12 +175,37 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
         if (probe && probe->getType() && !probe->getType()->isPointer() && !targetType->isPointer() &&
             std::dynamic_pointer_cast<UserDefinedType>(probe->getType()) &&
             probe->getType()->getKind() != Kind::Enum &&
-            (isIntegerKind(targetType->getKind()) || isFloatKind(targetType->getKind()) || targetType->getKind() == Kind::Bool)) {
+            (isIntegerKind(targetType->getKind()) || isFloatKind(targetType->getKind()) ||
+             targetType->getKind() == Kind::Bool || targetType->getKind() == Kind::Char)) {
+            // Show the type the way it is written in source (`int`, `i64`, `char`), not the internal name.
+            auto sourceName = [](const std::string& t) {
+                static const std::vector<std::pair<std::string, std::string>> names = {
+                    {"Int8", "i8"}, {"Int16", "i16"}, {"Int32", "int"}, {"Int64", "i64"},
+                    {"UInt8", "u8"}, {"UInt16", "u16"}, {"UInt32", "u32"}, {"UInt64", "u64"},
+                    {"Float32", "f32"}, {"Float64", "f64"}, {"Char", "char"}, {"Bool", "bool"}};
+                for (const auto& n : names) if (t == n.first) return n.second;
+                return t;
+            };
+            const std::string fromName = probe->getType()->toString();
+            const std::string toName = sourceName(targetType->toString());
+            // A conversion that can fail (such as text to a number) is declared as `can as T?`.
+            const bool hasOptional = hasOperatorMethod(scope, probe->getType(), castHookSuffix(targetType, false) + "?");
+            if (hasOptional) {
+                console.reportError(Console::TYPE_ERROR,
+                    "Cannot cast '" + fromName + "' to '" + toName + "': the result may not be a valid " + toName +
+                    ", so '" + fromName + "' converts to '" + toName + "?'",
+                    "To resolve this:\n"
+                    "1. Cast to the optional type and check it: `let n = x as " + toName + "?;` then `if (n == null) { ... }` and use `n.value`\n"
+                    "2. Or give a default in one step: `(x as " + toName + "?).valueOr(0)`\n"
+                    "3. Or use the type's own method with a fallback, for example `x.toInt(0)` on a String",
+                    getSpan());
+                return nullptr;
+            }
             console.reportError(Console::TYPE_ERROR,
-                "Cannot cast '" + probe->getType()->toString() + "' to '" + targetType->toString() +
-                "': no conversion 'can as " + targetType->toString() + "' is defined for it",
-                "To resolve this:\n1. Add `" + probe->getType()->toString() + " can as " + targetType->toString() +
-                " { return ...; }`\n2. Or read a field and cast that instead",
+                "Cannot cast '" + fromName + "' to '" + toName +
+                "': no conversion 'can as " + toName + "' is defined for it",
+                "To resolve this:\n1. Add `" + fromName + " can as " + toName +
+                " { return ...; }` (use `can as " + toName + "?` if the conversion can fail)\n2. Or read a field and cast that instead",
                 getSpan());
             return nullptr;
         }

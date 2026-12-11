@@ -1576,6 +1576,7 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         
         std::vector<llvm::Value*> args;
         args.reserve(call->args.size()); // Pre-reserve to avoid reallocations
+        bool argFailed = false;          // one failed argument must not also report "Argument count mismatch"
 
         for (const auto& arg : call->args) {
             DEBUG_LOG(arg->toString());
@@ -1588,18 +1589,29 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
                     if (auto value = codegen(element, scope)) {
                         args.push_back(value);
                     } else {
+                        argFailed = true;
                         console.reportError(Console::SEMANTIC_ERROR, formatError("Failed to generate code for variadic argument element."), FileSpan{});
                     }
                 }
             } else {
+                const int errorsBefore = console.getErrorCount();
                 if (auto value = codegen(arg, scope)) {
                     if (isUnsignedOmniType(arg->getType())) unsignedValues.insert(value);
                     args.push_back(value);
                 } else {
-                    console.reportError(Console::SEMANTIC_ERROR, formatError("Failed to generate code for argument: " + arg->toString()), FileSpan{});
+                    argFailed = true;
+                    // A nested call that failed has already reported why; repeating it for every enclosing call
+                    // only buries the first error.
+                    if (console.getErrorCount() == errorsBefore) {
+                        console.reportError(Console::SEMANTIC_ERROR, formatError("Failed to generate code for argument: " + arg->toString()), FileSpan{});
+                    }
                 }
             }
         }
+
+        // Without all its arguments the call cannot be checked: the argument count would be wrong and
+        // "Argument count mismatch" would hide the real error.
+        if (argFailed) return nullptr;
 
 
         // A lazily instantiated generic (`f<i32>(x)` or an inferred `f(x)`) is created while this call is
