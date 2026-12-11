@@ -2,7 +2,26 @@
 
 namespace Omniscript {
 
-void IRGenerator::finishClosure(llvm::Function* lambda, const std::string& name) {
+namespace {
+// Same lookup as IRGenControlFlow.cpp: `Arena.alloc` may carry an import alias and a mangled suffix.
+llvm::Function* findArenaAlloc(llvm::Module* mod) {
+    if (!mod) return nullptr;
+    const std::string prefix = "Arena.alloc";
+    if (auto* f = mod->getFunction(prefix); f && f->arg_size() == 2) return f;
+    for (llvm::Function& f : mod->functions()) {
+        if (f.arg_size() != 2) continue;
+        const std::string n = f.getName().str();
+        size_t pos = n.find(prefix);
+        while (pos != std::string::npos) {
+            if (pos == 0 || n[pos - 1] == '.') return &f;
+            pos = n.find(prefix, pos + 1);
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+void IRGenerator::finishClosure(llvm::Function* lambda, const std::string& name, bool isMove, const std::string& moveArena) {
     // 1. Find the captures: allocas / arguments that belong to another function but are used here.
     std::vector<llvm::Value*> captures;
     std::unordered_set<llvm::Value*> seen;
@@ -36,6 +55,37 @@ void IRGenerator::finishClosure(llvm::Function* lambda, const std::string& name)
 
     llvm::LLVMContext& ctx = *Context;
     llvm::Type* ptrTy = llvm::PointerType::getUnqual(ctx);
+
+    // `move(a)`: the captured variables are copied into arena `a` instead of being referenced. Everything that can
+    // fail is checked here, before the function is rebuilt.
+    llvm::Value* moveArenaPtr = nullptr;
+    if (isMove) {
+        for (llvm::Value* cap : captures) {
+            if (!llvm::isa<llvm::AllocaInst>(cap)) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "Closure '" + name + "' uses a value that is not a local variable; 'move' can only copy local variables", FileSpan{});
+                return;
+            }
+        }
+        llvm::Value* av = activeScope ? activeScope->get(moveArena) : nullptr;
+        if (!av) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "move(" + moveArena + "): '" + moveArena + "' is not a variable in scope (expected an Arena or Arena*)", FileSpan{});
+            return;
+        }
+        moveArenaPtr = av;   // `let a: Arena;` -> its address is the arena
+        if (auto* al = llvm::dyn_cast<llvm::AllocaInst>(av)) {
+            if (al->getAllocatedType()->isPointerTy()) moveArenaPtr = Builder->CreateLoad(ptrTy, al, "move.arena");   // `let a: Arena* = ...`
+        } else if (auto* gv = llvm::dyn_cast<llvm::GlobalVariable>(av)) {
+            if (gv->getValueType()->isPointerTy()) moveArenaPtr = Builder->CreateLoad(ptrTy, gv, "move.arena");
+        }
+        llvm::Module* amod = currentModule ? &*currentModule : &*Module;
+        if (!findArenaAlloc(amod)) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "move(" + moveArena + "): Arena.alloc was not found", "To resolve this:\n1. Import standard/1/Arena.os", FileSpan{});
+            return;
+        }
+    }
 
     // 2. New function type: (ptr env, original params...)
     llvm::FunctionType* oldFT = lambda->getFunctionType();
@@ -110,6 +160,47 @@ void IRGenerator::finishClosure(llvm::Function* lambda, const std::string& name)
         }
     }
 
+    if (isMove) {
+        // 6m. In the creator: one arena block = [N pointers][copy of each captured variable, 16-byte aligned].
+        // The body is unchanged: it still reads env[i] to get the ADDRESS of its variable, which now points at the
+        // copy. The block's pointer is kept in an entry-block slot so every later use (call, conversion to a
+        // closure value) can reload it, wherever it sits relative to this declaration.
+        llvm::Module* mod = nf->getParent();
+        const llvm::DataLayout& DL = mod->getDataLayout();
+        std::vector<uint64_t> offsets, sizes;
+        uint64_t off = static_cast<uint64_t>(captures.size()) * 8;
+        for (llvm::Value* cap : captures) {
+            auto* al = llvm::cast<llvm::AllocaInst>(cap);
+            off = (off + 15) & ~15ULL;
+            const uint64_t sz = DL.getTypeAllocSize(al->getAllocatedType()).getFixedValue();
+            offsets.push_back(off);
+            sizes.push_back(sz);
+            off += sz;
+        }
+        const uint64_t total = (off + 15) & ~15ULL;
+
+        llvm::Function* arenaAlloc = findArenaAlloc(currentModule ? &*currentModule : &*Module);
+        llvm::Value* block = Builder->CreateCall(arenaAlloc, { moveArenaPtr, Builder->getInt64(total) }, name + ".menv");
+        for (size_t i = 0; i < captures.size(); ++i) {
+            auto* al = llvm::cast<llvm::AllocaInst>(captures[i]);
+            llvm::Value* copy = Builder->CreateConstInBoundsGEP1_64(Builder->getInt8Ty(), block, offsets[i]);
+            Builder->CreateMemCpy(copy, llvm::MaybeAlign(1), al, al->getAlign(), sizes[i]);
+            llvm::Value* slot = Builder->CreateConstInBoundsGEP1_64(Builder->getInt8Ty(), block, static_cast<uint64_t>(i) * 8);
+            Builder->CreateStore(copy, slot);
+        }
+        llvm::IRBuilder<> cb(&creator->getEntryBlock(), creator->getEntryBlock().begin());
+        llvm::AllocaInst* envSlot = cb.CreateAlloca(ptrTy, nullptr, name + ".envslot");
+        Builder->CreateStore(block, envSlot);
+
+        ClosureInfo info;
+        info.envSlot = envSlot;
+        info.isMove = true;
+        info.creator = creator;
+        info.name = name;
+        closureInfo_[nf] = info;
+        return;
+    }
+
     // 6. In the creator: build the env on its stack, holding the addresses of the captured variables
     llvm::ArrayType* envTy = llvm::ArrayType::get(ptrTy, captures.size());
     llvm::IRBuilder<> cb(&creator->getEntryBlock(), creator->getEntryBlock().begin());
@@ -167,7 +258,7 @@ llvm::Value* IRGenerator::makeClosureValue(llvm::Function* fn) {
     auto ci = closureInfo_.find(fn);
     if (ci != closureInfo_.end()) {          // capturing local function: its own code + the creator's env
         code = fn;
-        env = ci->second.env;
+        env = closureEnvValue(ci->second);
     } else {                                  // plain fn: thunk that ignores env
         code = getClosureThunk(fn);
         env = llvm::ConstantPointerNull::get(llvm::PointerType::get(*Context, 0));
@@ -204,6 +295,7 @@ void IRGenerator::checkClosureEscapes(llvm::Function* creator) {
 
     for (auto it = closureInfo_.begin(); it != closureInfo_.end(); ++it) {
         if (it->second.creator != creator) continue;
+        if (it->second.isMove) continue;   // its env lives in an arena, not in the creator's frame
         llvm::Function* cl = it->first;
         for (llvm::Use& u : cl->uses()) {
             auto* ci = llvm::dyn_cast<llvm::CallInst>(u.getUser());
@@ -217,6 +309,35 @@ void IRGenerator::checkClosureEscapes(llvm::Function* creator) {
             break;
         }
     }
+}
+
+llvm::Value* IRGenerator::closureEnvValue(const ClosureInfo& info) {
+    if (info.isMove) return Builder->CreateLoad(llvm::PointerType::getUnqual(*Context), info.envSlot, "menv");
+    return info.env;
+}
+
+// True when a {code, env} value can point into a stack frame: its env is (or was loaded from a local that was
+// assigned) the address of an env array in a function's entry block. A `move` env (loaded from its slot), a null env
+// (plain fn thunk) and anything that cannot be traced (a parameter passed through) count as safe.
+bool IRGenerator::closureEnvIsStack(llvm::Value* pair, int depth) {
+    if (!pair || depth > 8) return false;
+    if (auto* iv = llvm::dyn_cast<llvm::InsertValueInst>(pair)) {
+        if (iv->getNumIndices() == 1 && iv->getIndices()[0] == 1) {
+            llvm::Value* env = iv->getInsertedValueOperand();
+            return llvm::isa<llvm::AllocaInst>(env->stripPointerCasts());
+        }
+        return closureEnvIsStack(iv->getAggregateOperand(), depth + 1);
+    }
+    if (auto* ld = llvm::dyn_cast<llvm::LoadInst>(pair)) {
+        auto* local = llvm::dyn_cast<llvm::AllocaInst>(ld->getPointerOperand()->stripPointerCasts());
+        if (local && local->getAllocatedType() == closureStructType()) {
+            for (llvm::User* u : local->users()) {
+                auto* st = llvm::dyn_cast<llvm::StoreInst>(u);
+                if (st && st->getPointerOperand() == local && closureEnvIsStack(st->getValueOperand(), depth + 1)) return true;
+            }
+        }
+    }
+    return false;
 }
 
 }

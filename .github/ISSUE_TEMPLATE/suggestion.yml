@@ -1,0 +1,23 @@
+name: Bug report
+description: Something in OmniScript (compiler or VS Code extension) is wrong
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [VS Code extension, Compiler / engine, Standard library, Docs]
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: What you expected and what you saw }
+    validations: { required: true }
+  - type: textarea
+    id: error
+    attributes: { label: Error message }
+  - type: textarea
+    id: repro
+    attributes: { label: Smallest code that shows it, render: omniscript }
+  - type: textarea
+    id: environment
+    attributes: { label: Environment }

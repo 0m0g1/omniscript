@@ -67,13 +67,9 @@ llvm::Function* IRGenerator::registerFunction(
 
     DEBUG_LOG("Resolved return type LLVM: " + debugType(returnType));
 
-    if (returnType == closureStructType()) {
-        console.reportError(Console::SEMANTIC_ERROR,
-            "Function '" + name + "' cannot return a closure: a closure points at its creator's stack frame and cannot escape it",
-            FileSpan{});
-        return nullptr;
-    }
-    
+    // A closure return type is allowed: `return f;` is checked in createReturn (closureEnvIsStack) so only a
+    // `move(a)` closure, or a plain function, can leave the function that made it.
+
     llvm::FunctionType* funcType = llvm::FunctionType::get(
         returnType,
         paramTypes,
@@ -186,7 +182,7 @@ void IRGenerator::generateNestedFunction(const std::shared_ptr<FunctionExpressio
         if (auto* f2 = currentModule->getFunction(func->mangledName)) generated = f2;
     }
     if (!generated || generated->isDeclaration()) return;
-    finishClosure(generated, func->name);
+    finishClosure(generated, func->name, func->isMove, func->moveArena);
     // finishClosure replaces a capturing function by a rebuilt one with the same name, so `generated` is stale here.
     llvm::Function* rebuilt = currentModule ? currentModule->getFunction(func->mangledName) : nullptr;
     if (!rebuilt) rebuilt = Module->getFunction(func->mangledName);

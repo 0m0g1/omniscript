@@ -10,6 +10,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/DeleteStatement.h>
 #include <omniscript/Statements/DeferStatement.h>
+#include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/TryStatement.h>
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
@@ -69,6 +70,8 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
         case TokenTypes::Identifier: {
             const std::string w = currentToken.getValue();
             simpleStatement = !(w == "do" || w == "switch" || w == "match" || w == "defer" || w == "arena" || w == "try" ||
+                                (w == "move" && lexer.peekToken(1).getType() == TokenTypes::LeftParen &&
+                                                lexer.peekToken(4).getType() == TokenTypes::Function) ||
                                 w == "naked" || w == "interrupt" || w == "packed" ||
                                 (w == "interface" && lexer.peekToken(1).getType() == TokenTypes::Identifier &&
                                                      lexer.peekToken(2).getType() == TokenTypes::LeftBrace) ||
@@ -202,6 +205,16 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
                     statement = parseThrow();
                     break;
                 }
+            }
+            // `move(a) function f(...) { ... }` is a keyword only for `move ( <identifier> ) function`; `move(a);` and
+            // every other use of the name `move` stays an ordinary call or variable.
+            if (word == "move" &&
+                lexer.peekToken(1).getType() == TokenTypes::LeftParen &&
+                lexer.peekToken(2).getType() == TokenTypes::Identifier &&
+                lexer.peekToken(3).getType() == TokenTypes::RightParen &&
+                lexer.peekToken(4).getType() == TokenTypes::Function) {
+                statement = parseMoveFunction();
+                break;
             }
             // `arena a { ... }` is a keyword only for `arena <identifier> {`; any other use of the name stays ordinary.
             if (word == "arena" &&
@@ -502,6 +515,32 @@ std::shared_ptr<Statement> Parser::parseDefer() {
 
     auto stmt = std::make_shared<DeferStatement>(action);
     stmt->setPosition(startToken, previousToken);
+    return stmt;
+}
+
+// move(a) function f(params) => R { body }
+// A nested function that captures enclosing locals normally keeps them BY REFERENCE (its environment lives in the
+// creator's stack frame and cannot escape). `move(a)` copies the captured variables into arena `a` when the
+// declaration runs, so the closure can be returned or handed on as long as `a` is alive. Only the contextual
+// keyword is new: everything after `move(a)` is an ordinary function declaration.
+std::shared_ptr<Statement> Parser::parseMoveFunction() {
+    Token startToken = currentToken;
+    eat(TokenTypes::Identifier);                       // the contextual keyword `move`
+    eat(TokenTypes::LeftParen);
+    const std::string arenaName = currentToken.getValue();
+    eat(TokenTypes::Identifier, expectedIdentifierMessage("arena name"));
+    eat(TokenTypes::RightParen);
+
+    std::shared_ptr<Statement> stmt = parseFunctionDeclaration("", {});
+    auto decl = std::dynamic_pointer_cast<FunctionDeclaration>(stmt);
+    if (!decl) {
+        console.reportError(Console::SYNTAX_ERROR, "Expected a function declaration after 'move(" + arenaName + ")'",
+                            "To resolve this:\n1. Write: move(" + arenaName + ") function name(params) => R { ... }",
+                            errorSpanAtCurrentToken());
+        return nullptr;
+    }
+    decl->isMove = true;
+    decl->moveArena = arenaName;
     return stmt;
 }
 

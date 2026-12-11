@@ -56,7 +56,15 @@ struct TryTargetGuard {
 
 } // namespace
 
-// The three module-level cells: __omni_err_flag (i8), __omni_err_type (i64 type id), __omni_err_buf ([64 x i8]).
+bool IRGenerator::errorStateIsThreadLocal() const {
+    if (configs.isJITMode()) return false;                    // Hybrid counts as JIT: the same module may be JIT-run
+    if (configs.uefi) return false;                           // freestanding: no TLS runtime
+    if (configs.targetOS == TargetOS::WebAssembly) return false;
+    return true;
+}
+
+// The module-level cells: __omni_err_flag (i8), __omni_err_type (i64 type id), __omni_err_buf ([64 x i8]) and
+// __omni_err_chain ([8 x i64] ancestor ids).
 // linkonce_odr + comdat so every module can define them and the linker keeps one copy.
 llvm::GlobalVariable* IRGenerator::errorGlobal(const char* name, llvm::Type* type) {
     llvm::Module* mod = currentModule ? &*currentModule : &*Module;
@@ -65,6 +73,11 @@ llvm::GlobalVariable* IRGenerator::errorGlobal(const char* name, llvm::Type* typ
                                        llvm::Constant::getNullValue(type), name);
     g->setComdat(mod->getOrInsertComdat(name));
     if (type->isArrayTy()) g->setAlignment(llvm::Align(16));
+    // Each thread needs its own error state, otherwise two threads throwing at once overwrite each other's flag
+    // and payload. Thread-local storage is only emitted where it is known to work: native AOT builds. The ORC
+    // JIT (no TLS platform set up in LLJITBuilder), freestanding UEFI (no TLS runtime) and wasm (no atomics/TLS
+    // by default) keep plain globals, so `try` stays single-threaded there.
+    if (errorStateIsThreadLocal()) g->setThreadLocal(true);
     return g;
 }
 

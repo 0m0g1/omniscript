@@ -19,6 +19,8 @@ public:
     bool isIntrinsic = false;
     bool isExtern = false;
     bool isStatic = false;
+    bool isMove = false;          // `move(a) function ...` (see FunctionExpression::isMove)
+    std::string moveArena;
     // Unconstrained generic function (`function f<T>(...)`): express() registers it as a template
     // with GenericInstantiator and emits nothing; instances are created on first call.
     // The type parameter names are in `typeParams` (.first).
@@ -90,6 +92,8 @@ public:
         
         auto cloned = std::make_shared<FunctionDeclaration>(name, clonedParameters, clonedBody, returnType);
         cloned->libraryPaths = libraryPaths; // Copy library paths
+        cloned->isMove = isMove;
+        cloned->moveArena = moveArena;
         return cloned;
     }
 };

@@ -18,6 +18,10 @@ struct FunctionExpression : public Callable {
     bool isConstexpr = false;
     bool isConsteval = false;
     bool isExplicit = false;
+    // `move(a) function f(...) { ... }`: a capturing nested function whose captured variables are COPIED into
+    // arena `moveArena` at the declaration point, so the closure no longer points at its creator's stack frame.
+    bool isMove = false;
+    std::string moveArena;
     
     // External linkage information
     std::string windowsDynamic;    // .dll

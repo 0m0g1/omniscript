@@ -99,7 +99,7 @@ llvm::Value* IRGenerator::createCall(
     if (auto* calleeFn = llvm::dyn_cast<llvm::Function>(funcValue)) {
         auto ci = closureInfo_.find(calleeFn);
         if (ci != closureInfo_.end()) {
-            args.insert(args.begin(), ci->second.env);
+            args.insert(args.begin(), closureEnvValue(ci->second));
         }
     }
 

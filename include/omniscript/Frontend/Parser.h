@@ -124,6 +124,7 @@ class Parser {
         std::shared_ptr<Statement> parseTry();                  // try { } catch (e: T) { } catch { }  (contextual keyword)
         std::shared_ptr<Statement> parseThrow();                // throw <expr>;  (contextual keyword)
         std::shared_ptr<Statement> parseArena();                // arena a { ... }  (contextual keyword)
+        std::shared_ptr<Statement> parseMoveFunction();         // move(a) function f(...) => R { ... }  (contextual keyword)
         bool isAssignmentExpression(TokenTypes tokenType);
         std::shared_ptr<Statement> parseAssignment(std::shared_ptr<Statement> assignee = nullptr);          
         std::shared_ptr<Statement> parseAssignment(parameterType paramType);      

@@ -91,6 +91,23 @@ llvm::Value* IRGenerator::createReturn(llvm::Value* returnValue, llvm::Type* exp
         return nullptr;
     }
 
+    // Returning a closure: a function name becomes { code, env }, and a closure whose env lives in a stack frame
+    // (a plain capturing function, not `move(a)`) is rejected because the frame is gone when the caller uses it.
+    if (funcRetTy == closureStructType()) {
+        if (auto* fn = llvm::dyn_cast<llvm::Function>(returnValue)) {
+            returnValue = makeClosureValue(fn);
+            if (!returnValue) return nullptr;
+        }
+        if (closureEnvIsStack(returnValue)) {
+            console.reportError(Console::SEMANTIC_ERROR,
+                "Cannot return a closure that captures variables of '" + currentFunction->getName().str() +
+                "' by reference: its environment lives in this function's stack frame",
+                "To resolve this:\n1. Declare it with an arena that outlives this call: move(a) function f(...) { ... }\n"
+                "2. Take the arena as a parameter (a: Arena*)", FileSpan{});
+            return nullptr;
+        }
+    }
+
     // Cast to the function's actual return type (e.g. `return 1` in __top_level__ -> i32)
     if (returnValue->getType() != funcRetTy) {
         llvm::Value* casted = generateCast(returnValue, funcRetTy);

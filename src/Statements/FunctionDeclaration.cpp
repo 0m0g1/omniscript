@@ -231,6 +231,8 @@ void FunctionDeclaration::registerInScope(SymbolTableType scope) {
     functionVal->isIntrinsic = isIntrinsic;
     functionVal->intrinsicName = intrinsicName;
     functionVal->isVarArg = isVarArg;
+    functionVal->isMove = isMove;
+    functionVal->moveArena = moveArena;
 
     DEBUG_LOG("[Function] Storing overloaded function in scope '" + scope->getName() + "' under base name: " + name + " (mangled as: " + mangledName + ")");
     

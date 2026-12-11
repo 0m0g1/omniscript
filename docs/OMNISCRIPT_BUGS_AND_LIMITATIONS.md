@@ -30,8 +30,8 @@ Companion to `OMNISCRIPT_SYNTAX_GUIDE.md`. Claude keeps this file current as pro
 | BUG-014 | `include` and `import` resolve the same relative path differently | low | closed: X01–X05 all MATCH, original failure was the probe's cwd |
 | BUG-015 | Class with constructor / `new C()` crashed the compiler | high | fixed 2026-12-04 (K03, K05, K09 MATCH) |
 | DIAG-001 | Several error messages are wrong or unhelpful | low | open |
-| LIM-001 | Nested functions cannot capture locals (closures) | low | planned |
-| LIM-002 | `try/catch` not implemented | low | planned |
+| LIM-001 | Closures cannot escape their creator (no heap environment yet) | medium | partly done: by-reference capture works (see guide §6) |
+| LIM-002 | `try/catch`: error state is not thread-safe under the JIT; 64-byte payload limit | medium | partly done: implemented; thread-local on native AOT builds |
 | LIM-003 | No `for-in`, ranges or `match` | low | planned |
 | LIM-004 | Smart pointers parse only | low | planned |
 | LIM-005 | User-defined variadics rejected | low | open |
@@ -169,8 +169,8 @@ let fp: fn(int) => int = M.twice;        // same
 
 | ID | What | Notes |
 |---|---|---|
-| LIM-001 | Nested functions cannot capture locals | `Variable 'base' not found in scope` (C24, t04a). Closure design agreed (`closure(T) => R`), not implemented. Workaround: pass values as parameters. |
-| LIM-002 | `try/catch` | Tokens exist, compile error. Use `bool` returns plus `db.error()`. |
+| LIM-001 | Closures cannot escape the function that creates them | Nested functions DO capture enclosing locals now (by reference, environment on the creator's stack; `closure(T) => R` is a `{code, env}` pair). Still errors: returning a capturing closure, storing it in a struct field or global, passing it to a thread. Also open: capturing a method's `this`; a nested function calling a later-declared sibling. First cut written (untested): `move(a) function f(...) { ... }` copies the captured variables into arena `a`, and such a closure may be returned (probes `move01`..`move03`). Still open: struct fields and globals of closure type, the `let c = move(a) function(...)` form, a heap variant without an arena, capturing `this`. Workaround: pass values as parameters or use a plain `fn` plus a `void*` argument. |
+| LIM-002 | `try/catch` gaps | `try`/`catch`/`throw` are implemented (guide §5, `tests/misc/try_test.os`). Open: (1) the error state (`__omni_err_*`) is `thread_local` only in native AOT builds; under the JIT, UEFI and wasm it is a plain global, so `try` is not thread-safe there. (2) A thrown value must fit in 64 bytes. (3) A throw that escapes a thread entry function is not reported (the thread just returns). (4) `catch (e)` without a type is a parse error; `catch (e: string)` does not match a thrown string literal. |
 | LIM-003 | `for (n in list)`, ranges `0..3`, `match` | Not implemented. |
 | LIM-004 | `unique_ptr/shared_ptr/weak_ptr` | Parse only. |
 | LIM-005 | User-defined variadics | Rejected; only `extern "C"` variadics work. |

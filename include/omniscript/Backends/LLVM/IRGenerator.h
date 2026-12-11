@@ -109,7 +109,9 @@ private:
     // A nested function that uses variables of an enclosing function gets a hidden first parameter `ptr env`
     // (an array of pointers to the creator's allocas). Calls to it pass `env`; it must not escape its creator.
     struct ClosureInfo {
-        llvm::AllocaInst* env = nullptr;      // env array, in the creator's entry block
+        llvm::AllocaInst* env = nullptr;      // env array, in the creator's entry block (null for a `move` closure)
+        llvm::AllocaInst* envSlot = nullptr;  // `move` closure: entry-block slot holding the arena-allocated env pointer
+        bool              isMove = false;     // env was copied into an arena: the closure may outlive its creator's frame
         llvm::Function*   creator = nullptr;  // function that owns the captured variables
         std::string       name;               // for diagnostics
         FileSpan          span;               // where the nested function is declared
@@ -117,7 +119,9 @@ private:
     std::unordered_map<llvm::Function*, ClosureInfo> closureInfo_;
     // Generates a nested function's body at its creation point; turns it into a closure if it captures.
     void generateNestedFunction(const std::shared_ptr<FunctionExpression>& func, SymbolTableType scope);
-    void finishClosure(llvm::Function* lambda, const std::string& name);
+    void finishClosure(llvm::Function* lambda, const std::string& name, bool isMove = false, const std::string& moveArena = "");
+    llvm::Value* closureEnvValue(const ClosureInfo& info);   // the env pointer to pass: the stack array, or the loaded arena pointer
+    bool closureEnvIsStack(llvm::Value* pair, int depth = 0); // true if a {code, env} value may point into a stack frame
     void checkClosureEscapes(llvm::Function* creator);
     // closure(T) => R values: { code, env } (llvm struct "omni.closure")
     llvm::StructType* closureStructType();
@@ -399,6 +403,7 @@ public:
     std::vector<TryTarget> tryTargets_;
     bool suppressErrorChecks_ = false;   // set while emitting cleanups on the error path
     llvm::GlobalVariable* errorGlobal(const char* name, llvm::Type* type);
+    bool errorStateIsThreadLocal() const;   // true for native AOT builds (see errorGlobal)
     llvm::Value* createTry(const std::shared_ptr<TryExpression>& tryExpr, SymbolTableType scope);
     llvm::Value* createThrow(const std::shared_ptr<ThrowExpression>& throwExpr, SymbolTableType scope);
     void emitErrorExit(llvm::Value* skip = nullptr);   // flag is (or is about to be) set: run cleanups, go to handler or return

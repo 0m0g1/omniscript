@@ -169,7 +169,7 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
   - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
   - **Limits** [test]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is caught as `int`. A string literal matches `catch (e: char*)`; `catch (e: string)` does NOT match a thrown string literal (it falls to the catch-all): write `char*`. `catch (e)` with no type is a parse error; use `catch { }`. Probe coverage: 9 cases pass (string, struct and int payloads, clause order, catch-all, propagation through an unmatched inner `try`, a throw inside a catch, `defer` order on unwind). `try` inside threads and a throw across an `extern` callback: P18.
   - **Uncaught throw**: a user `main` that lets a throw escape prints `error: uncaught exception (a throw had no matching catch)` to stderr, and the process exit code is 1 [test, S01b]. `main`'s return value is the exit code (`return 7;` gives exit code 7) [test, S01a]. A script with no `main` exits 0 [test, S01c]. All three observed under the JIT; AOT is not probed yet.
-  - The error state is one global, so `try` is not thread-safe. Every call to a non-intrinsic function checks the error flag afterwards (small cost).
+  - The error state (`__omni_err_flag`, `_type`, `_buf`, `_chain`) is `thread_local` in native AOT builds (`--make`), so threads can use `try` independently there [code, untested]. Under the JIT, `--target uefi` and wasm it is one plain global and `try` is not thread-safe. A throw must be caught inside the thread entry function: one that escapes it is not reported. Every call to a non-intrinsic function checks the error flag afterwards (small cost).
   - Test script: `tests/misc/try_test.os` (15 cases; expected output is in its comments).
 - `switch` works on `int`, `i64`, `u8`, enum values, `(o as int)`, and `char*` with string labels; const and hex labels work; bare enum labels (`case Run:`) work; stacked empty labels work; **no fall-through**. A `break` in a case leaves the switch; `continue` directly in a case is a compile error [parser].
 - `defer stmt;` runs at scope exit, LIFO.
@@ -211,11 +211,19 @@ intrinsic fn rsqrt(x: f32) => f32 { }
 **Closures** [test]: two callable types. `fn(T) => R` is a single code address (C callbacks, thread entries, HTTP handlers, tables). `closure(T) => R` (`closure` is a soft keyword, only before `(` in a type) is a `{code, env}` pair. A plain `fn` converts to `closure`; the reverse is a compile error: passing a `closure` to a `fn` parameter reports `A closure cannot be converted to a plain function type (fn)...` first, followed by follow-on errors (`Argument 0 type mismatch`, `Call to 'useFn(...)' failed`, and a spurious `Non-void function must return a value`). Read the first one.
 - **Capture**: a nested function that uses enclosing locals captures them **by reference** (no heap). Its hidden first parameter is the environment pointer.
 - **Where a capturing function may go**: it can be called, passed as an argument to a `closure(T) => R` parameter, or stored in a closure local: `let c: closure(int) => int = addk; c(3);`. A plain function can be stored the same way, `c = g;` reassigns, and `apply(c, 3)` passes the local on. Short block lambdas that capture work the same way.
+- **`move(a)` closures** [code, untested]: `move(a) function f(x: int) => int { ... }` copies the enclosing locals it uses into arena `a` when the declaration runs (`a` is an `Arena*` or an `Arena` variable). The copy lives as long as the arena, so the closure may be returned from the function that made it (take the arena as a parameter) and later changes to the original variable are not seen. Nothing is allocated unless you write `move(a)`.
+  ```
+  function makeAdder(a: Arena*, k: int) => closure(int) => int {
+      move(a) function addK(x: int) => int { return x + k; }
+      return addK;
+  }
+  ```
+  A plain capturing function still cannot be returned (`Cannot return a closure that captures variables ... by reference`). Captured variables are copied bit for bit, so a captured struct with a destructor is not destroyed twice but is not destroyed by the closure either. A `move(a)` closure cannot yet be stored in a struct field or a global (those errors remain); declare the arena so it outlives every use. Only the statement form `move(a) function name(...)` exists; `let c = move(a) function(...)` is not parsed yet. Probes: `tests/probes/closures/move01..03`.
 - **Compile errors** [test]:
   - Escaping a capturing function: `Closure 'addk' captures variables of '...' and cannot escape it`.
   - A closure type as a struct field: `Field 'f' of 'S' cannot have a closure type` (use a plain `fn` field). A closure-typed class field has no field span yet and falls back to the class.
   - A closure global (`let g: closure(int) => int = mk;` at top level): `Global 'g' cannot hold a closure: a closure points at its creator's stack frame and cannot escape it`.
-  - A function with a closure return type (`function mk() => closure(int) => int`): `Function 'mk()' cannot return a closure: ...` plus a follow-on `Function not found in module during body generation: mk()`. This one has no `-->` line yet.
+  - Returning a plain capturing function from a function with a closure return type: `Cannot return a closure that captures variables of '...' by reference`. Returning a `move(a)` closure or a non-capturing function is allowed.
 - **Limits** [author]: a method's `this` cannot be captured; a nested function that calls a later-declared sibling may fail (nested functions are generated at their creation point); variadic functions cannot become closures.
 
 ## 7. Structs and classes
