@@ -20,6 +20,37 @@ namespace Omniscript {
 bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, const std::string& suffix);
 std::string castHookSuffix(const std::shared_ptr<Type>& target, bool implicitHook);
 
+namespace {
+// Cascading casts: `x as T` may use a hook `can as C` and then widen C to T, when no C -> T information is lost.
+struct NumInfo { int bits = 0; bool isFloat = false; bool isSigned = false; };
+
+bool numInfoOf(Kind k, NumInfo& out) {
+    switch (k) {
+        case Kind::Int8:   out = {8,  false, true};  return true;
+        case Kind::Int16:  out = {16, false, true};  return true;
+        case Kind::Int32:  out = {32, false, true};  return true;
+        case Kind::Int64:  out = {64, false, true};  return true;
+        case Kind::UInt8:  out = {8,  false, false}; return true;
+        case Kind::UInt16: out = {16, false, false}; return true;
+        case Kind::UInt32: out = {32, false, false}; return true;
+        case Kind::UInt64: out = {64, false, false}; return true;
+        case Kind::Float:  out = {32, true,  true};  return true;
+        case Kind::Double: out = {64, true,  true};  return true;
+        default: return false;
+    }
+}
+
+// True when every value of `from` is represented exactly by `to`.
+bool widensLosslessly(Kind from, Kind to) {
+    NumInfo f, t;
+    if (from == to || !numInfoOf(from, f) || !numInfoOf(to, t)) return false;
+    if (f.isFloat) return t.isFloat && t.bits > f.bits;                          // f32 -> f64
+    if (t.isFloat) return f.bits < (t.bits == 64 ? 53 : 24);                     // ints up to 32 bits -> f64, up to 16 -> f32
+    if (f.isSigned == t.isSigned) return t.bits > f.bits;                        // i16 -> i32, u8 -> u32
+    return !f.isSigned && t.isSigned && t.bits > f.bits;                         // u8 -> i16 (never signed -> unsigned)
+}
+}  // namespace
+
 // AssignmentsAndGetterStatements.cpp: re-points a parser-made UserDefinedType ("Closure") at the name the
 // scope knows the type by ("I.Closure"), in place, through pointers/references/nullables.
 void rebindUserTypeName(const std::shared_ptr<Type>& type, const SymbolTableType& scope);
@@ -188,6 +219,50 @@ std::shared_ptr<Expression> ASTCast::express(SymbolTableType scope) {
             };
             const std::string fromName = probe->getType()->toString();
             const std::string toName = sourceName(targetType->toString());
+
+            // Cascade: no `can as <target>`, but a hook to a numeric type that widens to the target without loss
+            // (for example a type with `can as i32` used as `x as f64`). One hook, then one built-in widening.
+            // Optional hooks (`can as T?`) are never unwrapped here, and nothing narrows.
+            if (isIntegerKind(targetType->getKind()) || isFloatKind(targetType->getKind())) {
+                static const Kind candidates[] = { Kind::Int8, Kind::Int16, Kind::Int32, Kind::Int64,
+                                                   Kind::UInt8, Kind::UInt16, Kind::UInt32, Kind::UInt64,
+                                                   Kind::Float, Kind::Double };
+                std::vector<std::shared_ptr<Type>> usable;
+                for (Kind c : candidates) {
+                    if (!widensLosslessly(c, targetType->getKind())) continue;
+                    auto candidateType = Type::createPrimitiveType(c);
+                    if (hasOperatorMethod(scope, probe->getType(), castHookSuffix(candidateType, false))) {
+                        usable.push_back(candidateType);
+                    }
+                }
+                if (usable.size() > 1) {
+                    std::string list;
+                    for (const auto& u : usable) list += (list.empty() ? "" : ", ") + sourceName(u->toString());
+                    console.reportError(Console::TYPE_ERROR,
+                        "Cannot cast '" + fromName + "' to '" + toName + "': more than one conversion could be used (" + list + ")",
+                        "To resolve this:\n1. Cast in two steps, for example `(x as " + sourceName(usable.front()->toString()) +
+                        ") as " + toName + "`\n2. Or add `" + fromName + " can as " + toName + " { return ...; }`",
+                        getSpan());
+                    return nullptr;
+                }
+                if (usable.size() == 1) {
+                    auto access = std::make_shared<MemberAccess>(value, "operator" + castHookSuffix(usable.front(), false));
+                    access->setArguments({});
+                    access->setSpan(getSpan());
+                    auto call = access->express(scope);
+                    if (!call) return nullptr;
+                    if (!Type::isSame(call->getType(), usable.front())) {
+                        console.reportError(Console::TYPE_ERROR,
+                            "The conversion 'can as " + sourceName(usable.front()->toString()) + "' of '" + fromName +
+                            "' does not return '" + sourceName(usable.front()->toString()) + "'",
+                            "To resolve this:\n1. Make the hook return exactly the type after `as`", getSpan());
+                        return nullptr;
+                    }
+                    auto widened = std::make_shared<CastExpression>(call, targetType);
+                    widened->setSpan(getSpan());
+                    return widened;
+                }
+            }
             // A conversion that can fail (such as text to a number) is declared as `can as T?`.
             const bool hasOptional = hasOperatorMethod(scope, probe->getType(), castHookSuffix(targetType, false) + "?");
             if (hasOptional) {

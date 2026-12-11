@@ -571,6 +571,10 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
     if (auto varAssign = std::dynamic_pointer_cast<VariableAssignment>(value)) {
         DEBUG_LOG("Assigning variable " + varAssign->variableName + " of type " + varAssign->getType()->toString());
         prepareType(varAssign->getType());   // emit a not-yet-declared struct type before it is used
+        // A template stored in a local variable must survive later templates: give it its own heap block.
+        if (!varAssign->isGlobal) {
+            if (auto tmpl = std::dynamic_pointer_cast<StringTemplateExpression>(varAssign->assignedValue)) tmpl->owned = true;
+        }
         return assignVariable(varAssign, scope);
     }
 
@@ -1092,6 +1096,8 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         if (!ret->value) {
             return createReturn(nullptr, nullptr);
         }
+        // A returned template outlives the function, so it cannot live in the shared scratch buffers.
+        if (auto tmpl = std::dynamic_pointer_cast<StringTemplateExpression>(ret->value)) tmpl->owned = true;
         llvm::Value* val = codegen(ret->value, scope);
         // Aggregates evaluate to their address (arr[i], this.field, a local struct): a by-value
         // return of a struct/array needs the value itself.
@@ -2054,6 +2060,31 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
         }
     }
 
+    // UCRT has no exported snprintf; the JIT gets the engine's os_snprintf shim (see CLLVMFunctionResolver.cpp),
+    // which is what the extern "C" name "snprintf" is mapped to. An AOT executable has no such shim:
+    // it links the real snprintf from the MinGW runtime (libmingwex), like the snprintf externs do.
+    llvm::FunctionCallee snprintfFn = mod->getOrInsertFunction(
+        configs.mode == CompileMode::JIT ? "os_snprintf" : "snprintf",
+        llvm::FunctionType::get(i32Ty, { ptrTy, i64Ty, ptrTy }, /*isVarArg=*/true));
+
+    // Stored result (`let s = ...`, `return ...`): measure first, then build the text in a heap block of exactly
+    // the right size. Nothing is cut off at 512 bytes and no later template can overwrite it. The block is never
+    // freed automatically (call `free` on it if it matters); a short program ends before that costs anything.
+    if (tmpl->owned) {
+        llvm::Value* fmtStr = Builder->CreateGlobalString(fmt, ".interp.fmt", 0, mod);
+        std::vector<llvm::Value*> measureArgs = { llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrTy)),
+                                                  llvm::ConstantInt::get(i64Ty, 0), fmtStr };
+        measureArgs.insert(measureArgs.end(), fmtArgs.begin(), fmtArgs.end());
+        llvm::Value* needed = Builder->CreateCall(snprintfFn, measureArgs, "interp.need");
+        llvm::Value* size = Builder->CreateAdd(Builder->CreateSExt(needed, i64Ty), llvm::ConstantInt::get(i64Ty, 1), "interp.size");
+        llvm::FunctionCallee mallocFn = mod->getOrInsertFunction("malloc", llvm::FunctionType::get(ptrTy, { i64Ty }, false));
+        llvm::Value* heap = Builder->CreateCall(mallocFn, { size }, "interp.heap");
+        std::vector<llvm::Value*> fillArgs = { heap, size, fmtStr };
+        fillArgs.insert(fillArgs.end(), fmtArgs.begin(), fmtArgs.end());
+        Builder->CreateCall(snprintfFn, fillArgs, "interp.len");
+        return heap;
+    }
+
     // Rotating scratch storage: one global byte array and a global slot counter per module.
     llvm::ArrayType* bufTy = llvm::ArrayType::get(i8Ty, kSlots * kSize);
     llvm::GlobalVariable* buf = mod->getNamedGlobal("__interp_buf");
@@ -2072,13 +2103,6 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
     llvm::Value* slot = Builder->CreateAnd(idx, llvm::ConstantInt::get(i32Ty, kSlots - 1), "interp.slot");
     llvm::Value* off  = Builder->CreateMul(Builder->CreateZExt(slot, i64Ty), llvm::ConstantInt::get(i64Ty, kSize));
     llvm::Value* dest = Builder->CreateGEP(i8Ty, buf, { off }, "interp.buf");
-
-    // UCRT has no exported snprintf; the JIT gets the engine's os_snprintf shim (see CLLVMFunctionResolver.cpp),
-    // which is what the extern "C" name "snprintf" is mapped to. An AOT executable has no such shim:
-    // it links the real snprintf from the MinGW runtime (libmingwex), like the snprintf externs do.
-    llvm::FunctionCallee snprintfFn = mod->getOrInsertFunction(
-        configs.mode == CompileMode::JIT ? "os_snprintf" : "snprintf",
-        llvm::FunctionType::get(i32Ty, { ptrTy, i64Ty, ptrTy }, /*isVarArg=*/true));
 
     std::vector<llvm::Value*> callArgs = {
         dest,

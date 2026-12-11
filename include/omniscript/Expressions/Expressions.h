@@ -96,6 +96,10 @@ struct StringTemplateExpression : public Expression {
         std::shared_ptr<Expression> expr;
     };
     std::vector<Part> parts;
+    // Set by the IR generator when the result is stored (`let`, assignment, `return`): the text is then built in an
+    // exactly sized heap block that the program owns, instead of one of the 8 rotating scratch buffers that a later
+    // template would overwrite. A template used directly as an argument stays in the scratch buffers.
+    bool owned = false;
 
     explicit StringTemplateExpression(std::vector<Part> p) : parts(std::move(p)) {
         type = Type::createPointerType(Type::createPrimitiveType(Kind::Char));
@@ -120,7 +124,9 @@ struct StringTemplateExpression : public Expression {
             }
             copied.push_back(c);
         }
-        return std::make_shared<StringTemplateExpression>(copied);
+        auto copy = std::make_shared<StringTemplateExpression>(copied);
+        copy->owned = owned;
+        return copy;
     }
 };
 }

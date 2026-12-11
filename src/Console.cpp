@@ -9,6 +9,7 @@
 #include <chrono>
 #include <ctime>
 #include <algorithm>
+#include <regex>
 
 namespace Omniscript {
 
@@ -362,8 +363,44 @@ bool Console::shouldDisplay(const std::string& key, bool isError) {
     return true;
 }
 
-void Console::reportError(ErrorType errorType, const std::string& message, const FileSpan& span) {
+// Diagnostics are built from the compiler's internal type names (`Int32`, `* Char`, `Char*`). A beginner wrote
+// `int` and `char*`, so show those. Set OMNISCRIPT_RAW_TYPE_NAMES=1 to see the internal names again (for example
+// when a test compares message text).
+static std::string tidyDiagnosticText(const std::string& in) {
+    static const bool raw = std::getenv("OMNISCRIPT_RAW_TYPE_NAMES") != nullptr;
+    if (raw || in.empty()) return in;
+
+    std::string text = in;
+
+    // Help text used to offer a conversion method `value.to_<type>()` that does not exist in the language: drop that line.
+    {
+        static const std::regex fakeMethod("[^\\n]*Conversion method: `value\\.to_[^\\n]*\\n?");
+        text = std::regex_replace(text, fakeMethod, "");
+    }
+    // `(T)value` is C syntax; OmniScript writes `value as T`.
+    {
+        static const std::regex cCast("`\\(([^()`]+)\\)value`");
+        text = std::regex_replace(text, cCast, "`value as $1`");
+    }
+    // Pointer written in front (`* Char`) -> behind (`Char*`).
+    {
+        static const std::regex prefixPtr("\\* ?(Int8|Int16|Int32|Int64|UInt8|UInt16|UInt32|UInt64|Float32|Float64|Char|Bool)\\b");
+        text = std::regex_replace(text, prefixPtr, "$1*");
+    }
+    // Internal names -> the spelling used in source.
+    static const std::pair<const char*, const char*> names[] = {
+        {"Int8", "i8"}, {"Int16", "i16"}, {"Int32", "int"}, {"Int64", "i64"},
+        {"UInt8", "u8"}, {"UInt16", "u16"}, {"UInt32", "u32"}, {"UInt64", "u64"},
+        {"Float32", "f32"}, {"Float64", "f64"}, {"Char", "char"}, {"Bool", "bool"}};
+    for (const auto& n : names) {
+        text = std::regex_replace(text, std::regex(std::string("\\b") + n.first + "\\b"), n.second);
+    }
+    return text;
+}
+
+void Console::reportError(ErrorType errorType, const std::string& rawMessage, const FileSpan& span) {
     errorCount++;
+    const std::string message = tidyDiagnosticText(rawMessage);
 
     std::string location = formatSpan(span);
     const std::string jsonHelp = std::move(g_jsonHelp);
@@ -394,7 +431,8 @@ void Console::reportError(ErrorType errorType, const std::string& message, const
 }
 
 void Console::reportError(ErrorType errorType, const std::string& message,
-                         const std::string& suggestion, const FileSpan& span) {
+                         const std::string& rawSuggestion, const FileSpan& span) {
+    const std::string suggestion = tidyDiagnosticText(rawSuggestion);
     if (diagJson) { g_jsonHelp = suggestion; reportError(errorType, message, span); return; }
     reportError(errorType, message, span);
 
