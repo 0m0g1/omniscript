@@ -64,3 +64,9 @@ docs/examples/gb/data
 docs/examples/probes/results
 docs/examples/grep/osgrep.exe
 docs/examples/grep/main.manifest.res
+docs/examples/gb/glfw3.dll
+docs/examples/gb/lunasvg.dll
+docs/examples/gb/shaderc_shared.dll
+docs/examples/gb/soft_oal.dll
+docs/examples/gb/stb.dll
+docs/examples/gb/webp.dll

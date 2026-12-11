@@ -755,6 +755,8 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             config.mode = CompileMode::DryCompile;
         } else if (arg == "--safety-check" || arg == "--safety-warnings") {
             SafeRegions::checkEverything() = true;
+        } else if (arg == "--no-bounds-warnings") {
+            SafeRegions::boundsGuesses() = false;
         } else if (arg == "--fix") {
             FixSuggestions::enabled() = true;
         } else if (arg == "--no-cache") {
@@ -968,7 +970,7 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             fileSpecified = true;
         } else {
             static const char* const otherOptions[] = {
-                "--verbose", "--diag-json", "--execute", "--make", "--dry", "--safety-check", "--safety-warnings", "--fix", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
+                "--verbose", "--diag-json", "--execute", "--make", "--dry", "--safety-check", "--safety-warnings", "--no-bounds-warnings", "--fix", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
                 "--doc", "--doc-all", "--doc-search", "--doc-list", "--doc-show", "--all", "--entry", "--output", "--keep-obj", "--log-asm",
                 "--run", "--qemu", "--ovmf",
                 "--log-final-code", "--show-metadata", "--no-cache", "--clear-cache", "--enable-parallel-gc", "--enable-concurrent-gc"};
@@ -1844,6 +1846,7 @@ void Engine::printUsage() noexcept {
     console.log("  --dry                    Check the program without running or building it");
     console.log("  --safety-check           Warn about likely mistakes: null checks, match cases, array bounds");
     console.log("  --safety-warnings        Same check; findings inside `safe` are errors (use with --diag-json)");
+    console.log("  --no-bounds-warnings     With either: skip the \"might be out of bounds\" warnings");
     console.log("  --fix                    Dry run that applies the available quick fixes to your files");
     console.log("  --entry <function>       Set entry function");
     console.log("  --doc <module|file>      Print the file's /// docs as Markdown (add -o <file> to save, --html for a web page)");

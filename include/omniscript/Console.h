@@ -98,6 +98,8 @@ public:
     void setThrowOnFatal(bool enable);
     // A --safety-warnings finding: an error when `strict` (inside `safe`), else a warning. Both carry help.
     void reportSafety(bool strict, const std::string& message, const std::string& help, const FileSpan& span);
+    // Writes the collected --safety-check warnings to .omniscript/safety-report.txt and prints a summary.
+    void writeSafetyReport();
     void setKeepGoing(bool enable) { keepGoing = enable; }   // dry runs: report on after a runtime-type error
     void setDiagJson(bool enable);             // --diag-json: one JSON object per diagnostic on stdout, logs to stderr
     bool isDiagJson() const;
@@ -131,6 +133,7 @@ private:
     bool throwOnFatal = false;
     bool diagJson = false;
     bool keepGoing = false;
+    std::vector<std::pair<std::string, std::string>> safetyFindings;   // kind, report text
     std::string warningHelp;   // handed from reportSafety to reportWarning
     bool lastDiagnosticShown = true;
     bool colorEnabled = true;

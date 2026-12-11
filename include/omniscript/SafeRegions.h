@@ -56,6 +56,12 @@ inline bool contains(const FileSpan& span) {
     return false;
 }
 
+// --no-bounds-warnings turns off the "might be out of bounds" guesses.
+inline bool& boundsGuesses() {
+    static bool on = true;
+    return on;
+}
+
 // True when --safety-check should look at this span (the standard library is skipped).
 inline bool linting(const FileSpan& span) {
     return checkEverything() && span.hasPosition() && !isStandardLibrary(span.start.filePath);

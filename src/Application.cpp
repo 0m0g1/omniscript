@@ -74,6 +74,7 @@ int Application::run() noexcept {
     }
 
     auto result = Engine::run(*config_);
+    console.writeSafetyReport();
     if (FixSuggestions::enabled()) {
         const size_t fixed = FixSuggestions::applyAll();
         console.info("Applied " + std::to_string(fixed) + " quick fix(es). Run again to check the result.");

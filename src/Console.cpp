@@ -1,6 +1,9 @@
 #include <omniscript/Console.h>
 #include <omniscript/FixSuggestions.h>
 #include <omniscript/SafeRegions.h>
+#include <omniscript/WarningRange.h>
+#include <filesystem>
+#include <map>
 #include <cstdarg>
 #include <cstdlib>
 #include <string_view>
@@ -457,7 +460,13 @@ void Console::reportSafety(bool strict, const std::string& message, const std::s
     reportWarning(message, span);
 }
 
-void Console::reportWarning(const std::string& message, const FileSpan& span) {
+void Console::reportWarning(const std::string& message, const FileSpan& rawSpan) {
+    FileSpan span = normalized(rawSpan);
+    if (isUsable(span)) {
+        span.end.col = WarningRange::endColumn(span.start.filePath, span.start.line, span.start.col,
+                                               span.end.col, span.end.line == span.start.line);
+        span.end.line = span.start.line;
+    }
     const std::string help = std::move(warningHelp);
     warningHelp.clear();
     // The safety pass is about the user's own code.
@@ -474,6 +483,15 @@ void Console::reportWarning(const std::string& message, const FileSpan& span) {
                   << "}" << std::endl;
         return;
     }
+    // A safety check can find hundreds of these: they go to a file, not the terminal.
+    if (SafeRegions::checkEverything()) {
+        const char* kind = message.find("out of bounds") != std::string::npos ? "array bounds"
+                         : message.find("null check") != std::string::npos    ? "null check"
+                         : message.find("match is missing") != std::string::npos ? "match case"
+                                                                              : "other";
+        safetyFindings.emplace_back(kind, location + ": " + message + (help.empty() ? "" : "\n    help: " + help));
+        return;
+    }
     std::cout << getColorCode(WARN) << "warning: " << "\033[0m" << message << std::endl;
 
     if (isUsable(span)) {
@@ -481,6 +499,29 @@ void Console::reportWarning(const std::string& message, const FileSpan& span) {
         showSourceContext(span, 1);
     }
     if (!help.empty()) std::cout << getColorCode(HELP) << "help: " << "\033[0m" << help << std::endl;
+}
+
+void Console::writeSafetyReport() {
+    if (safetyFindings.empty()) return;
+    std::map<std::string, size_t> counts;
+    for (const auto& finding : safetyFindings) ++counts[finding.first];
+
+    std::error_code ec;
+    std::filesystem::create_directories(".omniscript", ec);
+    const std::filesystem::path path = std::filesystem::path(".omniscript") / "safety-report.txt";
+    std::ofstream out(path, std::ios::trunc);
+    for (const auto& group : counts) {
+        out << "== " << group.first << " (" << group.second << ") ==\n";
+        for (const auto& finding : safetyFindings)
+            if (finding.first == group.first) out << finding.second << "\n";
+        out << "\n";
+    }
+
+    info(std::to_string(safetyFindings.size()) + " safety warning(s):");
+    for (const auto& group : counts) info("  " + std::to_string(group.second) + "  " + group.first);
+    if (out) info("Full list: " + path.string());
+    else error("Could not write " + path.string());
+    safetyFindings.clear();
 }
 
 void Console::reportNote(const std::string& message, const FileSpan& span) {

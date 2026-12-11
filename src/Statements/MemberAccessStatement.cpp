@@ -307,9 +307,20 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
             if (SafeRegions::linting(getSpan())) {
                 const std::string name = NullCheckLint::uncheckedValue(getSpan().start.filePath, getSpan().start.line);
                 if (!name.empty()) {
+                    // Underline exactly `name.value`.
+                    FileSpan at = getSpan();
+                    std::ifstream source(at.start.filePath);
+                    std::string line;
+                    for (size_t n = 0; n < at.start.line && std::getline(source, line); ++n) {}
+                    const size_t found = line.find(name + ".value");
+                    if (found != std::string::npos) {
+                        at.start.col = found + 1;
+                        at.end.line = at.start.line;
+                        at.end.col = found + name.size() + 2;   // where the last token, `value`, begins
+                    }
                     console.reportSafety(SafeRegions::contains(getSpan()),
                         "'" + name + ".value' is used without a null check; it reads as 0 when empty",
-                        "Check `" + name + " != null` first, or use `" + name + ".valueOr(...)`", getSpan());
+                        "Check `" + name + " != null` first, or use `" + name + ".valueOr(...)`", at);
                 }
             }
             auto valueExpr = std::make_shared<NullableValueExpression>(baseExpr, nullable->innerType);

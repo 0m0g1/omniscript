@@ -127,7 +127,7 @@ std::shared_ptr<Expression> IndexAccess::express(SymbolTableType scope) {
                     console.reportSafety(SafeRegions::contains(getSpan()),
                         "Index " + std::to_string(k) + " is out of bounds for an array of " + size + " elements",
                         "Use an index from 0 to " + std::to_string(fixed->size - 1), getSpan());
-            } else if (!limited) {
+            } else if (!limited && SafeRegions::boundsGuesses()) {
                 console.reportSafety(SafeRegions::contains(getSpan()),
                     "This index might be out of bounds: the array has " + size + " elements",
                     "Check that the index is below " + size + " before using it", getSpan());
