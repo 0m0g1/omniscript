@@ -26,8 +26,17 @@ function Move-Git([string]$from, [string]$to) {
     if (Test-Path -LiteralPath $to) { throw "destination already exists: $to" }
     $dir = Split-Path $to -Parent
     if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
-    git mv -- $from $to
-    if ($LASTEXITCODE) { throw "git mv failed: $from -> $to" }
+    if (Test-Path -LiteralPath $from -PathType Container) {
+        # Big folders: renaming the whole folder at once fails on Windows when anything
+        # (Defender, indexer, editor) touches one file. robocopy moves file by file and retries.
+        robocopy $from $to /E /MOVE /R:5 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE): $from -> $to" }
+        if (Test-Path -LiteralPath $from) { Remove-Item -LiteralPath $from -Recurse -Force }
+        $global:LASTEXITCODE = 0
+    } else {
+        Move-Item -LiteralPath $from -Destination $to
+    }
+    # git add -A at the end stages these as renames, so history still follows the files.
     $map.Add(@($from, $to))
 }
 
