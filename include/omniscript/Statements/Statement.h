@@ -422,6 +422,8 @@ public:
         setType(targetType);
     }
 
+    std::shared_ptr<Statement> getValue() const { return value; }
+
     std::shared_ptr<Expression> express(SymbolTableType scope) override;
 
     std::string toString() const override {

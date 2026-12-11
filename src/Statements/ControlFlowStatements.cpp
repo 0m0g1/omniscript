@@ -298,6 +298,8 @@ std::shared_ptr<Expression> IfStatement::express(SymbolTableType scope) {
         }
         exprConditions.push_back(condExpr);
 
+        // --safety-check: what the condition guarantees holds in the body (`if (i < 6) { a[i] ... }`).
+        SafeRanges::Narrowing guard(SafeRegions::checkEverything(), conditions[i]);
         auto bodyExpr = bodies[i]->express(localScope);
         if (!bodyExpr) {
             console.reportError(

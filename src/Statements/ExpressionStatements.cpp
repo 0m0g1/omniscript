@@ -18,6 +18,8 @@
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Expressions/AccessExpressions.h>
 #include <omniscript/SafeConstant.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 #include <omniscript/Expressions/NullableExpressions.h>
 
 namespace Omniscript {
@@ -129,7 +131,11 @@ std::shared_ptr<Expression> ASTTernaryExpression::express(SymbolTableType scope)
         return nullptr;
     }
 
-    std::shared_ptr<Expression> trueValue = truthy->express(scope);
+    std::shared_ptr<Expression> trueValue;
+    {   // --safety-check: `i < n ? a[i] : 0` knows `i < n` in its true branch (SafeRanges.h).
+        SafeRanges::Narrowing guard(SafeRegions::checkEverything(), condition);
+        trueValue = truthy->express(scope);
+    }
     if (!trueValue) {
         std::string suggestion = Console::formatString(
             "To resolve this:\n"

@@ -14,6 +14,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/SafeConstant.h>
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -48,7 +49,32 @@ struct Entry {
     Limit limit;              // set for loop counters only
 };
 
+// A range an `if` condition guarantees inside its body, keyed by the expression's AST text:
+// `if (i < 6)` gives `i` an upper bound, `if ((o & m) + 1 < n)` bounds `(o & m) + 1`.
+struct Fact {
+    std::string key;
+    bool hasLo = false, hasHi = false;
+    int64_t lo = 0, hi = 0;
+};
+
+// Unbounded uses of one variable inside one block (`GIO[8 + 2 * b]`, `GIO[19 + 4 * b]`, ...), reported
+// together when the block ends: one warning at the first use, with the range of the variable that keeps
+// every use in bounds, instead of one warning per use.
+struct Group {
+    size_t block = 0;
+    std::string file, name;
+    FileSpan first;
+    size_t uses = 0;
+    bool hasLo = false, hasHi = false;
+    int64_t lo = 0, hi = 0;               // allowed values of `name` so far
+    std::set<std::string> arrays;
+};
+
 struct State {
+    std::vector<Group> groups;
+    std::vector<size_t> blocks;      // open block ids, innermost last
+    size_t nextBlock = 1;
+    std::vector<Fact> facts;
     std::vector<Entry> entries;
     std::vector<size_t> frames;     // open frame ids, innermost last
     size_t nextFrame = 1;
@@ -76,9 +102,41 @@ constexpr int64_t kLimit = int64_t(1) << 40;   // past this, give up instead of 
 inline bool sane(const Range& r) { return r.known && r.lo > -kLimit && r.hi < kLimit; }
 }
 
-inline Range rangeOf(const std::shared_ptr<Statement>& s, int depth = 0) {
+inline Range rangeOf(const std::shared_ptr<Statement>& s, int depth = 0);
+
+// Integer width and signedness of a cast's target, from its name (u8, i32, int, UInt16, ...).
+inline bool castBounds(const std::string& name, int64_t& lo, int64_t& hi) {
+    std::string n;
+    for (char c : name) n += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (n.find("float") != std::string::npos || n.find("double") != std::string::npos ||
+        n.find("f32") != std::string::npos || n.find("f64") != std::string::npos) return false;
+    const bool isUnsigned = !n.empty() && (n[0] == 'u' || n.rfind("uint", 0) == 0);
+    int bits = 0;
+    for (int b : {8, 16, 32, 64})
+        if (n.find(std::to_string(b)) != std::string::npos) { bits = b; break; }
+    if (!bits) {
+        if (n == "int" || n == "uint") bits = 32;
+        else if (n == "long" || n == "ulong" || n == "usize" || n == "isize") bits = 64;
+        else return false;
+    }
+    if (bits >= 48) { lo = -detail::kLimit; hi = detail::kLimit; return true; }   // wide enough: no wrap
+    lo = isUnsigned ? 0 : -(int64_t(1) << (bits - 1));
+    hi = isUnsigned ? (int64_t(1) << bits) - 1 : (int64_t(1) << (bits - 1)) - 1;
+    return true;
+}
+
+inline Range rangeOfRaw(const std::shared_ptr<Statement>& s, int depth) {
     using detail::sane;
     if (!s || depth > 24) return {};
+    if (auto cast = std::dynamic_pointer_cast<ASTCast>(s)) {
+        // A value that fits the target keeps its range; one that might wrap is only known to be in the type.
+        int64_t lo = 0, hi = 0;
+        if (!cast->getType() || !castBounds(cast->getType()->toString(), lo, hi)) return {};
+        Range r = rangeOf(cast->getValue(), depth + 1);
+        if (sane(r) && r.lo >= lo && r.hi <= hi) return r;
+        if (hi - lo <= 65535) return span(lo, hi);   // u8/u16 etc.; wider casts say too little to report
+        return {};
+    }
     int64_t k = 0;
     if (safeConstant(s, k)) return exact(k);
     if (auto var = std::dynamic_pointer_cast<GetVariable>(s)) {
@@ -129,6 +187,30 @@ inline Range rangeOf(const std::shared_ptr<Statement>& s, int depth = 0) {
     }
 }
 
+inline Range rangeOf(const std::shared_ptr<Statement>& s, int depth) {
+    if (!s) return {};
+    Range r = rangeOfRaw(s, depth);
+    auto& facts = state().facts;
+    if (facts.empty()) return r;
+    const std::string key = s->toString();
+    bool hasLo = false, hasHi = false;
+    int64_t lo = 0, hi = 0;
+    for (const Fact& f : facts) {
+        if (f.key != key) continue;
+        if (f.hasLo) { lo = hasLo ? std::max(lo, f.lo) : f.lo; hasLo = true; }
+        if (f.hasHi) { hi = hasHi ? std::min(hi, f.hi) : f.hi; hasHi = true; }
+    }
+    if (!hasLo && !hasHi) return r;
+    if (r.known) {
+        if (hasLo) r.lo = std::max(r.lo, lo);
+        if (hasHi) r.hi = std::min(r.hi, hi);
+        if (r.lo > r.hi) return r;   // contradictory guard: the body cannot run; leave it be
+        return r;
+    }
+    if (hasLo && hasHi && lo <= hi) return span(lo, hi);
+    return {};
+}
+
 // ---- recording ----
 
 // `let name = value` (or a parameter-free declaration) inside a counted loop.
@@ -139,10 +221,192 @@ inline void declare(const std::string& name, const std::shared_ptr<Statement>& v
 }
 
 // `name = ...`, `name += ...`, `name++`: the value is no longer known anywhere it was recorded.
+inline bool mentions(const std::string& key, const std::string& name) {
+    const std::string needle = "GetVariable:" + name;
+    for (size_t at = key.find(needle); at != std::string::npos; at = key.find(needle, at + 1)) {
+        const size_t end = at + needle.size();
+        if (end >= key.size() || !(std::isalnum(static_cast<unsigned char>(key[end])) || key[end] == '_')) return true;
+    }
+    return false;
+}
+
 inline void reassign(const std::string& name) {
     for (auto& e : state().entries)
         if (e.name == name) e.range = {};
+    // Cleared in place, not erased: the frames above remember positions in this vector.
+    for (auto& f : state().facts)
+        if (mentions(f.key, name)) f.key.clear();
 }
+
+// The facts an `if` condition gives its body: comparisons against a value of known range, joined by `&&`.
+// `negate` collects what holds when the condition is false (after `if (cond) { return; }`):
+// `a || b` false means neither holds, and each comparison flips (`!(i >= n)` is `i < n`).
+inline void collectFacts(const std::shared_ptr<Statement>& cond, std::vector<Fact>& out, int depth = 0,
+                         bool negate = false) {
+    auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(cond);
+    if (!bin || depth > 16) return;
+    auto op = bin->getOperator().getType();
+    if (op == (negate ? TokenTypes::LogicalOr : TokenTypes::LogicalAnd)) {
+        collectFacts(bin->getLeft(), out, depth + 1, negate);
+        collectFacts(bin->getRight(), out, depth + 1, negate);
+        return;
+    }
+    if (negate) {
+        switch (op) {
+            case TokenTypes::LessThan:     op = TokenTypes::GreaterEqual; break;
+            case TokenTypes::LessEqual:    op = TokenTypes::GreaterThan;  break;
+            case TokenTypes::GreaterThan:  op = TokenTypes::LessEqual;    break;
+            case TokenTypes::GreaterEqual: op = TokenTypes::LessThan;     break;
+            default: return;
+        }
+    }
+    if (op != TokenTypes::LessThan && op != TokenTypes::LessEqual &&
+        op != TokenTypes::GreaterThan && op != TokenTypes::GreaterEqual) return;
+    int64_t k = 0;
+    // `E op R`: bound E by R's range.
+    auto bound = [&](const std::shared_ptr<Statement>& e, const std::shared_ptr<Statement>& other, TokenTypes o) {
+        if (!e || safeConstant(e, k)) return;
+        const Range r = rangeOf(other);
+        if (!detail::sane(r)) return;
+        Fact f;
+        f.key = e->toString();
+        switch (o) {
+            case TokenTypes::LessThan:     f.hasHi = true; f.hi = r.hi - 1; break;
+            case TokenTypes::LessEqual:    f.hasHi = true; f.hi = r.hi;     break;
+            case TokenTypes::GreaterThan:  f.hasLo = true; f.lo = r.lo + 1; break;
+            case TokenTypes::GreaterEqual: f.hasLo = true; f.lo = r.lo;     break;
+            default: return;
+        }
+        out.push_back(f);
+    };
+    auto flip = [](TokenTypes o) {
+        switch (o) {
+            case TokenTypes::LessThan:  return TokenTypes::GreaterThan;
+            case TokenTypes::LessEqual: return TokenTypes::GreaterEqual;
+            case TokenTypes::GreaterThan: return TokenTypes::LessThan;
+            default: return TokenTypes::LessEqual;
+        }
+    };
+    bound(bin->getLeft(), bin->getRight(), op);
+    bound(bin->getRight(), bin->getLeft(), flip(op));   // `6 > i` reads as `i < 6`
+}
+
+// Facts learned from early exits (`if (i >= n) { return; }`) last until the end of the enclosing block.
+class BlockFacts {
+public:
+    explicit BlockFacts(bool on) : on_(on) {
+        if (!on_) return;
+        mark_ = state().facts.size();
+        state().blocks.push_back(state().nextBlock++);
+    }
+    ~BlockFacts() {
+        if (!on_) return;
+        if (state().facts.size() > mark_) state().facts.resize(mark_);
+        if (!state().blocks.empty()) state().blocks.pop_back();
+    }
+    BlockFacts(const BlockFacts&) = delete;
+    BlockFacts& operator=(const BlockFacts&) = delete;
+private:
+    bool on_ = false;
+    size_t mark_ = 0;
+};
+
+inline size_t currentBlock() { return state().blocks.empty() ? 0 : state().blocks.back(); }
+
+// Variables in `s` whose range is unknown; "?" stands for anything else unknown (a call, a field, ...).
+inline void unknownVars(const std::shared_ptr<Statement>& s, std::vector<std::string>& out, int depth = 0) {
+    if (!s || depth > 24) return;
+    int64_t k = 0;
+    if (safeConstant(s, k) || rangeOf(s).known) return;
+    if (auto var = std::dynamic_pointer_cast<GetVariable>(s)) {
+        if (std::find(out.begin(), out.end(), var->getName()) == out.end()) out.push_back(var->getName());
+        return;
+    }
+    if (auto cast = std::dynamic_pointer_cast<ASTCast>(s)) return unknownVars(cast->getValue(), out, depth + 1);
+    if (auto un = std::dynamic_pointer_cast<ASTUnaryExpression>(s)) return unknownVars(un->getOperand(), out, depth + 1);
+    if (auto bin = std::dynamic_pointer_cast<ASTBinaryExpression>(s)) {
+        unknownVars(bin->getLeft(), out, depth + 1);
+        unknownVars(bin->getRight(), out, depth + 1);
+        return;
+    }
+    if (std::find(out.begin(), out.end(), "?") == out.end()) out.push_back("?");
+}
+
+// `index` as a * name + c, by evaluating it at name = 0, 1, 2 (everything else must be known exactly).
+inline bool linearIn(const std::shared_ptr<Statement>& index, const std::string& name, int64_t& a, int64_t& c) {
+    int64_t v[3];
+    for (int x = 0; x < 3; ++x) {
+        state().entries.push_back({name, exact(x), currentFrame(), {}});
+        const Range r = rangeOf(index);
+        state().entries.pop_back();
+        if (!r.known || r.lo != r.hi) return false;
+        v[x] = r.lo;
+    }
+    a = v[1] - v[0];
+    c = v[0];
+    return a != 0 && v[2] - v[1] == a;
+}
+
+inline int64_t floorDiv(int64_t n, int64_t d) { int64_t q = n / d; return (n % d != 0 && ((n < 0) != (d < 0))) ? q - 1 : q; }
+inline int64_t ceilDiv(int64_t n, int64_t d)  { return -floorDiv(-n, d); }
+
+// Records `array[a * name + c]` (array of last index `last`) in the current block's group for `name`.
+inline void noteUse(const std::string& file, const std::string& name, const FileSpan& at, const std::string& array,
+                    int64_t a, int64_t c, int64_t last) {
+    // 0 <= a*v + c <= last
+    int64_t lo, hi;
+    if (a > 0) { lo = ceilDiv(-c, a);        hi = floorDiv(last - c, a); }
+    else       { lo = ceilDiv(c - last, -a); hi = floorDiv(c, -a); }
+    const size_t block = currentBlock();
+    for (auto& g : state().groups) {
+        if (g.block != block || g.file != file || g.name != name) continue;
+        g.lo = std::max(g.lo, lo);
+        g.hi = std::min(g.hi, hi);
+        g.uses++;
+        if (!array.empty()) g.arrays.insert(array);
+        return;
+    }
+    Group g;
+    g.block = block; g.file = file; g.name = name; g.first = at; g.uses = 1;
+    g.hasLo = g.hasHi = true; g.lo = lo; g.hi = hi;
+    if (!array.empty()) g.arrays.insert(array);
+    state().groups.push_back(g);
+}
+
+// Takes the groups of the block that is ending (reported by IndexAccess's flushBoundsGroups).
+inline std::vector<Group> takeGroups(size_t block) {
+    std::vector<Group> out, keep;
+    for (auto& g : state().groups) (g.block == block ? out : keep).push_back(g);
+    state().groups.swap(keep);
+    return out;
+}
+
+// After `if (cond) { ...; return; }` with no else, the rest of the block runs only when cond was false.
+inline void assumeFalse(const std::shared_ptr<Statement>& cond) {
+    std::vector<Fact> found;
+    collectFacts(cond, found, 0, true);
+    for (auto& f : found) state().facts.push_back(f);
+}
+
+// Holds an `if` condition's facts while its body is checked.
+class Narrowing {
+public:
+    Narrowing(bool on, const std::shared_ptr<Statement>& cond) : on_(on) {
+        if (!on_) return;
+        mark_ = state().facts.size();
+        std::vector<Fact> found;
+        collectFacts(cond, found);
+        for (auto& f : found) state().facts.push_back(f);
+    }
+    ~Narrowing() {
+        if (on_ && state().facts.size() > mark_) state().facts.resize(mark_);
+    }
+    Narrowing(const Narrowing&) = delete;
+    Narrowing& operator=(const Narrowing&) = delete;
+private:
+    bool on_ = false;
+    size_t mark_ = 0;
+};
 
 // Analyses a for-loop header. Returns true (and fills name/range/limit) for a counted loop:
 // the counter starts at a known range, the condition bounds it, and the step moves toward that bound.

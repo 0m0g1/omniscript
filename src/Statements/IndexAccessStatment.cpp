@@ -37,17 +37,34 @@ std::string sourceLine(const std::string& path, size_t line) {
     return text;
 }
 
-// Source text of the index whose span starts at `col` (1-based) on `text`: up to the `]` that closes it.
-std::string indexText(const std::string& text, size_t col) {
+// Source text inside the `[...]` that contains column `col` (1-based) of `text`, with the 0-based
+// offset of its `[` in `open`. The index's own span can start inside it (a binary expression's span
+// starts at its operator), so walk back to the unmatched `[` first.
+std::string indexText(const std::string& text, size_t col, size_t* open = nullptr, size_t* close = nullptr) {
     if (col == 0 || col > text.size()) return "";
     int depth = 0;
-    for (size_t i = col - 1; i < text.size(); ++i) {
+    size_t start = std::string::npos;
+    for (size_t i = col - 1; i-- > 0;) {
+        const char c = text[i];
+        if (c == ')' || c == ']') ++depth;
+        else if (c == '(') { if (depth == 0) continue; --depth; }   // `(` left open belongs to the index
+        else if (c == '[') { if (depth == 0) { start = i; break; } --depth; }
+    }
+    if (start == std::string::npos) return "";
+    depth = 0;
+    for (size_t i = start + 1; i < text.size(); ++i) {
         const char c = text[i];
         if (c == '(' || c == '[') ++depth;
         else if (c == ')' || c == ']') {
             if (depth == 0) {
-                std::string out = text.substr(col - 1, i - (col - 1));
+                if (c != ']') return "";
+                std::string out = text.substr(start + 1, i - start - 1);
+                const size_t f = out.find_first_not_of(" \t");
+                if (f == std::string::npos) return "";
+                out = out.substr(f);
                 while (!out.empty() && std::isspace(static_cast<unsigned char>(out.back()))) out.pop_back();
+                if (open) *open = start;
+                if (close) *close = i;
                 return out;
             }
             --depth;
@@ -56,26 +73,98 @@ std::string indexText(const std::string& text, size_t col) {
     return "";
 }
 
-// `a[i] = v;` on a line of its own -> `if (i < 6) { a[i] = v; }`. Declarations stay unwrapped:
-// the guard's braces would hide the name from the code after it.
-void addGuardFix(const FileSpan& at, const std::string& line, const std::string& index, bool needsLower,
-                 uint64_t size) {
-    const size_t first = line.find_first_not_of(" \t");
-    if (first == std::string::npos || index.empty()) return;
-    std::string body = line.substr(first);
-    while (!body.empty() && std::isspace(static_cast<unsigned char>(body.back()))) body.pop_back();
-    if (body.size() < 2 || body.back() != ';' || body.find_first_of("{}") != std::string::npos) return;
-    if (body.find("//") != std::string::npos) return;
-    for (const char* kw : {"let ", "const ", "var ", "return", "static "})
-        if (body.rfind(kw, 0) == 0) return;
+// The statement that starts at the access (0-based `from`), when it is the start of a statement
+// (`a[i] = v;` alone on a line or right after `{` / `;`). Returns its end, one past the `;`, or npos.
+size_t statementEnd(const std::string& line, size_t from) {
+    size_t before = from;
+    while (before > 0 && (line[before - 1] == ' ' || line[before - 1] == '\t')) --before;
+    if (before > 0 && line[before - 1] != '{' && line[before - 1] != ';') return std::string::npos;
+    int depth = 0;
+    for (size_t i = from; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') { if (depth == 0) return std::string::npos; --depth; }
+        else if (c == '"' || c == '\'' || c == '`') return std::string::npos;
+        else if (c == '/' && i + 1 < line.size() && line[i + 1] == '/') return std::string::npos;
+        else if (c == ';' && depth == 0) return i + 1;
+    }
+    return std::string::npos;
+}
 
+// The test that keeps `index` inside an array of `size`, e.g. `i < 6` or `(o + 1) >= 0 && (o + 1) < 6`.
+std::string boundsTest(const std::string& index, bool needsLower, uint64_t size) {
     const bool simple = std::all_of(index.begin(), index.end(), [](char c) {
         return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.';
     });
     const std::string idx = simple ? index : "(" + index + ")";
-    const std::string test = (needsLower ? idx + " >= 0 && " : std::string()) + idx + " < " + std::to_string(size);
-    FixSuggestions::Fix fix{at.start.line, first, first + body.size(), "if (" + test + ") { " + body + " }",
-                            body, "Only run this when " + test};
+    return (needsLower ? idx + " >= 0 && " : std::string()) + idx + " < " + std::to_string(size);
+}
+
+// `a[i] = v;` -> an `if` around it. A statement alone on its line becomes
+//     if (i < 6) {
+//         a[i] = v;
+//     }
+// and one sharing a line (`{ a[i] = v; }`) stays on that line. Only for a statement that begins with
+// the access, so declarations (`let x = a[i];`) are never wrapped: the braces would hide the name.
+void addGuardFix(const FileSpan& at, const std::string& line, const std::string& index, bool needsLower,
+                 uint64_t size) {
+    if (index.empty() || at.start.col == 0 || at.start.col > line.size()) return;
+    const size_t from = at.start.col - 1;
+    const size_t end = statementEnd(line, from);
+    if (end == std::string::npos) return;
+    const std::string body = line.substr(from, end - from);
+    const std::string test = boundsTest(index, needsLower, size);
+
+    const size_t first = line.find_first_not_of(" \t");
+    const bool ownLine = first == from && line.find_first_not_of(" \t", end) == std::string::npos;
+    FixSuggestions::Fix fix;
+    if (ownLine) {
+        const std::string indent = line.substr(0, from);
+        const std::string step = indent.find('\t') != std::string::npos ? "\t" : "    ";
+        fix = {at.start.line, 0, line.size(), indent + "if (" + test + ") {\n" + indent + step + body + "\n" + indent + "}",
+               line, "Only run this when " + test};
+        fix.anchorLine = at.start.line;
+        fix.anchorCol = at.start.col;
+    } else {
+        fix = {at.start.line, from, end, "if (" + test + ") { " + body + " }", body, "Only run this when " + test};
+    }
+    fix.automatic = false;
+    FixSuggestions::add(at.start.filePath, fix);
+}
+
+// A read such as `let e = a[i];` -> `let e = (i < 6 ? a[i] : 0);`, for number arrays.
+void addReadFix(const FileSpan& at, const std::string& line, const std::string& index, bool needsLower,
+                uint64_t size, bool isFloat) {
+    if (index.empty() || at.start.col == 0 || at.start.col > line.size()) return;
+    const size_t from = at.start.col - 1;
+    size_t open = line.find('[', from), close = std::string::npos;
+    if (open == std::string::npos) return;
+    if (indexText(line, open + 2, &open, &close) != index || close == std::string::npos) return;
+    const std::string access = line.substr(from, close + 1 - from);
+    const std::string test = boundsTest(index, needsLower, size);
+    FixSuggestions::Fix fix{at.start.line, from, close + 1,
+                            "(" + test + " ? " + access + " : " + (isFloat ? "0.0" : "0") + ")", access,
+                            "Read " + std::string(isFloat ? "0.0" : "0") + " when the index is outside the array"};
+    fix.automatic = false;
+    FixSuggestions::add(at.start.filePath, fix);
+}
+
+// Power-of-two array (emulator memory, ring buffers): `a[x]` -> `a[(x) & (size - 1)]`, wrapping like a mirror.
+void addWrapFix(const FileSpan& at, const std::string& line, uint64_t size) {
+    if (size < 2 || (size & (size - 1)) != 0 || at.start.col == 0 || at.start.col > line.size()) return;
+    size_t open = line.find('[', at.start.col - 1);
+    if (open == std::string::npos) return;
+    const std::string text = indexText(line, open + 2, &open);
+    if (text.empty()) return;
+    const size_t from = line.find(text, open + 1);
+    if (from == std::string::npos) return;
+    const std::string mask = std::to_string(size - 1);
+    const bool simple = std::all_of(text.begin(), text.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.';
+    });
+    FixSuggestions::Fix fix{at.start.line, from, from + text.size(),
+                            (simple ? text : "(" + text + ")") + " & " + mask, text,
+                            "Wrap the index into the array (& " + mask + ")"};
     fix.anchorLine = at.start.line;
     fix.anchorCol = at.start.col;
     fix.automatic = false;
@@ -104,6 +193,15 @@ void addLimitFix(const FileSpan& at, const SafeRanges::Entry& counter, uint64_t 
 // --safety-check on `container[index]` where the container is a fixed-size array of `size` elements.
 void IndexAccess::checkBounds(uint64_t size) {
     const FileSpan at = getSpan();
+    // Writes and statements get an `if` around them; reads of numbers get `cond ? a[i] : 0`.
+    auto addFixes = [&](const FileSpan& at, const std::string& line, const std::string& text, bool needsLower,
+                        uint64_t size) {
+        const size_t before = statementEnd(line, at.start.col ? at.start.col - 1 : 0);
+        if (assignmentValue || before != std::string::npos) addGuardFix(at, line, text, needsLower, size);
+        else if (auto t = getType(); t && (t->isInteger() || t->isFloat()))
+            addReadFix(at, line, text, needsLower, size, t->isFloat());
+        addWrapFix(at, line, size);
+    };
     const bool strict = SafeRegions::contains(at);
     const std::string sizeText = std::to_string(size);
     const int64_t last = static_cast<int64_t>(size) - 1;
@@ -123,6 +221,10 @@ void IndexAccess::checkBounds(uint64_t size) {
     const std::string line = sourceLine(at.start.filePath, at.start.line);
     const FileSpan isp = index->getSpan();
     std::string text = (isp.hasPosition() && isp.start.line == at.start.line) ? indexText(line, isp.start.col) : "";
+    if (text.empty() && at.start.col > 0 && at.start.col <= line.size()) {   // no usable index span: first `[` after the access
+        const size_t open = line.find('[', at.start.col - 1);
+        if (open != std::string::npos) text = indexText(line, open + 2);
+    }
     const std::string key = text.empty() ? index->toString() : text;
     const std::string shown = text.empty() ? "this index" : "`" + text + "`";
 
@@ -139,7 +241,7 @@ void IndexAccess::checkBounds(uint64_t size) {
                 help += "; the loop's limit lets it go further";
             }
         }
-        addGuardFix(at, line, text, r.lo < 0, size);
+        addFixes(at, line, text, r.lo < 0, size);
         console.reportSafety(strict,
             "Index " + shown + " can be " + reach + ", but the array has " + sizeText + " elements",
             help, at);
@@ -151,12 +253,65 @@ void IndexAccess::checkBounds(uint64_t size) {
     const bool limited = bin && (bin->getOperator().getType() == TokenTypes::Modulo ||
                                  bin->getOperator().getType() == TokenTypes::BitwiseAnd);   // `i % n`, `i & mask`
     if (limited || !SafeRegions::boundsGuesses()) return;
+
+    // One unknown variable used linearly (`GIO[8 + 2 * b]`): group every such use of it in this block
+    // and report once, with the range of `b` that keeps them all inside (flushBoundsGroups).
+    if (!strict && SafeRanges::currentBlock() != 0) {
+        std::vector<std::string> unknown;
+        SafeRanges::unknownVars(index, unknown);
+        int64_t a = 0, c = 0;
+        if (unknown.size() == 1 && unknown[0] != "?" && SafeRanges::linearIn(index, unknown[0], a, c)) {
+            std::string array;
+            if (at.start.col > 0 && at.start.col <= line.size()) {
+                const size_t open = line.find('[', at.start.col - 1);
+                if (open != std::string::npos) array = line.substr(at.start.col - 1, open - (at.start.col - 1));
+            }
+            SafeRanges::noteUse(at.start.filePath, unknown[0], at, array, a, c, last);
+            return;
+        }
+    }
     if (!SafeRanges::firstReport(at.start.filePath, key, size)) return;
-    addGuardFix(at, line, text, true, size);
+    addFixes(at, line, text, true, size);
     console.reportSafety(strict,
         "Index " + shown + " might be out of bounds: the array has " + sizeText + " elements",
-        "Check that it is below " + sizeText + " before using it, or index with a counted loop "
-        "(`for (let i = 0; i < " + sizeText + "; i++)`) so the check can prove it", at);
+        "Nothing bounds it here. Check it first: `if (" + (text.empty() ? std::string("i") : text) + " >= " + sizeText +
+        ") { return; }`, or wrap the use in an `if`", at);
+}
+
+// Reports the grouped uses of a block that is ending: one warning per variable, at its first use, with a
+// fix that returns early unless the variable is in the range every use needs.
+void flushBoundsGroups(size_t block) {
+    for (const auto& g : SafeRanges::takeGroups(block)) {
+        const FileSpan& at = g.first;
+        std::string arrays;
+        for (const auto& name : g.arrays) arrays += (arrays.empty() ? "" : ", ") + name;
+        if (arrays.empty()) arrays = "the array";
+        const std::string uses = g.uses == 1 ? "1 index into " + arrays
+                                             : std::to_string(g.uses) + " indexes into " + arrays;
+        if (g.lo > g.hi) {
+            console.reportSafety(false,
+                "No value of `" + g.name + "` keeps all " + uses + " in bounds",
+                "Check the offsets: the uses need different ranges of `" + g.name + "`", at);
+            continue;
+        }
+        const std::string want = std::to_string(g.lo) + " to " + std::to_string(g.hi);
+        const std::string cond = g.name + " < " + std::to_string(g.lo) + " || " + g.name + " > " + std::to_string(g.hi);
+        const std::string guard = "if (" + cond + ") { return; }";
+
+        const std::string line = sourceLine(at.start.filePath, at.start.line);
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos) {
+            FixSuggestions::Fix fix{at.start.line, 0, 0, line.substr(0, first) + guard + "\n", "",
+                                    "Return early unless " + g.name + " is " + want};
+            fix.anchorLine = at.start.line;
+            fix.anchorCol = at.start.col;
+            fix.automatic = false;
+            FixSuggestions::add(at.start.filePath, fix);
+        }
+        console.reportSafety(false,
+            "`" + g.name + "` is not bounded here, and " + uses + " need it to be " + want,
+            "Bound it once before the first use: `" + guard + "`", at);
+    }
 }
 
 IndexAccess::IndexAccess(std::shared_ptr<Statement> expr, std::shared_ptr<Statement> index) 

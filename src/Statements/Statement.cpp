@@ -8,6 +8,10 @@
 
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
+
+namespace Omniscript { void flushBoundsGroups(size_t block); }   // IndexAccessStatment.cpp
 
 #include <omniscript/Expressions/BlockExpression.h>
 
@@ -47,6 +51,19 @@ std::vector<std::shared_ptr<Expression>> BlockStatement::expressAsVector(SymbolT
     recursiveInternalUpdate();
     
     std::vector<std::shared_ptr<Expression>> results = {};
+
+    // --safety-check: `if (i >= n) { return; }` bounds `i` for the rest of this block (SafeRanges.h).
+    const bool lint = SafeRegions::checkEverything();
+    SafeRanges::BlockFacts blockFacts(lint);
+    auto exitsEarly = [](const std::shared_ptr<Statement>& s) {
+        auto ifs = std::dynamic_pointer_cast<IfStatement>(s);
+        if (!ifs || ifs->conditions.size() != 1 || ifs->elseBody || ifs->bodies.size() != 1 || !ifs->bodies[0]) return false;
+        const auto& body = ifs->bodies[0]->statements;
+        if (body.empty() || !body.back()) return false;
+        return std::dynamic_pointer_cast<ReturnStatement>(body.back()) != nullptr ||
+               std::dynamic_pointer_cast<BreakStatement>(body.back()) != nullptr ||
+               std::dynamic_pointer_cast<ContinueStatement>(body.back()) != nullptr;
+    };
     
     // // Generate code for each statement in order
     for (size_t idx = 0; idx < statements.size(); ++idx) {
@@ -83,6 +100,8 @@ std::vector<std::shared_ptr<Expression>> BlockStatement::expressAsVector(SymbolT
             continue;
         }
         results.push_back(expr);
+        if (lint && exitsEarly(stmt))
+            SafeRanges::assumeFalse(std::dynamic_pointer_cast<IfStatement>(stmt)->conditions[0]);
         
         // // If the current block already has a terminator, stop generating
         // if (generator.currentBlockHasTerminator()) {
@@ -90,6 +109,8 @@ std::vector<std::shared_ptr<Expression>> BlockStatement::expressAsVector(SymbolT
         // }
     }
     
+    if (lint) flushBoundsGroups(SafeRanges::currentBlock());   // grouped bounds warnings for this block
+
     // // Pop the scope we created for this block
     // generator.popScope();
     
