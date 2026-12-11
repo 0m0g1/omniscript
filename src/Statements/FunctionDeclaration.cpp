@@ -1,3 +1,5 @@
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -237,6 +239,20 @@ void FunctionDeclaration::registerInScope(SymbolTableType scope) {
     isRegistered = true;
 }
 
+// --safety-check: the function whose body is being checked, so a parameter that keeps array indexes in bounds
+// can be settled against the callers (SafeRanges.h). Virtual, extern, abstract and `main` functions can be
+// called from places the check can't see, so they keep their in-function warnings.
+static SafeRanges::FunctionScope makeFunctionScope(const std::shared_ptr<FunctionExpression>& fe) {
+    std::vector<std::string> params;
+    for (const auto& parameter : fe->parameters) {
+        auto in = std::dynamic_pointer_cast<FunctionInputExpression>(parameter);
+        params.push_back(in ? in->getName() : std::string());
+    }
+    const bool visible = !fe->isVirtual && !fe->isOverride && !fe->isAbstract && !fe->isExtern &&
+                         !fe->isIntrinsic && fe->name != "main";
+    return SafeRanges::FunctionScope(SafeRegions::checkEverything(), fe->mangledName, fe->name, std::move(params), visible);
+}
+
 void FunctionDeclaration::compileBody(SymbolTableType scope) {
     if (bodyCompiled) {
         return;
@@ -263,6 +279,7 @@ void FunctionDeclaration::compileBody(SymbolTableType scope) {
                 }
                 if (mangledName == funcExpr->mangledName) {
                     body->isGlobal = false;
+                    auto safetyScope = makeFunctionScope(funcExpr);
                     std::vector<std::shared_ptr<Expression>> functionBody = body->expressAsVector(localScope);
                     funcExpr->body = functionBody;
                 }
@@ -288,6 +305,7 @@ void FunctionDeclaration::compileBody(SymbolTableType scope) {
             );
             return;
         }
+        auto safetyScope = makeFunctionScope(funcExpr);
         std::vector<std::shared_ptr<Expression>> functionBody = body->expressAsVector(localScope);
         funcExpr->body = functionBody;
     }

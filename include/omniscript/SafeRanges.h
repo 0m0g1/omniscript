@@ -70,8 +70,55 @@ struct Group {
     std::set<std::string> arrays;
 };
 
+// A group that bounds a parameter of the function being checked. Instead of a warning inside the function it's
+// kept as a precondition and settled at the end of the run against every call site (resolveCallerPreconditions).
+// A parameter that is only passed on to another function's bounded parameter becomes a (derived) precondition too.
+struct Precondition {
+    std::string func, display, param;   // mangled name, name to show, parameter
+    size_t index = 0;                   // position in the call's arguments
+    Group group;                        // the requirement (name, range, arrays, first use)
+    bool derived = false;               // only inherited from a function this one calls
+    std::string via;                    // ...which one
+};
+
+// What an argument is in terms of the calling function's own parameter: `p`, `p + 2`, `2 * p`.
+struct ParamForm {
+    bool ok = false;
+    std::string param;
+    size_t index = 0;                   // the parameter's position in the caller's signature
+    int64_t a = 0, c = 0;               // argument = a * param + c
+};
+
+// One call of a function: the range of each positional argument as the caller knows it.
+struct CallSite {
+    std::string func;
+    std::vector<Range> args;
+    std::vector<ParamForm> forms;
+    std::string inFunc, inDisplay;      // the function the call sits in ("" at top level)
+    bool inVisible = false;             // ...and all of its callers are visible
+    FileSpan at;
+};
+
+// A counter that starts at a known value and only goes up, with the (unknown) limit it counts to.
+struct Floor {
+    std::string name;
+    int64_t start = 0;
+    std::shared_ptr<Statement> limit;   // `i < limit` / `i <= limit`, when the condition has that shape
+    bool inclusive = false;
+};
+
 struct State {
     std::vector<Group> groups;
+    // The function whose body is being checked (set by FunctionScope), if its callers can all be seen.
+    std::string func, display;
+    std::vector<std::string> params;
+    bool callersVisible = false;
+    std::set<std::string> assigned;                 // parameters reassigned inside the body
+    std::vector<Precondition> preconditions;
+    std::vector<CallSite> calls;
+    std::set<std::string> escaped;                  // address taken: callable from places the check can't see
+    std::set<std::string> reassigned;               // "func\x1fparam": a parameter overwritten inside its function
+    std::vector<Floor> floors;   // counters of loops that start at a known value and only go up
     std::vector<size_t> blocks;      // open block ids, innermost last
     size_t nextBlock = 1;
     std::vector<Fact> facts;
@@ -233,6 +280,8 @@ inline bool mentions(const std::string& key, const std::string& name) {
 inline void reassign(const std::string& name) {
     for (auto& e : state().entries)
         if (e.name == name) e.range = {};
+    for (auto& f : state().floors)
+        if (f.name == name) f.name.clear();   // cleared in place: the loop frames remember positions
     // Cleared in place, not erased: the frames above remember positions in this vector.
     for (auto& f : state().facts)
         if (mentions(f.key, name)) f.key.clear();
@@ -347,16 +396,37 @@ inline bool linearIn(const std::shared_ptr<Statement>& index, const std::string&
     return a != 0 && v[2] - v[1] == a;
 }
 
+// `index` as a * name + c where c is only known to lie in cLo..cHi (the other variables have ranges, as in
+// `i - k * 4 + 3` with k in 1 to 8). Same evaluation at name = 0, 1, 2; both ends must move by the same step.
+inline bool linearRanged(const std::shared_ptr<Statement>& index, const std::string& name, int64_t& a,
+                         int64_t& cLo, int64_t& cHi) {
+    Range v[3];
+    for (int x = 0; x < 3; ++x) {
+        state().entries.push_back({name, exact(x), currentFrame(), {}});
+        v[x] = rangeOf(index);
+        state().entries.pop_back();
+        if (!detail::sane(v[x])) return false;
+    }
+    a = v[1].lo - v[0].lo;
+    if (a == 0) return false;
+    for (int x = 1; x < 3; ++x)
+        if (v[x].lo - v[0].lo != a * x || v[x].hi - v[0].hi != a * x) return false;
+    cLo = v[0].lo;
+    cHi = v[0].hi;
+    return true;
+}
+
 inline int64_t floorDiv(int64_t n, int64_t d) { int64_t q = n / d; return (n % d != 0 && ((n < 0) != (d < 0))) ? q - 1 : q; }
 inline int64_t ceilDiv(int64_t n, int64_t d)  { return -floorDiv(-n, d); }
 
-// Records `array[a * name + c]` (array of last index `last`) in the current block's group for `name`.
+// Records `array[a * name + c]` (c anywhere in cLo..cHi; array of last index `last`) in the current block's
+// group for `name`.
 inline void noteUse(const std::string& file, const std::string& name, const FileSpan& at, const std::string& array,
-                    int64_t a, int64_t c, int64_t last) {
-    // 0 <= a*v + c <= last
+                    int64_t a, int64_t cLo, int64_t cHi, int64_t last) {
+    // 0 <= a*v + c <= last for every c in cLo..cHi
     int64_t lo, hi;
-    if (a > 0) { lo = ceilDiv(-c, a);        hi = floorDiv(last - c, a); }
-    else       { lo = ceilDiv(c - last, -a); hi = floorDiv(c, -a); }
+    if (a > 0) { lo = ceilDiv(-cLo, a);        hi = floorDiv(last - cHi, a); }
+    else       { lo = ceilDiv(cHi - last, -a); hi = floorDiv(cLo, -a); }
     const size_t block = currentBlock();
     for (auto& g : state().groups) {
         if (g.block != block || g.file != file || g.name != name) continue;
@@ -373,6 +443,41 @@ inline void noteUse(const std::string& file, const std::string& name, const File
     state().groups.push_back(g);
 }
 
+// A counter that starts at a known value and only goes up never goes below it: a group's lower limit that the
+// start already satisfies is dropped, so only the upper limit is reported.
+inline void applyFloor(Group& g) {
+    auto& f = state().floors;
+    for (auto it = f.rbegin(); it != f.rend(); ++it) {
+        if (it->name != g.name) continue;
+        if (g.hasLo && g.lo <= it->start) g.hasLo = false;
+        return;
+    }
+}
+
+// `for (let i = 0; i < ab; ...)` with `EBITS[2 + i]` inside: `i` can't be bounded, but `ab` can. When only an
+// upper limit is left on the counter and the loop's limit is linear in one unknown variable, the requirement
+// moves to that variable (`ab` at most 94), which is what the caller or a guard can actually fix.
+inline bool hoistToLimit(const Group& g, Group& out) {
+    if (g.hasLo || !g.hasHi) return false;
+    auto& f = state().floors;
+    for (auto it = f.rbegin(); it != f.rend(); ++it) {
+        if (it->name != g.name) continue;
+        if (!it->limit) return false;
+        std::vector<std::string> unknown;
+        unknownVars(it->limit, unknown);
+        int64_t a = 0, c = 0;
+        if (unknown.size() != 1 || unknown[0] == "?" || !linearIn(it->limit, unknown[0], a, c)) return false;
+        const int64_t H = it->inclusive ? g.hi : g.hi + 1;   // i < limit, so limit may be one past the largest i
+        out = g;
+        out.name = unknown[0];
+        out.hasLo = out.hasHi = false;
+        if (a > 0) { out.hasHi = true; out.hi = floorDiv(H - c, a); }
+        else       { out.hasLo = true; out.lo = ceilDiv(c - H, -a); }
+        return true;
+    }
+    return false;
+}
+
 // Takes the groups of the block that is ending (reported by IndexAccess's flushBoundsGroups).
 inline std::vector<Group> takeGroups(size_t block) {
     std::vector<Group> out, keep;
@@ -380,6 +485,100 @@ inline std::vector<Group> takeGroups(size_t block) {
     state().groups.swap(keep);
     return out;
 }
+
+// Prints a group as the in-function warning (IndexAccessStatment.cpp).
+void reportBoundsGroup(const Group& g);
+// Settles every precondition against the recorded call sites; run once after the check, before the report.
+void resolveCallerPreconditions();
+
+// `name = ...` on a parameter: its value no longer comes from the caller.
+inline void noteAssigned(const std::string& name) {
+    if (!state().func.empty()) state().assigned.insert(name);
+}
+
+// A function used as a value (`&f`, a callback): anything can call it, so callers can't settle its bounds.
+inline void noteEscape(const std::string& mangledName) {
+    if (!mangledName.empty()) state().escaped.insert(mangledName);
+}
+
+// Called as a group is reported. True when the group bounds a parameter of a function whose callers are
+// all visible: it becomes a precondition and the warning is left to the end.
+inline bool deferToCallers(const Group& g) {
+    auto& s = state();
+    if (s.func.empty() || !s.callersVisible || (g.hasLo && g.hasHi && g.lo > g.hi)) return false;
+    for (size_t i = 0; i < s.params.size(); ++i) {
+        if (s.params[i] != g.name) continue;
+        Precondition p;
+        p.func = s.func; p.display = s.display; p.param = g.name; p.index = i; p.group = g;
+        s.preconditions.push_back(std::move(p));
+        return true;
+    }
+    return false;
+}
+
+// Records the arguments of a call to `func` (positional ones only: named arguments make the order unknown).
+inline void noteCall(const std::string& func, const std::vector<std::shared_ptr<Statement>>& args, bool positional,
+                     const FileSpan& at) {
+    if (func.empty()) return;
+    for (const auto& c : state().calls)
+        if (c.func == func && c.at.start.line == at.start.line && c.at.start.col == at.start.col &&
+            c.at.start.filePath == at.start.filePath) return;   // the same call expressed twice
+    auto& s = state();
+    CallSite c;
+    c.func = func;
+    c.at = at;
+    c.inFunc = s.func; c.inDisplay = s.display; c.inVisible = s.callersVisible;
+    for (const auto& a : args) {
+        c.args.push_back(positional ? rangeOf(a) : Range{});
+        ParamForm f;
+        if (positional && c.inVisible && !c.args.back().known) {
+            std::vector<std::string> unknown;
+            unknownVars(a, unknown);
+            int64_t k = 0, off = 0;
+            if (unknown.size() == 1 && unknown[0] != "?" && linearIn(a, unknown[0], k, off)) {
+                for (size_t i = 0; i < s.params.size(); ++i)
+                    if (s.params[i] == unknown[0]) { f.ok = true; f.param = unknown[0]; f.index = i; f.a = k; f.c = off; break; }
+            }
+        }
+        c.forms.push_back(f);
+    }
+    s.calls.push_back(std::move(c));
+}
+
+// Holds the function whose body is being checked. Parameters that stay unbounded are kept as preconditions
+// while it is open; on close, those whose parameter was reassigned in the body go back to being warnings.
+class FunctionScope {
+public:
+    FunctionScope(bool on, const std::string& func, const std::string& display, std::vector<std::string> params,
+                  bool callersVisible) : on_(on) {
+        if (!on_) return;
+        auto& s = state();
+        prev_ = {s.func, s.display, s.params, s.callersVisible, s.assigned};
+        mark_ = s.preconditions.size();
+        s.func = func; s.display = display; s.params = std::move(params);
+        s.callersVisible = callersVisible;
+        s.assigned.clear();
+    }
+    ~FunctionScope() {
+        if (!on_) return;
+        auto& s = state();
+        for (const auto& name : s.assigned) s.reassigned.insert(s.func + "\x1f" + name);
+        std::vector<Precondition> kept;
+        for (size_t i = mark_; i < s.preconditions.size(); ++i) {
+            if (s.assigned.count(s.preconditions[i].param)) reportBoundsGroup(s.preconditions[i].group);
+            else kept.push_back(s.preconditions[i]);
+        }
+        s.preconditions.resize(mark_);
+        for (auto& p : kept) s.preconditions.push_back(std::move(p));
+        std::tie(s.func, s.display, s.params, s.callersVisible, s.assigned) = prev_;
+    }
+    FunctionScope(const FunctionScope&) = delete;
+    FunctionScope& operator=(const FunctionScope&) = delete;
+private:
+    bool on_ = false;
+    size_t mark_ = 0;
+    std::tuple<std::string, std::string, std::vector<std::string>, bool, std::set<std::string>> prev_;
+};
 
 // After `if (cond) { ...; return; }` with no else, the rest of the block runs only when cond was false.
 inline void assumeFalse(const std::shared_ptr<Statement>& cond) {
@@ -476,6 +675,41 @@ inline bool countedLoop(const std::shared_ptr<Statement>& init, const std::share
     return false;
 }
 
+// A loop whose limit is unknown but that starts at a known value and only counts up (`for (let i = 32; i < lim; i = i + 4)`):
+// the counter is never below its start.
+inline bool risingFrom(const std::shared_ptr<Statement>& init, const std::shared_ptr<Statement>& incr,
+                       std::string& name, int64_t& start) {   // (the limit is read separately by limitOf)
+    auto decl = std::dynamic_pointer_cast<AssignVariable>(init);
+    if (!decl) return false;
+    name = decl->getName();
+    const Range r = rangeOf(decl->getValue());
+    if (!detail::sane(r)) return false;
+    int direction = 0;
+    auto stepOf = [&](const std::shared_ptr<Statement>& v) {
+        if (auto un = std::dynamic_pointer_cast<ASTUnaryExpression>(v)) {
+            auto g = std::dynamic_pointer_cast<GetVariable>(un->getOperand());
+            if (g && g->getName() == name && un->getOperator().getType() == TokenTypes::Increment) direction = 1;
+            return;
+        }
+        auto b = std::dynamic_pointer_cast<ASTBinaryExpression>(v);
+        if (!b) return;
+        auto g = std::dynamic_pointer_cast<GetVariable>(b->getLeft());
+        int64_t c = 0;
+        if (!g || g->getName() != name || !safeConstant(b->getRight(), c) || c == 0) return;
+        if (b->getOperator().getType() == TokenTypes::Plus && c > 0) direction = 1;
+        if (b->getOperator().getType() == TokenTypes::Minus && c < 0) direction = 1;
+    };
+    if (auto step = std::dynamic_pointer_cast<AssignVariable>(incr)) {
+        if (step->getName() != name) return false;
+        stepOf(step->getValue());
+    } else {
+        stepOf(incr);
+    }
+    if (direction <= 0) return false;
+    start = r.lo;
+    return true;
+}
+
 // Opens a frame for the loop's body; the counter (when the loop is counted) lives in it.
 // Closes on destruction, dropping everything recorded inside.
 class LoopFrame {
@@ -485,17 +719,36 @@ public:
         if (!on_) return;
         auto& s = state();
         mark_ = s.entries.size();
+        floorMark_ = s.floors.size();
         s.frames.push_back(s.nextFrame++);
         std::string name;
         Range range;
         Limit limit;
-        if (countedLoop(init, cond, incr, name, range, limit))
+        if (countedLoop(init, cond, incr, name, range, limit)) {
             s.entries.push_back({name, range, s.frames.back(), limit});
+        } else {
+            int64_t start = 0;
+            if (risingFrom(init, incr, name, start)) {
+                Floor f;
+                f.name = name;
+                f.start = start;
+                if (auto c = std::dynamic_pointer_cast<ASTBinaryExpression>(cond)) {
+                    auto g = std::dynamic_pointer_cast<GetVariable>(c->getLeft());
+                    const auto op = c->getOperator().getType();
+                    if (g && g->getName() == name && (op == TokenTypes::LessThan || op == TokenTypes::LessEqual)) {
+                        f.limit = c->getRight();
+                        f.inclusive = op == TokenTypes::LessEqual;
+                    }
+                }
+                s.floors.push_back(std::move(f));
+            }
+        }
     }
     ~LoopFrame() {
         if (!on_) return;
         auto& s = state();
         if (s.entries.size() > mark_) s.entries.resize(mark_);
+        if (s.floors.size() > floorMark_) s.floors.resize(floorMark_);
         if (!s.frames.empty()) s.frames.pop_back();
         if (s.frames.empty()) s.reported.clear();
     }
@@ -503,7 +756,7 @@ public:
     LoopFrame& operator=(const LoopFrame&) = delete;
 private:
     bool on_ = false;
-    size_t mark_ = 0;
+    size_t mark_ = 0, floorMark_ = 0;
 };
 
 // True the first time `index` into an array of `size` is reported in the current loop: the same

@@ -14,6 +14,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 #include <omniscript/Expressions/CastExpression.h>
 
 #include <omniscript/Core.h>
@@ -784,6 +785,14 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     if (!processArguments(parameters, localScope, scope, collectedArgs)) {
         return nullptr;
     }
+
+    // --safety-check: remember what each argument can be, so a parameter's bounds are settled at its callers.
+    if (SafeRegions::checkEverything()) {
+        bool positional = true;
+        for (const auto& a : args) if (std::dynamic_pointer_cast<ArgumentStatement>(a)) positional = false;
+        if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(called))
+            SafeRanges::noteCall(fe->mangledName, args, positional, this->getSpan());
+    }
     
     auto created = createCallExpression(evaluatedCallee, parameters, localScope, called, collectedArgs);
     if (!boundCtorName.empty()) {
@@ -995,6 +1004,14 @@ std::shared_ptr<Expression> Call::handleMemberAccessCall(
         return nullptr;
     }
     
+    // --safety-check: remember what each argument can be, so a parameter's bounds are settled at its callers.
+    if (SafeRegions::checkEverything()) {
+        bool positional = true;
+        for (const auto& a : args) if (std::dynamic_pointer_cast<ArgumentStatement>(a)) positional = false;
+        if (auto fe = std::dynamic_pointer_cast<FunctionExpression>(method))
+            SafeRanges::noteCall(fe->mangledName, args, positional, this->getSpan());
+    }
+
     // Step 4: constructors are registered under their mangled name (`A.constructor_i32`...), so the explicit
     // parent call `this.__base.constructor(x)` must call the resolved overload, not the bare `A.constructor`.
     std::string emittedName = methodName;

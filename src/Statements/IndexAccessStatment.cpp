@@ -1,4 +1,5 @@
 // IndexAccessStatment.cpp
+#include <map>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -259,14 +260,14 @@ void IndexAccess::checkBounds(uint64_t size) {
     if (!strict && SafeRanges::currentBlock() != 0) {
         std::vector<std::string> unknown;
         SafeRanges::unknownVars(index, unknown);
-        int64_t a = 0, c = 0;
-        if (unknown.size() == 1 && unknown[0] != "?" && SafeRanges::linearIn(index, unknown[0], a, c)) {
+        int64_t a = 0, cLo = 0, cHi = 0;
+        if (unknown.size() == 1 && unknown[0] != "?" && SafeRanges::linearRanged(index, unknown[0], a, cLo, cHi)) {
             std::string array;
             if (at.start.col > 0 && at.start.col <= line.size()) {
                 const size_t open = line.find('[', at.start.col - 1);
                 if (open != std::string::npos) array = line.substr(at.start.col - 1, open - (at.start.col - 1));
             }
-            SafeRanges::noteUse(at.start.filePath, unknown[0], at, array, a, c, last);
+            SafeRanges::noteUse(at.start.filePath, unknown[0], at, array, a, cLo, cHi, last);
             return;
         }
     }
@@ -281,38 +282,204 @@ void IndexAccess::checkBounds(uint64_t size) {
 // Reports the grouped uses of a block that is ending: one warning per variable, at its first use, with a
 // fix that returns early unless the variable is in the range every use needs.
 void flushBoundsGroups(size_t block) {
-    for (const auto& g : SafeRanges::takeGroups(block)) {
-        const FileSpan& at = g.first;
-        std::string arrays;
-        for (const auto& name : g.arrays) arrays += (arrays.empty() ? "" : ", ") + name;
-        if (arrays.empty()) arrays = "the array";
-        const std::string uses = g.uses == 1 ? "1 index into " + arrays
-                                             : std::to_string(g.uses) + " indexes into " + arrays;
-        if (g.lo > g.hi) {
-            console.reportSafety(false,
-                "No value of `" + g.name + "` keeps all " + uses + " in bounds",
-                "Check the offsets: the uses need different ranges of `" + g.name + "`", at);
-            continue;
-        }
-        const std::string want = std::to_string(g.lo) + " to " + std::to_string(g.hi);
-        const std::string cond = g.name + " < " + std::to_string(g.lo) + " || " + g.name + " > " + std::to_string(g.hi);
-        const std::string guard = "if (" + cond + ") { return; }";
-
-        const std::string line = sourceLine(at.start.filePath, at.start.line);
-        const size_t first = line.find_first_not_of(" \t");
-        if (first != std::string::npos) {
-            FixSuggestions::Fix fix{at.start.line, 0, 0, line.substr(0, first) + guard + "\n", "",
-                                    "Return early unless " + g.name + " is " + want};
-            fix.anchorLine = at.start.line;
-            fix.anchorCol = at.start.col;
-            fix.automatic = false;
-            FixSuggestions::add(at.start.filePath, fix);
-        }
-        console.reportSafety(false,
-            "`" + g.name + "` is not bounded here, and " + uses + " need it to be " + want,
-            "Bound it once before the first use: `" + guard + "`", at);
+    for (auto g : SafeRanges::takeGroups(block)) {
+        SafeRanges::applyFloor(g);   // `for (let i = 32; ...)` never goes below 32
+        if (SafeRanges::Group moved; SafeRanges::hoistToLimit(g, moved)) g = moved;   // `i < ab`: bound `ab` instead
+        // A parameter of a function that is only called from places the check can see: the callers decide.
+        if (SafeRanges::deferToCallers(g)) continue;
+        SafeRanges::reportBoundsGroup(g);
     }
 }
+
+namespace SafeRanges {
+
+namespace {
+
+std::string wantText(bool hasLo, int64_t lo, bool hasHi, int64_t hi) {
+    if (hasLo && hasHi) return std::to_string(lo) + " to " + std::to_string(hi);
+    if (hasHi) return "at most " + std::to_string(hi);
+    return "at least " + std::to_string(lo);
+}
+
+std::string guardText(const std::string& name, bool hasLo, int64_t lo, bool hasHi, int64_t hi) {
+    std::string cond;
+    if (hasLo) cond = name + " < " + std::to_string(lo);
+    if (hasHi) cond += (cond.empty() ? "" : " || ") + name + " > " + std::to_string(hi);
+    return "if (" + cond + ") { return; }";
+}
+
+std::string arraysText(const Group& g) {
+    std::string arrays;
+    for (const auto& name : g.arrays) arrays += (arrays.empty() ? "" : ", ") + name;
+    return arrays.empty() ? "the array" : arrays;
+}
+
+void addGuardFixAt(const FileSpan& at, const std::string& guard, const std::string& why) {
+    const std::string line = sourceLine(at.start.filePath, at.start.line);
+    const size_t first = line.find_first_not_of(" \t");
+    if (first == std::string::npos) return;
+    FixSuggestions::Fix fix{at.start.line, 0, 0, line.substr(0, first) + guard + "\n", "", why};
+    fix.anchorLine = at.start.line;
+    fix.anchorCol = at.start.col;
+    fix.automatic = false;
+    FixSuggestions::add(at.start.filePath, fix);
+}
+
+} // namespace
+
+// The in-function warning for one group, with a fix that returns early unless the variable is in range.
+void reportBoundsGroup(const Group& g) {
+    const FileSpan& at = g.first;
+    const std::string arrays = arraysText(g);
+    const std::string uses = g.uses == 1 ? "1 index into " + arrays
+                                         : std::to_string(g.uses) + " indexes into " + arrays;
+    if (g.hasLo && g.hasHi && g.lo > g.hi) {
+        console.reportSafety(false,
+            "No value of `" + g.name + "` keeps all " + uses + " in bounds",
+            "Check the offsets: the uses need different ranges of `" + g.name + "`", at);
+        return;
+    }
+    if (!g.hasLo && !g.hasHi) return;
+    const std::string want = wantText(g.hasLo, g.lo, g.hasHi, g.hi);
+    const std::string guard = guardText(g.name, g.hasLo, g.lo, g.hasHi, g.hi);
+    addGuardFixAt(at, guard, "Return early unless " + g.name + " is " + want);
+    console.reportSafety(false,
+        "`" + g.name + "` is not bounded here, and " + uses + " need it to be " + want,
+        "Bound it once before the first use: `" + guard + "`", at);
+}
+
+// A parameter that is only handed on to a function that needs it bounded, when nobody can vouch for it.
+static void reportDerived(const Precondition& p) {
+    const Group& g = p.group;
+    const std::string want = wantText(g.hasLo, g.lo, g.hasHi, g.hi);
+    const std::string guard = guardText(g.name, g.hasLo, g.lo, g.hasHi, g.hi);
+    addGuardFixAt(g.first, guard, "Return early unless " + g.name + " is " + want);
+    console.reportSafety(false,
+        "`" + g.name + "` is not bounded here, and `" + p.via + "` needs it to be " + want + " to stay inside " + arraysText(g),
+        "Bound it before the call: `" + guard + "`", g.first);
+}
+
+// Settles every precondition (kept by deferToCallers) against the recorded calls.
+//   1. A call whose argument is only a parameter of its own function (`this.ioHalf(o + 2)` inside `ioAddr(o)`) hands
+//      the requirement up: that function now needs `o` in the range that keeps the argument in range. This repeats
+//      until nothing changes.
+//   2. A requirement that no call can vouch for (no call seen, address taken) is reported where it arises.
+//   3. Otherwise each call that is out of range, or not known to be in range, gets the warning.
+void resolveCallerPreconditions() {
+    auto& s = state();
+    using Key = std::pair<std::string, std::string>;
+    std::map<Key, Precondition> pre;
+    std::vector<Key> order;
+
+    // Merges a requirement into the one already held for the same parameter. True when it tightened.
+    auto merge = [&](const Precondition& p, bool addUses) {
+        const Key k{p.func, p.param};
+        auto it = pre.find(k);
+        if (it == pre.end()) { pre.emplace(k, p); order.push_back(k); return true; }
+        Group& e = it->second.group;
+        const Group& g = p.group;
+        bool changed = false;
+        if (g.hasLo && (!e.hasLo || g.lo > e.lo)) { e.hasLo = true; e.lo = g.lo; changed = true; }
+        if (g.hasHi && (!e.hasHi || g.hi < e.hi)) { e.hasHi = true; e.hi = g.hi; changed = true; }
+        if (addUses) e.uses += g.uses;
+        e.arrays.insert(g.arrays.begin(), g.arrays.end());
+        if (!p.derived) it->second.derived = false;
+        return changed;
+    };
+    for (const auto& p : s.preconditions) merge(p, true);
+
+    auto eligible = [&](const std::string& func, const std::string& param) {
+        return !func.empty() && !s.escaped.count(func) && !s.reassigned.count(func + "\x1f" + param);
+    };
+    auto proves = [](const Range& r, const Group& g) {
+        return r.known && (!g.hasLo || r.lo >= g.lo) && (!g.hasHi || r.hi <= g.hi);
+    };
+    auto sitesOf = [&](const std::string& func) {
+        std::vector<const CallSite*> out;
+        for (const auto& c : s.calls) if (c.func == func) out.push_back(&c);
+        return out;
+    };
+    auto argRange = [](const CallSite& c, size_t i) { return i < c.args.size() ? c.args[i] : Range{}; };
+    auto formOf = [](const CallSite& c, size_t i) { return i < c.forms.size() ? c.forms[i] : ParamForm{}; };
+
+    // 1. Pass requirements up.
+    bool changed = true;
+    int rounds = 0;
+    while (changed && rounds++ < 64) {
+        changed = false;
+        for (size_t i = 0; i < order.size(); ++i) {
+            const Precondition P = pre[order[i]];
+            if (s.escaped.count(P.func)) continue;
+            for (const CallSite* c : sitesOf(P.func)) {
+                if (proves(argRange(*c, P.index), P.group)) continue;
+                const ParamForm f = formOf(*c, P.index);
+                if (!f.ok || !c->inVisible || !eligible(c->inFunc, f.param)) continue;
+                // a * v + cc must stay inside P's range
+                Precondition D;
+                D.func = c->inFunc; D.display = c->inDisplay; D.param = f.param; D.index = f.index;
+                D.derived = true; D.via = P.display;
+                Group& g = D.group;
+                g.name = f.param; g.first = c->at; g.file = c->at.start.filePath; g.uses = P.group.uses;
+                g.arrays = P.group.arrays;
+                if (f.a > 0) {
+                    if (P.group.hasLo) { g.hasLo = true; g.lo = ceilDiv(P.group.lo - f.c, f.a); }
+                    if (P.group.hasHi) { g.hasHi = true; g.hi = floorDiv(P.group.hi - f.c, f.a); }
+                } else {
+                    if (P.group.hasHi) { g.hasLo = true; g.lo = ceilDiv(f.c - P.group.hi, -f.a); }
+                    if (P.group.hasLo) { g.hasHi = true; g.hi = floorDiv(f.c - P.group.lo, -f.a); }
+                }
+                if (merge(D, false)) changed = true;
+            }
+        }
+    }
+    if (changed) {   // not settling (recursion that keeps tightening): stop trusting the callers
+        for (const auto& k : order) {
+            const Precondition& p = pre[k];
+            if (p.derived) reportDerived(p); else reportBoundsGroup(p.group);
+        }
+        s.preconditions.clear(); s.calls.clear(); s.escaped.clear(); s.reassigned.clear();
+        return;
+    }
+
+    // 2 and 3. Report.
+    for (const auto& k : order) {
+        const Precondition& p = pre[k];
+        const Group& g = p.group;
+        const auto sites = sitesOf(p.func);
+        if (sites.empty() || s.escaped.count(p.func)) {
+            if (p.derived) reportDerived(p); else reportBoundsGroup(g);
+            continue;
+        }
+        const std::string want = wantText(g.hasLo, g.lo, g.hasHi, g.hi);
+        const std::string guard = guardText(g.name, g.hasLo, g.lo, g.hasHi, g.hi);
+        const std::string arrays = arraysText(g);
+        for (const CallSite* c : sites) {
+            const Range r = argRange(*c, p.index);
+            if (proves(r, g)) continue;
+            const ParamForm f = formOf(*c, p.index);
+            if (f.ok && c->inVisible && eligible(c->inFunc, f.param)) continue;   // handed up to that function's callers
+            std::string message, help;
+            if (r.known) {
+                const std::string reach = r.lo == r.hi ? std::to_string(r.lo)
+                                                       : std::to_string(r.lo) + " to " + std::to_string(r.hi);
+                message = "This call can pass `" + p.param + "` = " + reach + " to `" + p.display + "`, which needs " +
+                          want + " to stay inside " + arrays;
+                help = "Keep the value within " + want + ", or bound `" + p.param + "` inside `" + p.display + "`: `" + guard + "`";
+            } else {
+                message = "`" + p.display + "` needs `" + p.param + "` to be " + want + " to stay inside " + arrays +
+                          ", and nothing bounds it at this call";
+                help = "Bound the value before the call, or inside `" + p.display + "`: `" + guard + "`";
+            }
+            console.reportSafety(false, message, help, c->at);
+        }
+    }
+    s.preconditions.clear();
+    s.calls.clear();
+    s.escaped.clear();
+    s.reassigned.clear();
+}
+
+} // namespace SafeRanges
 
 IndexAccess::IndexAccess(std::shared_ptr<Statement> expr, std::shared_ptr<Statement> index) 
     : index(index) {

@@ -1,6 +1,8 @@
 #include <omniscript/Application.h>
 #include <omniscript/Core.h>
 #include <omniscript/FixSuggestions.h>
+#include <omniscript/SafeRegions.h>
+#include <omniscript/SafeRanges.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -74,6 +76,7 @@ int Application::run() noexcept {
     }
 
     auto result = Engine::run(*config_);
+    if (SafeRegions::checkEverything()) SafeRanges::resolveCallerPreconditions();   // parameter bounds settled at their callers
     console.writeSafetyReport();
     if (FixSuggestions::enabled()) {
         const size_t fixed = FixSuggestions::applyAll();

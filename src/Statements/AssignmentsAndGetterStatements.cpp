@@ -284,6 +284,7 @@ std::shared_ptr<Expression> AddressOf::express(SymbolTableType scope) {
         
         referent = overloads[0];
         auto mangledName = std::dynamic_pointer_cast<FunctionExpression>(referent)->mangledName;
+        if (SafeRegions::checkEverything()) SafeRanges::noteEscape(mangledName);   // address taken
         DEBUG_LOG("Mangled name '" + mangledName + "'.");
 
         if (!type) {
@@ -394,6 +395,7 @@ std::shared_ptr<Expression> ReferenceTo::express(SymbolTableType scope) {
             auto funcRef = overloads[0];
             auto funcExpr = std::dynamic_pointer_cast<FunctionExpression>(funcRef);
             const std::string refName = (funcExpr && !funcExpr->mangledName.empty()) ? funcExpr->mangledName : name;
+            if (SafeRegions::checkEverything() && funcExpr) SafeRanges::noteEscape(funcExpr->mangledName);   // address taken
             DEBUG_LOG("Reference to function '" + name + "' resolved as '" + refName + "'.");
 
             setType(Type::createPointerType(funcRef->getType()));
@@ -470,6 +472,7 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
             expr = overloads[0];
             auto func = std::dynamic_pointer_cast<FunctionExpression>(expr);
             resolvedName = func->mangledName;
+            if (SafeRegions::checkEverything()) SafeRanges::noteEscape(func->mangledName);   // used as a value
         }
     }
 
@@ -720,6 +723,7 @@ std::shared_ptr<Expression> AssignVariable::express(SymbolTableType scope) {
     if (const auto* matchInfo = SafeRegions::findMatch(variable)) checkSafeMatch(*matchInfo, scope);
 
     // --safety-check: remember `let` values inside counted loops, forget reassigned ones (SafeRanges.h).
+    if (SafeRegions::checkEverything() && isReassign) SafeRanges::noteAssigned(variable);   // a parameter stops coming from the caller
     if (SafeRegions::checkEverything() && SafeRanges::active()) {
         if (isReassign) SafeRanges::reassign(variable);
         else SafeRanges::declare(variable, value);
