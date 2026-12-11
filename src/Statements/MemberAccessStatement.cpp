@@ -96,10 +96,10 @@ MemberAccess::MemberAccess(std::shared_ptr<Statement> obj, const std::string& me
     this->expr = obj;
     this->object = obj;
     this->memberName = member;
-    auto named = std::dynamic_pointer_cast<NamedStatement>(obj);
-    if (!named) {
-        console.reportError(Console::SEMANTIC_ERROR, "The object having members should be named", getSpan());
-    } else {
+    // The object may be any expression (`(a + b).x`, `f().x`, a chained operator rewrite like `("[" + a) + "]"`);
+    // express() evaluates it through `object`. `name` is only a convenience for plain named objects, and the
+    // constructor has no span yet, so it must not report an error here.
+    if (auto named = std::dynamic_pointer_cast<NamedStatement>(obj)) {
         this->name = named->getName();
     }
     setAssignmentValueTo(assignVal);

@@ -62,3 +62,5 @@ docs/examples/grep/fix
 docs/examples/gb/roms
 docs/examples/gb/data
 docs/examples/probes/results
+docs/examples/grep/osgrep.exe
+docs/examples/grep/main.manifest.res

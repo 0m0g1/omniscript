@@ -2,6 +2,12 @@
 
 Newest first. Extracted unchanged from the v0 syntax guide; probe ids (T01, C25b, ...) refer to `docs/examples/probes`.
 
+**Changed 2026-12-11**
+- `opt ?? fallback` now compiles for `T?` (it lowers to `.valueOr`); it used to fail with "The object having members should be named" and a cascade of follow-up errors. A non-optional left side is a type error. [test 2026-12-11]
+- Fixed: `MemberAccess` no longer reports "The object having members should be named" (with no file span) for an object that is an expression, such as the chained `"[" + a + "] [" + b + "]"`.
+- Fixed: `let s = Str.String("text")` picked `constructor(a: Arena*)` instead of `constructor(src: char*)` (every pointer is `ptr` in LLVM, so overloads of pointer parameters looked identical to codegen), leaving an empty string and a garbage arena. The call's bound constructor is now passed to codegen. [test 2026-12-11]
+- Changed: `"text" + number` (either order) is a compile error with a hint to use a template; it used to move the pointer and print nothing. Real `char*` variables keep pointer arithmetic.
+
 **Changed 2026-12-04, latest** (compiler patches 1-22, probe rounds 3-6)
 - Fixed and probe-confirmed: unsigned widening (BUG-001); C-style promotion of narrow integers (BUG-002); literals no longer truncated in comparisons (BUG-003); `char = -3` internal error (BUG-006); constrained-generic inference (BUG-008); `packed` generic instances (BUG-009); module function as a value (BUG-013); class constructor crash (BUG-015). Their workarounds are no longer needed.
 - Newly working: struct constructors apply field defaults; class literals; `constructor() = default;` and `const` class members parse.

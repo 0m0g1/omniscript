@@ -198,7 +198,20 @@ llvm::Value* IRGenerator::createStructInstance(
         // Prefer the overload whose parameter types equal the argument types (`Buf(int)` vs `Buf(Buf&)`);
         // otherwise the first one with the right arity.
         llvm::Function* arityMatch = nullptr;
+        // The call already bound one overload by its source types. Opaque pointers make `Arena*`, `char*` and `T&`
+        // parameters identical here, so the checks below would take the first of them; use the bound one.
+        if (!preferredCtorName_.empty()) {
+            const size_t at = preferredCtorName_.find(".constructor");
+            const std::string signature = at == std::string::npos ? preferredCtorName_ : preferredCtorName_.substr(at);
+            for (llvm::Function& f : lookupMod->functions()) {
+                if (f.arg_size() == args.size() + 1 && f.getName().starts_with(prefix) && f.getName().ends_with(signature)) {
+                    ctor = &f;
+                    break;
+                }
+            }
+        }
         for (llvm::Function& f : lookupMod->functions()) {
+            if (ctor) break;
             if (!f.getName().starts_with(prefix) || f.arg_size() != args.size() + 1) continue;
             if (!arityMatch) arityMatch = &f;
             bool exact = true;

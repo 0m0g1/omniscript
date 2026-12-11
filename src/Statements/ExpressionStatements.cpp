@@ -17,6 +17,7 @@
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Expressions/AccessExpressions.h>
 #include <omniscript/SafeConstant.h>
+#include <omniscript/Expressions/NullableExpressions.h>
 
 namespace Omniscript {
 
@@ -452,6 +453,49 @@ std::shared_ptr<Expression> ASTBinaryExpression::express(SymbolTableType scope) 
         };
         leftType  = freshType(leftOrig,  leftType);
         rightType = freshType(rightOrig, rightType);
+    }
+
+    // Null-coalescing `opt ?? fallback`: the payload of a `T?` when present, else the fallback. Same lowering as
+    // `opt.valueOr(fallback)` (the fallback is evaluated eagerly).
+    if (op.getType() == TokenTypes::NullCoalescing) {
+        auto nullable = std::dynamic_pointer_cast<NullableType>(leftType);
+        if (!nullable) {
+            console.reportError(Console::TYPE_ERROR,
+                "The left side of '?" "?' must be an optional (T?), not '" +
+                    (leftType ? leftType->toString() : std::string("<no type>")) + "'",
+                "To resolve this:\n1. Make the left side optional, e.g. `(text as int?) ?? 0`\n"
+                "2. Or drop the '?" "?' if the value can never be null",
+                spanOf(left));
+            return nullptr;
+        }
+        auto optExpr = leftOrig->express(scope);
+        auto fallbackExpr = rightOrig->express(scope);
+        if (!optExpr || !fallbackExpr) return nullptr;
+        auto orExpr = std::make_shared<NullableValueOrExpression>(optExpr, fallbackExpr, nullable->innerType);
+        orExpr->setSpan(getSpan());
+        this->type = nullable->innerType;
+        return orExpr;
+    }
+
+    // `"text" + 5` is pointer arithmetic (the address 5 bytes into the literal), never a join; it read past the end of
+    // the literal and printed nothing. Reject it where a number meets a string LITERAL and point at the template form.
+    // Real `char*` variables keep their pointer arithmetic.
+    if (op.getType() == TokenTypes::Plus) {
+        auto isNumber = [](const std::shared_ptr<Type>& t) {
+            return t && !t->isPointer() && !t->isChar(8) && (t->isInteger() || t->isFloat() || t->isBool());
+        };
+        const bool leftLit  = std::dynamic_pointer_cast<StringLiteral>(leftOrig)  != nullptr;
+        const bool rightLit = std::dynamic_pointer_cast<StringLiteral>(rightOrig) != nullptr;
+        if ((leftLit && isNumber(rightType)) || (rightLit && isNumber(leftType))) {
+            console.reportError(Console::TYPE_ERROR,
+                "Cannot add a number to a text literal: `\"text\" + number` moves the pointer, it does not join",
+                "To resolve this:\n"
+                "1. Use a template string: `n = ${value}`\n"
+                "2. Or build a String: Str.String(\"n = \") + Str.String(...) / s.appendInt(value)\n"
+                "3. For real pointer arithmetic, use a `char*` variable",
+                getSpan());
+            return nullptr;
+        }
     }
 
     // String concatenation with text on the left: `"Hello " + name` (or `char* + String`) becomes

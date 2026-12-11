@@ -1703,7 +1703,10 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
             return callResult;
         }
         DEBUG_LOG("Creating an object instance");
-        return createObjectInstance(call->calleeName, call->instanceName, args, call->isGlobal);
+        preferredCtorName_ = call->ctorMangledName;
+        llvm::Value* instance = createObjectInstance(call->calleeName, call->instanceName, args, call->isGlobal);
+        preferredCtorName_.clear();
+        return instance;
     }
 
     if (auto structExpr = std::dynamic_pointer_cast<StructExpression>(value)) {

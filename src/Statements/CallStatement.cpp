@@ -719,39 +719,53 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
     // constructor's parameters. Binding them to the struct's FIELDS only works when a constructor
     // happens to take the same types as the fields (`Res(n: char*)` over `name: char*`), and fails for
     // `Buf(n: int)` over `data: u8*`. With no matching constructor the field binding below still applies.
+    std::string boundCtorName;   // mangled name of the constructor the arguments were bound to (see CallExpression)
     if ((std::dynamic_pointer_cast<StructExpression>(called) || std::dynamic_pointer_cast<ClassExpression>(called)) && !args.empty()) {
         std::vector<std::shared_ptr<Expression>> ctorOverloads = scope->getOverloads(evaluatedCallee + ".constructor");
         if (ctorOverloads.empty() && callee != evaluatedCallee) ctorOverloads = scope->getOverloads(callee + ".constructor");
         if (!ctorOverloads.empty()) {
             auto evaluatedArgs = evaluateArguments(scope);
             if (evaluatedArgs.size() == args.size()) {
+                // Rank every candidate instead of taking the first one the arguments can be cast to. Per parameter:
+                // 0 = same type, 1 = both are char-like pointers (a string literal to `char*`), 2 = any other
+                // castable pair. `String(src: char*)` must beat `String(a: Arena*)` for `String("text")`; before,
+                // only a textually identical type counted as exact, so the first declared overload (Arena*) won.
                 std::shared_ptr<FunctionExpression> best;
-                bool bestIsExact = false;
+                int bestScore = -1;
+                auto isCharPtr = [](const std::shared_ptr<Type>& t) {
+                    auto pointee = (t && t->isPointer()) ? t->getPointeeType() : nullptr;
+                    return pointee && (pointee->isChar(8) || pointee->isString(8) ||
+                                       pointee->getKind() == Kind::UInt8 || pointee->getKind() == Kind::Int8);
+                };
                 for (const auto& o : ctorOverloads) {
                     auto fe = std::dynamic_pointer_cast<FunctionExpression>(o);
                     if (!fe) continue;
                     auto ps = fe->cloneParameters();
                     if (!ps.empty() && ps.front() && ps.front()->getName() == "this") ps.erase(ps.begin());
                     if (ps.size() != evaluatedArgs.size()) continue;
-                    bool ok = true, exact = true;
+                    bool ok = true;
+                    int score = 0;
                     for (size_t i = 0; i < ps.size(); ++i) {
                         auto at = evaluatedArgs[i] ? evaluatedArgs[i]->getType() : nullptr;
                         auto pt = ps[i] ? ps[i]->getType() : nullptr;
                         if (!at || !pt) { ok = false; break; }
-                        if (at->toString() != pt->toString()) {
-                            exact = false;
-                            if (!Type::isSameOrCastableTo(at, pt)) { ok = false; break; }
+                        if (at->toString() == pt->toString() ||
+                            canonicalTypeSpelling(at->toString()) == canonicalTypeSpelling(pt->toString())) {
+                            continue;                                    // exact: adds 0
                         }
+                        if (!Type::isSameOrCastableTo(at, pt)) { ok = false; break; }
+                        score += (isCharPtr(at) && isCharPtr(pt)) ? 1 : 2;
                     }
                     if (!ok) continue;
-                    if (!best || (exact && !bestIsExact)) { best = fe; bestIsExact = exact; }
-                    if (exact) break;
+                    if (!best || score < bestScore) { best = fe; bestScore = score; }
+                    if (score == 0) break;
                 }
                 if (best) {
                     DEBUG_LOG("[Call] Binding the arguments of '" + callee + "' to its constructor parameters.");
                     parameters = best->cloneParameters();
                     if (!parameters.empty() && parameters.front() && parameters.front()->getName() == "this")
                         parameters.erase(parameters.begin());
+                    boundCtorName = best->mangledName;
                 }
             }
         }
@@ -771,7 +785,11 @@ std::shared_ptr<Expression> Call::express(SymbolTableType scope) {
         return nullptr;
     }
     
-    return createCallExpression(evaluatedCallee, parameters, localScope, called, collectedArgs);
+    auto created = createCallExpression(evaluatedCallee, parameters, localScope, called, collectedArgs);
+    if (!boundCtorName.empty()) {
+        if (auto ce = std::dynamic_pointer_cast<CallExpression>(created)) ce->ctorMangledName = boundCtorName;
+    }
+    return created;
 }
 
 std::shared_ptr<Expression> Call::handleMemberAccessCall(

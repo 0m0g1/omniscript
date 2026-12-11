@@ -75,6 +75,11 @@ struct CallExpression : public Expression {
     std::string virtualClass;
     int virtualSlot = -1;
 
+    // Mangled name of the constructor overload the call was bound to (`Str.String.constructor(Str.String*,Char*)`).
+    // With opaque pointers `Arena*`, `char*` and `T&` are all `ptr`, so codegen cannot tell constructor overloads
+    // apart from the argument values; it uses this name instead. Empty when the call did not bind one.
+    std::string ctorMangledName;
+
     CallExpression(const std::string& calleeName, const std::vector<std::shared_ptr<Expression>>& args = {}, std::shared_ptr<Type> returnType = nullptr)
     : calleeName(calleeName), args(args) {
         type = returnType;
@@ -112,6 +117,7 @@ struct CallExpression : public Expression {
         );
         copy->virtualClass = virtualClass;
         copy->virtualSlot = virtualSlot;
+        copy->ctorMangledName = ctorMangledName;
         return copy;
     }
     std::string toString() const override {

@@ -433,6 +433,10 @@ public:
         llvm::Value* newValue
     );
 
+    // Set around createObjectInstance by the call codegen: the mangled name of the constructor the call was bound to.
+    // createStructInstance prefers it, because `ptr` parameters of different overloads look identical in LLVM.
+    std::string preferredCtorName_;
+
     void createStructType(const std::string& name, const std::vector<llvm::Type*>& fieldTypes);
     llvm::Value* createStructInstance(
         const std::string& structName,
