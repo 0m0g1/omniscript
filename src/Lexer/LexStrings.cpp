@@ -1,6 +1,6 @@
-#include <omniscript/Lexer.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/Console.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Core/Console.h>
 #include <cctype>
 
 namespace Omniscript {

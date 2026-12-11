@@ -4,8 +4,8 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <cctype>
 #include <omniscript/Types/Types.h>
-#include <omniscript/Symboltable.h>
-#include <omniscript/Core.h>
+#include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Core/Core.h>
 
 namespace Omniscript {
 

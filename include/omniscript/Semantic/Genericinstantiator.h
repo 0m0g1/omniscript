@@ -7,7 +7,7 @@
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Expressions/BlockExpression.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Types/DerivedTypes.h>
 

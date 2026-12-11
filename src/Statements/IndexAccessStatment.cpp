@@ -13,14 +13,14 @@
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/VariableAccessExpression.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Symboltable.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeConstant.h>
-#include <omniscript/SafeRanges.h>
-#include <omniscript/FixSuggestions.h>
+#include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeConstant.h>
+#include <omniscript/Safety/SafeRanges.h>
+#include <omniscript/Diagnostics/FixSuggestions.h>
 #include <cctype>
 #include <omniscript/Types/DerivedTypes.h>
 

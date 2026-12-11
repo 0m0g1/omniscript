@@ -14,7 +14,7 @@ msys_root = os.getenv("MSYS2_ROOT") or "C:/msys64/ucrt64"
 -- so the bin/<cfg> folder can be zipped and shipped as it is.
 release_files = { "LICENSE", "THIRD_PARTY.md", "README.md" }
 
--- Set to true to also ship docs/examples (can be large: tests, benchmarks, saved outputs).
+-- Set to true to also ship examples (can be large: tests, benchmarks, saved outputs).
 ship_examples = false
 
 -- Set to true to ship a smaller llvm-mingw: skips clangd, clang-tidy, clang-format, lldb*,
@@ -101,7 +101,7 @@ local function sync_llvm()
 end
 
 -- Copies shaderc_shared.dll (GLSL -> SPIR-V compiler used by Vulkan.os) from the installed
--- Vulkan SDK into dependencies/vk, but only if it is missing. The SDK installer sets the
+-- Vulkan SDK into dependencies/vk, but only if it is missing. The SDK tools/tools\installer sets the
 -- VULKAN_SDK env var (e.g. C:\VulkanSDK\1.4.xxx.x); override the lookup with it if needed.
 local function sync_vulkan()
     if os.host() ~= "windows" then return end
@@ -236,8 +236,8 @@ project "Osengine"
         local out_dir = "bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}"
         local docs_src = path.translate(_SCRIPT_DIR .. "/docs", "\\")
 
-        -- docs/ -> bin/<cfg>/docs (/MIR keeps it in step; examples skipped unless ship_examples)
-        local xd = ship_examples and "" or " /XD examples"
+        -- docs/ -> bin/<cfg>/docs (/MIR keeps it in step; docs/internal is not shipped)
+        local xd = " /XD internal"
         postbuildcommands {
             "powershell -NoProfile -Command \"if (Test-Path '" .. docs_src .. "') { robocopy '" .. docs_src .. "' '" .. out_dir .. "/docs' /MIR" .. xd .. " /NFL /NDL /NJH /NJS /NP; if ((Get-Variable LASTEXITCODE -ValueOnly) -ge 8) { exit 1 } else { exit 0 } } else { Write-Warning 'docs folder missing' }\""
         }

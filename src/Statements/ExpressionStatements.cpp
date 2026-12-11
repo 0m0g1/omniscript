@@ -1,25 +1,25 @@
 // src/Statements/ExpressionStatements.cpp
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/FixSuggestions.h>
-#include <omniscript/SafeRegions.h>
+#include <omniscript/Diagnostics/FixSuggestions.h>
+#include <omniscript/Safety/SafeRegions.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Expressions/VariableAccessExpression.h>
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Expressions/AccessExpressions.h>
-#include <omniscript/SafeConstant.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Safety/SafeConstant.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 #include <omniscript/Expressions/NullableExpressions.h>
 
 namespace Omniscript {

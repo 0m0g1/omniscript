@@ -3,7 +3,7 @@
 #include <vector>
 #include <string>
 #include <memory>
-#include <omniscript/Target_config.h>
+#include <omniscript/Target/Target_config.h>
 #include <omniscript/Types/TypeKind.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/DerivedTypes.h>

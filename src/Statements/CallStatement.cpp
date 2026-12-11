@@ -13,15 +13,15 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Types/DerivedTypes.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 #include <omniscript/Expressions/CastExpression.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/AccessExpressions.h>

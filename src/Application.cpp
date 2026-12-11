@@ -1,8 +1,8 @@
-#include <omniscript/Application.h>
-#include <omniscript/Core.h>
-#include <omniscript/FixSuggestions.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Core/Application.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Diagnostics/FixSuggestions.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,7 +50,7 @@ int Application::run() noexcept {
         return 1;
     }
 
-    // Keep stdout clean for scripts (grep | findstr, etc.): the banner is only shown with --verbose or in watch mode.
+    // Keep stdout clean for tools/tools\scripts (grep | findstr, etc.): the banner is only shown with --verbose or in watch mode.
     if (config_->diagnostics.verbose || config_->hotReload.enabled) {
         console.info("Starting Omniscript engine execution...");
     }

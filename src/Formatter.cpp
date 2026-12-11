@@ -1,6 +1,6 @@
 // src/Formatter.cpp
-#include <omniscript/Formatter.h>
-#include <omniscript/Parser.h>
+#include <omniscript/Tooling/Formatter.h>
+#include <omniscript/Frontend/Parser.h>
 
 #include <algorithm>
 #include <cctype>

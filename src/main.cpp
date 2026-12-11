@@ -1,5 +1,5 @@
-#include <omniscript/Application.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Application.h>
+#include <omniscript/Core/utils.h>
 #include <string>
 #include <vector>
 #ifdef _WIN32

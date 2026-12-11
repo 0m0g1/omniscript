@@ -1,4 +1,4 @@
-#include <omniscript/EngineConfigs.h>
+#include <omniscript/Driver/EngineConfigs.h>
 #include <fstream>
 
 namespace Omniscript {

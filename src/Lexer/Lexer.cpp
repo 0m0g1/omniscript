@@ -1,7 +1,7 @@
-#include <omniscript/Lexer.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/Console.h>
-#include <omniscript/Utils.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Core/Console.h>
+#include <omniscript/Core/utils.h>
 #include <stdexcept>
 #include <cctype>
 #include <algorithm>

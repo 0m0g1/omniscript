@@ -1,9 +1,9 @@
 // src\Backends\llvm\IRGenerator\IRGenFunctions.cpp
 // src/Backends/LLVM/IRGenFunctions.cpp
 #include <omniscript/Types/Types.h>
-#include <omniscript/utils.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/FunctionAttributes.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Semantic/FunctionAttributes.h>
 
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Backends/LLVM/LLVMExternalFunctionResolver.h>

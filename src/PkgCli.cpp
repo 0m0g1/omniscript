@@ -1,6 +1,6 @@
 // src/PkgCli.cpp
-#include <omniscript/PkgCli.h>
-#include <omniscript/PkgFetch.h>
+#include <omniscript/Modules/PkgCli.h>
+#include <omniscript/Modules/PkgFetch.h>
 #include <omniscript/Modules/PackageManifest.h>
 #include <omniscript/Modules/Lockfile.h>
 #include <omniscript/Modules/Sha256.h>

@@ -1,7 +1,7 @@
 #include <omniscript/Types/Casting.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/DerivedTypes.h>
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 
 namespace Omniscript {
 

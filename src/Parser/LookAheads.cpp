@@ -5,15 +5,15 @@
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Lexer.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/Parser.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Frontend/Parser.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/LibraryPaths.h>
+#include <omniscript/Target/LibraryPaths.h>
 
 #include <cstdio>
 #include <cstdlib>

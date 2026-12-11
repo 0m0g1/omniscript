@@ -231,7 +231,7 @@ function selectSelectedValue(n: Node*) => char* {
     return n.text;
 }
 
-// scripts/apps: choose option i (ignored when out of range). Does not raise EV_CHANGE; sets no `changed` flag.
+// tools/tools\scripts/apps: choose option i (ignored when out of range). Does not raise EV_CHANGE; sets no `changed` flag.
 function selectSetSelected(n: Node*, i: int) => void {
     let cnt: int = selectCount(n);
     if (i >= 0 && i < cnt) { n.selIndex = i; selectSync(n); n.valueDirty = true; }

@@ -1,0 +1,65 @@
+OMNISCRIPT MINI OS - HANDOFF CONTEXT (read with PLAN.txt and OMNISCRIPT_SYNTAX_GUIDE.md v14; the guide wins on syntax)
+Repo: C:\dev\omniscript\omniscript   Folder: examples\systems\mini_os\
+Run:  .\bin\Release-windows-x86_64\Osengine.exe --target uefi -O 2 --run examples\systems\mini_os\main.os [--debug]
+QEMU: stock OVMF (C:\Program Files\qemu\share\edk2-x86_64-code.fd), -serial stdio. Do NOT add usb-tablet.
+Debug: serial lines "mini_os:", "uefi:", "ps2m:", "ptr:".
+
+STATUS
+- M5 done: desktop, taskbar, windows (drag/focus/close), terminal, keyboard, mouse all work.
+- M6 compiles and the Files window opens (2026-12-03); listing/keys not yet confirmed: uefi.os FILES section (SimpleFileSystem via LoadedImage->DeviceHandle,
+  fallback = first SFS handle; uefiFileList/uefiFileEnter/uefiFileUp/uefiFileLoad -> U_FBUF/U_FLEN),
+  app_files.os list UI (UP/DOWN, ENTER, BKSP, mouse). main.os sets U_IMAGE = image.
+  apps.os routes APP_FILES keys (filesKey) and button-down clicks (filesClick: click selects, click again opens).
+  Serial: "uefi: file system ok", "uefi: list entries=N err=E", "uefi: loaded bytes=N".
+  U_FS_ERR: 1 no fs, 2 open failed, 3 read failed, 4 alloc failed. Loaded buffers are never freed.
+- M6 confirmed working 2026-12-03 (list, enter dirs, load, keys + mouse).
+- M7 confirmed working 2026-12-03 (load + edit + CTRL+S save): app_edit.os gap buffer (ED_BUF 64 KB, ED_GS/ED_GE), wraps, scrolls, CTRL+S (uni 19) / F5 save.
+  F5 did nothing in a test (typed text instead?); editor now serial-logs unhandled keys as "edit: unhandled ...".
+  Files opens text files (no 0 byte in first 512, <60 KB) in it: uefiEditStage() copies the path, REQ_OPEN = APP_EDIT,
+  editDraw loads when U_EDIT_REQ. Save = uefiEditSave: open create|rw, Delete, recreate, Write x2 (both gap halves), Close.
+  New buffer saves to \NOTE.TXT. Serial: "uefi: save bytes=N ok=1". U_FS_ERR 5 = write failed.
+- Next: M8 GB emulator (emu_host.os + gb.os; ROMs from \ROMS\ via uefiFileLoad), M9 monitor/settings, M10 PS/2 + ExitBootServices.
+
+MOUSE FIX (solved 2026-12-03)
+- Problem: UEFI pointer protocols found (abs=1 rel=1) but always status 6 NOT_READY.
+  They were only the ConSplitter's virtual pointers. Stock OVMF has no UsbMouse/
+  UsbMouseAbsolutePointer/PS2 mouse driver, so usb-tablet never becomes a handle (count stuck at 158).
+  Rescanning or waiting doesn't help.
+- Fix: read the PS/2 mouse directly from the i8042 aux port (0x64 cmd, 0x60 data) in main.os:
+  ps2MouseInit() (0xA8 enable aux, 0xF6 defaults, 0xF4 stream; expect ACK 0xFA=250)
+  ps2MousePoll() each frame before pollPointer(): 3-byte packets, byte0 bit3 sync,
+  9-bit sign from byte0 bits 4/5, Y inverted. Sets HAS_REL=1 to disable keyboard fallback.
+- Mouse code lives in main.os (included last, so it can use ps2.os inb/outb via mIn/mOut wrappers).
+- The USB rescan was removed from input.os pollPointer.
+- Known risk: firmware Ps2KeyboardDxe also polls 0x60 and may steal mouse bytes (jumpy cursor).
+  Real fix = M10: ExitBootServices, then own keyboard on 0x60 too (keep the GOP framebuffer).
+- QEMU: click to grab the mouse, Ctrl+Alt+G to release.
+
+LANGUAGE GOTCHAS (beyond PLAN.txt section 2)
+- UEFI INT32 in a u32 slot needs sign extension (sx32 in input.os).
+- Shifts inside a larger expr are 32-bit: write `(x as i64) << n`.
+- Globals must be declared ABOVE any function that uses them (even in the same file).
+- Only main.os has includes; order = dependency order (no hoisting).
+- Uncalled functions are not compiled, so call new code to surface errors.
+- `else if` works (input.os uses it). break/continue/return-in-loop all work (guide v14). inb/outb come from standard/1/Serial.os.
+- Inline asm, packed struct, offsetof, volatile exist (guide 12e) - useful for M10 (IDT, PIT).
+- Byte buffers: global u8[] + addrU8(); pass `(addr) as char*` to drawText. Font is uppercase only (no known drawChar signature; draw lines via a u8 buffer + drawText).
+- F2 (scan 12) is global (keyboard cursor toggle); F3 only in keyboard-cursor mode. UEFI scans: 5 HOME 6 END 8 DEL 11.. F1..
+
+USER PREFERENCE: patch files directly and return whole files, not snippets.
+
+KERNEL ROADMAP (agreed direction, after M7; replaces PLAN.txt M8+ order if the user confirms)
+K1 ExitBootServices (GetMemoryMap + key), own GDT, IDT + exception handlers (serial dump of vector/RIP)
+K2 Physical page allocator from the UEFI memory map (bitmap), then own 4-level page tables (load CR3)
+K3 Interrupts: remap PIC (or LAPIC/IOAPIC), PIT/LAPIC timer IRQ0, PS/2 keyboard+mouse on IRQ1/IRQ12
+K4 Kernel heap (kmalloc/kfree), tasks + context switch (asm), round-robin scheduler on timer IRQ
+K5 Ring 3: TSS, user page tables, syscall/sysret (MSRs), first user program, ELF loader
+K6 Drivers + storage: PCI enumeration, AHCI or virtio-blk, FAT32 read/write (replaces UEFI SimpleFileSystem)
+K7 VFS + shell in user mode; GUI/WM becomes a user process or kernel subsystem over a framebuffer device
+
+PROBES (tests\probes\, 2026-12-03)
+- align(3) rejected with a clear message: OK (plus a redundant "Failed to parse statement" follow-up error).
+- `volatile u32` as a type FAILS to parse in every form (global, local, pointer): Types.cpp:304 leaves the base token
+  unconsumed. Repro: probes\k_volatile_ptr.os. Until fixed use volatile_load/store_* intrinsics on plain pointers.
+- packed generic structs WORK (author confirmed; guide 12e note is outdated).
+- k_probe.os (align, volatile global + intrinsics, packed/offsetof, naked, interrupt+int3 via copied IDT): result pending.

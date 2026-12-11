@@ -3,9 +3,9 @@
 // Expands ExternHeaderBlock statements into real OmniScript declarations.
 
 #include <omniscript/extern/ExternResolver.h>
-#include <omniscript/Lexer.h>
-#include <omniscript/Parser.h>
-#include <omniscript/BuildCache.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Parser.h>
+#include <omniscript/Driver/BuildCache.h>
 
 #include <algorithm>
 #include <iterator>

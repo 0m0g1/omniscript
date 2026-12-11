@@ -1,5 +1,5 @@
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -10,13 +10,13 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
 #include <map>
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/Semantic/GenericInstantiator.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/StructExpression.h>
 #include <omniscript/Expressions/CallableExpression.h>

@@ -17,12 +17,12 @@
 #include <omniscript/Statements/ModuleAndImportStatements.h>
 #include <omniscript/Expressions/VariableAccessExpression.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Symboltable.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/NullCheckLint.h>
+#include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/NullCheckLint.h>
 #include <omniscript/Expressions/EntityExpressions.h>
 #include <omniscript/Expressions/NullableExpressions.h>   // NEW: NullableValueExpression, NullableValueOrExpression
 

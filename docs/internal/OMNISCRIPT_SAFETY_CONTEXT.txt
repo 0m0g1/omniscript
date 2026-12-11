@@ -1,0 +1,149 @@
+OMNISCRIPT SAFETY - COMPACT CONTEXT (v7.1, 2026-12-08)
+Replaces v6.x (all of it). Keep ONLY this file + OMNISCRIPT_SYNTAX_GUIDE.md. This file wins on PLAN/STATUS conflicts; the guide wins on verified LANGUAGE BEHAVIOUR.
+WHEN UNSURE about how the language behaves: check the guide first (do not re-probe or ask). Where to look: types/narrowing/optionals/null/escape/integer UB = guide s4; ops, ++/--, ranges, match, try = s5; functions/closures = s6; structs/classes/arena = s7; asm/volatile/packed = s14; known bugs = s16; the implemented `safe` rules + holes = s18 (guide s18 is the user-facing copy of section 2/3 here). Sections 8 and 10 below are only a short index; details and probe ids live in the guide.
+NEW CHAT: upload this + OMNISCRIPT_SYNTAX_GUIDE.md + source files for the current step (section 6). Say "continue from this context file".
+Claude: casual, TERSE, max ONE question per reply, keep this file updated, C++/JS analogies (not TS/Rust) or first principles.
+
+RULES
+- Claude can't build/run. User builds (make config=release -j7), runs .\bin\Release-windows-x86_64\Osengine.exe f.os, pastes output.
+- User hates typing: multi-step runs = ONE paste-ready PowerShell script (probes, EXPECT- headers, find cmds, report, Set-Clipboard; PS5: `$null = $p.Handle` after Start-Process or ExitCode is blank; WaitForExit(30000) then Kill; output is ANSI-coloured, strip before matching).
+- Deliver COMPLETE files (CRLF; guide .md is LF). Ask for current repo versions before patching.
+- COMPILER BUGS FIXED AT THE ROOT, no reverts/workarounds (user, 2026-12-08). Say which files to send.
+- bash_tool is /bin/sh; run patch and diff separately. Never guess stdlib APIs: `os --doc-show standard/1/<file>.os`. Probe printing: `module Console = import "standard/1/Console.os";`.
+- Nothing goes in the guide as fact until a probe records [test].
+
+======================================================================
+1. PROJECT (short)
+======================================================================
+- OmniScript: C-like semantics, TS-ish surface syntax. Explicit types, pointers, manual memory (defer, arena, dtors). JIT (`os f.os`) + AOT via LLVM (`--make`). Windows primary. Syntax FROZEN: additive features and edge-case fixes only. Compiler in beta.
+- Tags: [test] observed, [author] stated, [bug], P<n> unverified probe (OMNISCRIPT_OPEN_PROBES.md), safety probes sNNx, tag [test, S03a].
+- Goal [author]: safety WITHOUT Rust: no borrow checker/lifetimes, C-like code stays C-like, opt-in per block/function/file.
+- Honest label: "these bug classes are checked" (spatial, null, uninit, integer, most temporal). NOT "memory safe". Never covers FFI, asm, volatile, data races.
+- User: JS most, C++ favourite. Building their own language.
+
+======================================================================
+2. DONE (verified unless noted)
+======================================================================
+Mechanism: SAFE REGIONS BY SOURCE SPAN. Parser records [start of `safe` .. last token] per construct in include\omniscript\SafeRegions.h; passes call SafeRegions::contains(span) (START of span inside a region of same file). No change to Statement.h/express()/nodes. A node with NO span = treated as not safe (silent miss, never false error). Registry is process-global, never cleared.
+- `safe function f(){}` and `safe { }` (soft keyword: only before `{` or `function`). Default code unchanged.
+- Rule 1 narrowing / out-of-range literal = error in safe, warning elsewhere (covered sites only: AssignmentsAndGetterStatements.cpp reportNarrowing/warnIfNarrowing/warnIfConstantWraps, LiteralStatements.cpp IntegerLiteral).
+- Rule 5 exhaustive enum match (ParseControlFlow.cpp parseMatch records MatchInfo; checkSafeMatch). "match is not exhaustive: missing Green, Blue". s12e rerun still owed.
+- Rule 2 part: constant index OOB on fixed arrays (read and write, incl. -1) = error.
+- Rule 3: malloc/calloc/realloc/free (extern or CMem.*; CallStatement.cpp), volatile var/ptr decl, asm (IRGeneratorCodegen.cpp), pointer arithmetic (a+b, a-b, p+=, p++/--) all errors. Pointer casts to any pointer type from non-null = errors (LiteralStatements.cpp ASTCast::express; needed parseAs span in ParseExpression.cpp) [test s15b, s15q].
+- Fixed on the way: `++`/`--` as expressions (only whole statements lowered to x = x++ in ParseIdentifiers.cpp; a[i]++/s.f++ in ParseAssignments.cpp), pointer ++/-- IR (GEP by element size), compound-assign spans, unary span fallback.
+- run_regressions.ps1: 47 passed, 0 failed. Probes s12-s15 in tests\probes\safety.
+- s15f: exit 0 prints 2 3 2 but runner said FAIL (suspected EXPECT header matching, unconfirmed).
+- Cleanup later: cast check in IRGeneratorCodegen.cpp is redundant (keep the front-end one).
+
+======================================================================
+3. >>> MINIMAL PATH TO "PSEUDO SAFE" (PRIORITY - do in this order) <<<
+======================================================================
+Static (cheap, no runtime cost)
+ M1 Rule 4 pointer-to-local escapes, 4 forms [S10a-d]: `return &x`; pointer-to-local in returned struct; via out-param; returned local array (decay). NEXT. Files: IRGenControlFlow.cpp (createReturn), IRGenFunctions.cpp (checkClosureEscapes is the model).
+ M2 Rule 2 remainder: const `/0`, `%0`, `INT_MIN/-1`, shift count >= width (+ probe results). Files: IRGeneratorExpressions.cpp createBinaryExpression / const folding.
+ M3 Rule 8 + bug 3: unchecked `.value` on T? (only after visible null check, or .valueOr(d)); fix `let o: int? = null;` (types o as Int32, front end AssignmentsAndGetterStatements.cpp).
+ M4 Narrowing holes: call args, return, array element, ternary, struct-field init (otherwise safe code silently wraps). Needs: `Get-ChildItem src -Recurse -File | Select-String -Pattern "reportWarning" | Select Path -Unique` + s06 full output.
+Runtime (this is where the real safety comes from)
+ M5 Abort protocol [D1]: flush stdout, `safe check failed: <class> at <file>:<line>` to stderr, exit 3 (no throw). Files: LLVMJITBackend.cpp, IRGenTry.cpp. (stdout is LOST on a hw fault, so flush first.)
+ M6 Bounds check on `T[N]` with variable index (biggest hole today). handleIndexAccess (IRGenerator.h declares; body not seen).
+ M7 Null deref check. handleDereference (body not seen).
+ M8 Divide/modulo check (0, INT_MIN/-1) + shift check. createBinaryExpression.
+Data
+ M9 Slice<T> (ptr+len, checked indexing) as library generic [D3]. Bare T* + count cannot be checked.
+CLAIM after M1-M9, with docs caveats "NOT YET COVERED": integer overflow, double->int range, arena/second-class temporal safety, packed, stored backtick char*, unsigned `n - 1` range bound, List/Str.String bad index, match limits, concurrency, FFI.
+Size: M1-M4 small slices. M5-M8 real work (touches handleIndexAccess, handleDereference, createBinaryExpression). Benchmark cost after M8 before any speed claim.
+
+======================================================================
+4. LATER (after minimal; keep order)
+======================================================================
+ L1 packed ban (use-site check; parser eats `packed struct` before region known)   L2 rule 6 unsigned n-1 range bound (write a..<n)   L3 rule 7 stored backtick char*
+ L4 `safe` on class methods, generic prefix `safe <T> function`, newline before `{`, file-level `safe;`   L5 match limits: bare patterns (`Red =>`), range patterns, switch, temp-name collision
+ L6 overflow trap + explicit wrapping form [D2]   L7 double->int range/NaN check [D9]   L8 List<T>/Str.String abort on bad index in safe [D11]
+ L9 arena-scoped pointers / second-class refs (hardest, "most of temporal")   L10 stdlib audit of trusted wrappers [D4]
+ L11 span-stamping pass in Parser (unary/cast/compound-binary all lacked spans; kills this bug class)   L12 definite assignment lint only [D8]
+ After v1 (optional): traits redesign, runtime `can`, concurrency (out of v1; D7 question: do HttpServer handlers share mutable state across threads?).
+
+======================================================================
+5. ADOPTION: SAFETY AUDIT MODE (design, not built, user idea)
+======================================================================
+Flag `--safe-audit` (alias --check-safety): treat ALL code as if inside `safe`, but NEVER fail the build and change NO codegen. Log instead:
+ - every static-rule violation as a warning `[safe-audit] <rule>: msg` with file:line (same checks as real safe, just downgraded);
+ - every site that WOULD get a runtime check: variable-index T[N], pointer deref, `/` `%` `<<` `>>`, int add/sub/mul (overflow), double->int, `.value` on T?;
+ - summary at end: counts per class + per file, optional `--safe-audit-out=file`.
+Implementation hint: route all safe diagnostics through ONE helper (e.g. SafeRegions::report(span, class, msg)) that errors in a real region, warns in audit mode; SafeRegions::contains returns true everywhere when audit is on. Do this helper while doing M1-M4 so audit mode is nearly free later.
+Rest of adoption (later): `--safe-all` (real errors everywhere), `unchecked { }` escape hatch, guide updates with [test] tags, LSP rules matching the engine. Per-check switches `--safe-checks=bounds,null,div` (default all on in safe).
+
+======================================================================
+6. FILES PER STEP / STILL NEEDED
+======================================================================
+M1: IRGenControlFlow.cpp (createReturn), IRGenFunctions.cpp (checkClosureEscapes) | M2: IRGeneratorExpressions.cpp | M3: AssignmentsAndGetterStatements.cpp, optional-handling code (not located)
+M4: files from the reportWarning grep | M5: LLVMJITBackend.cpp, IRGenTry.cpp | M6/M7: IRGenerator.h + bodies of handleIndexAccess/handleDereference (find: Get-ChildItem src -Recurse -File | Select-String -Pattern "IRGenerator::(handleIndexAccess|handleDereference)" | Select Path -Unique)
+M9: new standard\1\Slice.os (check Arena.os for style). Also never seen: TraitCapability.h/.cpp path, IRGenAssignmentsAndGetters.cpp getVariable (~880; no longer suspected), OMNISCRIPT_OPEN_PROBES.md.
+Still open questions: h = first real program to run in `safe`; i = second-class refs acceptable?
+
+======================================================================
+7. CODEBASE MAP (src = C:\dev\omniscript\omniscript)
+======================================================================
+src\Backends\llvm\IRGenerator\: IRGenAssignmentsAndGetters.cpp (let/assign/init), IRGeneratorObjects.cpp (generateCast, structs), IRGenControlFlow.cpp (createReturn, createNew incl new(a), createDelete, dtor/defer scopes, if/for/while), IRGenFunctions.cpp (bodies, checkClosureEscapes), IRGeneratorCodegen.cpp (expression dispatch: asm, cast, binary+ptr-arith, unary, calls), IRGeneratorExpressions.cpp (createUnaryExpression, createBinaryExpression), IRGeneratorAccess.cpp, IRGenTry.cpp (error globals)
+include\omniscript\Backends\LLVM\IRGenerator.h (handleIndexAccess, handleDereference) | include\omniscript\SafeRegions.h (registry + MatchInfo)
+src\Statements\ (front end express(): NewStatement, CallStatement, PrototypeStatements, AssignmentsAndGetterStatements, LiteralStatements, ExpressionStatements) | src\Parser\ (ParseStatements, ParseAssignments, ParseExpression, ParseControlFlow, ParseIdentifiers, ParseTypes) | src\Semantic\Genericinstantiator.cpp | src\Backends\llvm\LLVMJITBackend.cpp | standard\1\Arena.os
+express() has NO context object: safe flag lives in SafeRegions (span-based). Diagnostics: console.reportWarning(msg, span); console.reportError(Console::TYPE_ERROR, msg, suggestion, span).
+Arena lowering (ParseStatements.cpp ~475 parseArena): `arena a {}` -> `let __arena_a: Arena; let a: Arena* = &__arena_a; defer __arena_a.destroy(); { body }`. `a` is a plain Arena*. new(a) T = Arena.alloc (zeroed) + record dtor. destroy() runs dtors newest-first.
+Dtor mechanism: dtorScopes_ per function; registerDtorLocal/unregisterDtorLocal; return/break/continue emitDtors to right depth.
+
+======================================================================
+8. MEASURED BEHAVIOUR (JIT, Release 1.0.0, Windows; AOT/-O variants NOT run)  -> full tagged text now in GUIDE s4/s5/s7/s16
+======================================================================
+EXIT: `return 7;` -> 7. Uncaught throw -> stderr "error: uncaught exception (a throw had no matching catch)", exit 1. No main -> 0. Compile errors -> "Not executing: N error(s) reported during IR generation", exit 1. STDOUT buffered, LOST on hw fault.
+INIT: locals zero/nullptr even after dirtying call (guide's "garbage" is a debugger note). Raw malloc NOT zeroed.
+BOUNDS: const index OOB silent outside safe; variable/negative index silent garbage; OOB global writes silent. Str.String indexing IS checked (OOB returns 0). List<T> not probed.
+NULL (all UB): provably-null read folds to 0; opaque-null read returned OTHER object's value; opaque-null write silently wrote elsewhere; provably-null write -> "uncaught exception" exit 1 (not catchable); method on nullptr reading this.x -> ACCESS_VIOLATION 0xC0000005 (~6 s).
+OPTIONALS: `o: int? = 5; o.value` works; `int?` param supports == null and .valueOr; `.value` on empty returns 0 silently; `let o: int? = null;` types o as Int32 and fails (bug 3, OPEN).
+INTEGERS: overflow wraps (INT_MAX+1=INT_MIN, uint 0-1=4294967295, char 127+1=-128). Opaque div0 -> trap 0xC0000094 (~6 s, no msg); INT_MIN/-1 -> 0xC0000095. Constant UB folds silently to 1 (10/0, 10%0, INT_MIN/-1, shifts>=32, 1e20/NaN->int). Shifts x86-masked. double->int out of range/NaN = INT_MIN. Implicit double->int warns.
+NARROWING (warns+wraps outside safe): u8=300, literal arg, literal in return, array element, ternary, 0x1FF, folded 200+100. UNKNOWN: C04, C05, C10-C19 (need s06 output).
+RANGES: `5...1`, `5..<1` run 0 times. `0...(n-1)` uint n=0 -> 0 times; usize 0 -> ITERATES (huge).
+MATCH: no exhaustiveness outside safe; qualified patterns work; match EXPRESSION already requires `_`.
+ESCAPE: `return &x`, ptr-to-local in returned struct, out-param, returned local array are ALL accepted [S10a-d]. `new(a)` pointer assigned to outer var compiles, readable after arena [S05b].
+BACKTICK: 8 rotating 512-byte buffers; 9th overwrites 1st.
+OTHER: try/catch experimental (exact type or base, sliced copy, dtor of thrown obj not run, 64-byte payload, one global error state, not thread-safe). Closure-capturing nested fns can't be returned/stored. Operators: `can <op> (params) => ret {}`. Struct with dtor copy needs `constructor(o: Buf&)` else pass pointer. List<T>.free() frees buffer not contents. Threads: entry `fn(void*) => u32`; Mutex init()/free(). Smart pointers "parse only". Classes DONE (guide s7 [test,P25]; gaps: private/protected inheritance ignored, override = name+param count, virtual call skips by-value copy ctor, catch-by-base slices). Vtable = future hook for runtime `can`.
+Not probed: `x++` as statement after ':'; `while (ptr)` reports invalid condition type and `for (; ptr;)` passes raw pointer to branch.
+
+======================================================================
+9. DESIGN / DECISIONS
+======================================================================
+USER STATED: fix compiler bugs at root; opt-in safe blocks over unsafe; arena-only refs "okay"; v1 = `safe function` + `safe { }`; classes done; traits early draft (deferred); runnable PS scripts.
+D1 failed check = abort (flush, message, exit 3), no throw | D2 overflow: lean trap + explicit wrapping form (hashes/PRNG/Game Boy core need wrap) | D3 library Slice<T> | D4 safe->unsafe calls: trust + audited stdlib list | D5 raw ptrs in safe: deref with null check, no arithmetic
+D6 arena dtors at arena end (true now) | D7 concurrency excluded from v1 | D8 definite assignment lint only | D9 double->int: trap in safe | D10 narrowing error in safe (DONE) | D11 Str.String/List bad index: abort in safe, 0 outside
+D12 `safe` soft keyword (DONE) | D13 ban ptr casts (now: ANY non-null cast to pointer; ptr->int allowed) | D14 `x = i++` fixed in compiler (DONE)
+Temporal without lifetimes: (a) second-class refs: T& passable down, never returned/stored/captured; (b) arena-scoped pointers: new(a) T tagged with arena, may point into own/enclosing arena, not escape block, values copied out (open: function allocating into caller's arena needs a named region per signature).
+Bug classes: spatial->bounds+ban arith+Slice; null->checks; uninit->ban malloc; integer->static+runtime; temporal->escape rules/arena (HARD); concurrency OUT; FFI/hardware excluded.
+Traits (deferred): defects = supertraits checked backwards, impls never checked vs trait, capabilities keyed by name only, FunctionTrait null deref, stale implementationCache, no coherence, builtin Movable vs Sprite `can move()` clash. Draft-example bugs worth using as `safe` tests: DynArray `1...this.size - 1` (skips 0, underflow), descending prepend loop runs 0 times, capacity 0 doubles to 0 then OOB write, `!arr == null` precedence, inverted Scene if, Vec3 for Vec2 param, copy of Sprite owning unique_ptr, raw-pointer begin()/end().
+
+======================================================================
+10. COMPILER DEFECTS
+======================================================================
+FIXED: 1 typed let from ctor destroyed twice | 2 arena-block locals destroyed at fn end | 7 ++/-- value inversion | 8 pointer ++/-- invalid IR | 9 compound-assign no span | 10 unary no span | 11 parseAs cast no span.
+OPEN: 3 `int? = null` typed Int32 (M3) | 4 no escape check for ptr-to-local (M1) | 5 `.value` on empty returns 0 (M3) | 6 constant UB folds silently outside safe (M2 covers safe only).
+Cosmetic: P3 duplicate private-ctor error untested.
+
+======================================================================
+11. GUIDE STATUS (OMNISCRIPT_SYNTAX_GUIDE.md, updated v7.1)
+======================================================================
+APPLIED 2026-12-08: new s18 (`safe` syntax, error table with probe ids, known holes, not-checked list, planned); null UB, escape, integer UB bullets (s4); ++/-- expression semantics, range S07 facts, match-exhaustiveness pointer (s5); arena lowering + malloc not zeroed (s7); asm/volatile/packed note (s14); open safety defects (s16); LSP-not-aligned note (s17); "never call safe code memory-safe" rule for AI (s1); status line and context-file pointer.
+STILL OWED (guide): narrowing contexts after s06 (P6: C04, C05, C10-C19); AOT exit codes (S01 under AOT); LSP rules vs engine (code change in the extension, not the guide); `while (ptr)` / `for (; ptr;)` probe result; `CMem.malloc` in safe probe; s12e rerun; after each M-step: move its row from "Not checked" to the s18 error table with its probe id.
+RULE: when a slice is verified, update s18 of the guide AND the DONE list here in the same pass.
+
+======================================================================
+12. PROBES + RUNNER
+======================================================================
+Probe packs: tests\probes\{run_probes.ps1, README.md, _template.os, safety\*.os}. Convention `<id>_<slug>.os`; header `// PROBE:` `// ASKS:` optional `// EXPECT-EXIT|OUT|ERR|NOT-OUT|NOT-ERR:`; one crash-prone case per file. Runner: run_probes.ps1 -Path <folder|file> [-Filter 's03*'] [-Mode jit|aot] [-EngineArgs '-O','0'] [-TimeoutSec n] [-ShowOutput]. If blocked: Get-ChildItem .\tests\probes -Recurse | Unblock-File. Repo-root run_regressions.ps1 (47 pass).
+Map: s01 exit codes; s02 uninit; s03 bounds; s04 null; s05 arena/dtor; s06 narrowing; s07 ranges; s08 integer UB; s09 match; s10 escape; s11 backtick; s12 safe narrowing/parse/match; s13 const index; s14 malloc/volatile; s15 ptr arith/casts/asm/++ (a-q).
+EXPECT-ERR also requires nonzero exit. Next probes to write: s10a-d inside safe (M1 should error), s16 const UB in safe, s17 `.value`.
+
+======================================================================
+UPDATE LOG
+======================================================================
+v1-v6.3: dump, classes, roadmap, probe rounds, safe regions, narrowing, enum match, const index, malloc/volatile.
+v6.4-v6.6: pointer arithmetic/asm bans, ++/-- root-cause fix, pointer-cast ban fixed (span), compound/unary spans, root-fix rule.
+v7.1: guide updated (s18 + facts) and context now points to the guide for language behaviour; section 11 rewritten.
+v7.0: COMPACTED (~40 KB -> ~20 KB). Minimal pseudo-safe path (M1-M9) made the priority; everything else moved to LATER; added safety audit mode design (section 5); dropped resolved ++ debugging history. Next: M1 (send IRGenControlFlow.cpp createReturn + IRGenFunctions.cpp).

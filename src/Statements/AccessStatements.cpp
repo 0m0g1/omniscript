@@ -10,10 +10,10 @@
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/VariableAccessExpression.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/Utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 
 namespace Omniscript {
 

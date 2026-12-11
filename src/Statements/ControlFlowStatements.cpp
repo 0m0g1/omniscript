@@ -4,17 +4,17 @@
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Expressions/ControlFlowExpressions.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/Expressions/CastExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 
 namespace Omniscript {
 

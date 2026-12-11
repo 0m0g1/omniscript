@@ -1,4 +1,4 @@
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/Types/TypeKind.h>
 
 namespace Omniscript {

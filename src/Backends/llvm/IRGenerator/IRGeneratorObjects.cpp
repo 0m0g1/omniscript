@@ -1,6 +1,6 @@
 // IRGeneratorObjects.cpp
 #include <omniscript/Backends/llvm/IRGenerator.h>
-#include <omniscript/FunctionAttributes.h>
+#include <omniscript/Semantic/FunctionAttributes.h>
 
 #include <string>
 #include <vector>

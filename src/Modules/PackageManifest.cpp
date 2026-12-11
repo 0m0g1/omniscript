@@ -1,6 +1,6 @@
 // src/Modules/PackageManifest.cpp
 #include <omniscript/Modules/PackageManifest.h>
-#include <omniscript/BuildCache.h>
+#include <omniscript/Driver/BuildCache.h>
 
 #include <cctype>
 #include <cstdint>

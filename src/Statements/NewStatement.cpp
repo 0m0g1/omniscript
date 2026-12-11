@@ -4,8 +4,8 @@
 #include <omniscript/Expressions/NewExpression.h>
 #include <omniscript/Expressions/BlockExpression.h>
 #include <omniscript/Expressions/StructExpression.h>     // InstanceExpression
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/Types/Types.h>   // resolveType
 #include <set>
 

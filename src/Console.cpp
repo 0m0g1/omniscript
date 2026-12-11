@@ -1,7 +1,7 @@
-#include <omniscript/Console.h>
-#include <omniscript/FixSuggestions.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/WarningRange.h>
+#include <omniscript/Core/Console.h>
+#include <omniscript/Diagnostics/FixSuggestions.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Diagnostics/WarningRange.h>
 #include <filesystem>
 #include <map>
 #include <cstdarg>

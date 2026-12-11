@@ -15,8 +15,8 @@
 #include <shared_mutex>
 #include <algorithm>
 
-#include <omniscript/Core.h>
-#include <omniscript/FileSpan.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/FileSpan.h>
 
 namespace Omniscript {
 // StringInterner implementation

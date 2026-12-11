@@ -1,5 +1,5 @@
 #include <omniscript/Backends/LLVM/IRGenerator.h>
-#include <omniscript/CPUFeatures.h>
+#include <omniscript/Target/CPUFeatures.h>
 
 namespace Omniscript {
 bool IRGenerator::supportsAVX512() {

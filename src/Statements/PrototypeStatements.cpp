@@ -13,13 +13,13 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/Parser.h>   // interfaceRegistry(), typeInterfaces()
+#include <omniscript/Core/Core.h>
+#include <omniscript/Frontend/Parser.h>   // interfaceRegistry(), typeInterfaces()
 #include <omniscript/Semantic/GenericInstantiator.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/EntityExpressions.h>   // EnumExpression
 #include <omniscript/Expressions/BlockExpression.h>

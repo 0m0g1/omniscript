@@ -4,8 +4,8 @@
 #include <unordered_map>
 #include <vector>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/SafeRegions.h>
-#include <omniscript/SafeRanges.h>
+#include <omniscript/Safety/SafeRegions.h>
+#include <omniscript/Safety/SafeRanges.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AccessStatements.h>
 #include <omniscript/Statements/LiteralStatements.h>

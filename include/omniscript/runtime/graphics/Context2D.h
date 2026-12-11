@@ -1,7 +1,7 @@
 // #ifndef Context2D_H
 // #define Context2D_H
 
-// #include <omniscript/Symboltable.h>
+// #include <omniscript/Semantic/Symboltable.h>
 // #include <omniscript/threadsafequeue.h>
 // #include <omniscript/runtime/graphics/RenderingContext.h>
 

@@ -3,11 +3,11 @@
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/Parser.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Frontend/Parser.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Expressions/LiteralExpressions.h>

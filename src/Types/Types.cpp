@@ -2,7 +2,7 @@
 #include <string_view>
 #include <unordered_map>
 
-#include <omniscript/Console.h>
+#include <omniscript/Core/Console.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/DerivedTypes.h>

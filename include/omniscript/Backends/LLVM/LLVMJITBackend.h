@@ -1,7 +1,7 @@
 #pragma once
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Target_config.h>
-#include <omniscript/BuildCache.h>
+#include <omniscript/Target/Target_config.h>
+#include <omniscript/Driver/BuildCache.h>
 #include <omniscript/Backends/JITBackend.h>
 #include <omniscript/Backends/LLVM/LLVMExternalFunctionResolver.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/CLLVMResolver.h>

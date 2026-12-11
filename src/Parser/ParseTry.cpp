@@ -1,11 +1,11 @@
 // src\Parser\ParseTry.cpp
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Lexer.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/Parser.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Frontend/Parser.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Statements/TryStatement.h>
 #include <cctype>

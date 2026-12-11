@@ -1,8 +1,8 @@
 // DeleteStatement.cpp
 #include <omniscript/Statements/DeleteStatement.h>
 #include <omniscript/Expressions/DeleteExpression.h>
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 
 namespace Omniscript {
 

@@ -70,3 +70,6 @@ docs/examples/gb/shaderc_shared.dll
 docs/examples/gb/soft_oal.dll
 docs/examples/gb/stb.dll
 docs/examples/gb/webp.dll
+
+examples/programs/gb/roms/gb-test-roms/
+examples/programs/gb/roms/hhdb/

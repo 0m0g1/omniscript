@@ -1,10 +1,10 @@
 #pragma once
 
-#include <omniscript/Tokens.h>
-#include <omniscript/Core.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Target_config.h>
-#include <omniscript/Console.h>
+#include <omniscript/Target/Target_config.h>
+#include <omniscript/Core/Console.h>
 #include <omniscript/Types/TypeKind.h>
 #include <memory>
 #include <string>

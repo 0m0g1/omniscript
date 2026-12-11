@@ -2,7 +2,7 @@
 #pragma once
 #include <omniscript/Statements/ControlFlowStatements.h>
 #include <omniscript/Expressions/DeferExpression.h>
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 
 namespace Omniscript {
 

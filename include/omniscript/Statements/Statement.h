@@ -8,13 +8,13 @@
 #include <sstream>
 #include <typeinfo>
 
-#include <omniscript/Core.h>
-#include <omniscript/Utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/Types/BaseType.h>
-#include <omniscript/Tokens.h>
+#include <omniscript/Frontend/Tokens.h>
 #include <omniscript/Expressions/Expression.h>
-#include <omniscript/Symboltable.h>
-#include <omniscript/MemberModifiers.h>
+#include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Semantic/MemberModifiers.h>
 
 namespace Omniscript {
 

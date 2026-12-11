@@ -5,8 +5,8 @@
 #include <llvm/Support/Format.h>
 #include <chrono>
 #include <omniscript/Backends/llvm/LLVMJITBackend.h>
-#include <omniscript/CompilationErrors.h>
-#include <omniscript/Core.h>
+#include <omniscript/Diagnostics/CompilationErrors.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/omniscript_pch.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 #include <llvm/Support/TargetSelect.h>
@@ -373,7 +373,7 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
                                     "1. Increase the memory limit with `--heap-size [size]MB` (e.g., `--heap-size 1024MB`).\n"
                                     "2. Simplify your code by reducing large arrays or structs.\n"
                                     "3. Check for infinite loops or recursive functions that might consume too much memory.\n"
-                                    "See compiler options at: https://github.com/0m0g1/omniscript/blob/main/docs/Compiler.md";
+                                    "See compiler options at: https://github.com/0m0g1/omniscript/blob/main/docs/compiler/Compiler.md";
             console.reportError(Console::ErrorType::RUNTIME_ERROR, message, suggestion);
             throw CompilationAborted("Compilation memory limit exceeded");
         }

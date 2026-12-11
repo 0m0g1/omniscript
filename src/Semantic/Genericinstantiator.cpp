@@ -2,9 +2,9 @@
 #include <omniscript/Semantic/GenericInstantiator.h>
 
 #include <algorithm>
-#include <omniscript/Core.h>
-#include <omniscript/FunctionAttributes.h>
-#include <omniscript/Console.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Semantic/FunctionAttributes.h>
+#include <omniscript/Core/Console.h>
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Statements/ControlFlowStatements.h>

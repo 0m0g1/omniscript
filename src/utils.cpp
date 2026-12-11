@@ -1,6 +1,6 @@
-#include <omniscript/utils.h>
-#include <omniscript/CompilationErrors.h>
-#include <omniscript/Console.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Diagnostics/CompilationErrors.h>
+#include <omniscript/Core/Console.h>
 #include <omniscript/omniscript_pch.h>
 #include <cstdlib>
 #include <filesystem>

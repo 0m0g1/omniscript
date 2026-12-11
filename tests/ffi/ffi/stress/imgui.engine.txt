@@ -1,0 +1,1491 @@
+// [ExternResolver] tests/ffi/ffi/third_party/imgui/imgui.h parsed with libclang
+
+// ========================================================================
+// [ExternResolver] generated .os for: tests/ffi/ffi/third_party/imgui/imgui.h
+// ========================================================================
+// -- structs from: C:\dev\omniscript\omniscript\tests\ffi\ffi\third_party\imgui\imgui.h --
+// [opaque struct] ImDrawListSharedData
+// [opaque struct] ImFontBuilderIO
+// [opaque struct] ImGuiContext
+struct ImVec2 {
+    x: float = 0.0;
+    y: float = 0.0;
+}
+struct ImVec4 {
+    x: float = 0.0;
+    y: float = 0.0;
+    z: float = 0.0;
+    w: float = 0.0;
+}
+struct ImGuiTableSortSpecs {
+    Specs: ImGuiTableColumnSortSpecs* = nullptr;
+    SpecsCount: int = 0;
+    SpecsDirty: bool = false;
+}
+struct ImGuiTableColumnSortSpecs {
+    ColumnUserID: uint = 0;
+    ColumnIndex: i16 = 0;
+    SortOrder: i16 = 0;
+    SortDirection: u8 = 0;
+}
+// [struct ImNewWrapper] emitted as a 1-byte blob (align 1): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImNewWrapper {
+    bytes: u8[1];
+}
+// [opaque class] ImVector
+struct ImGuiStyle {
+    Alpha: float = 0.0;
+    DisabledAlpha: float = 0.0;
+    WindowPadding: ImVec2;
+    WindowRounding: float = 0.0;
+    WindowBorderSize: float = 0.0;
+    WindowMinSize: ImVec2;
+    WindowTitleAlign: ImVec2;
+    WindowMenuButtonPosition: int = 0;
+    ChildRounding: float = 0.0;
+    ChildBorderSize: float = 0.0;
+    PopupRounding: float = 0.0;
+    PopupBorderSize: float = 0.0;
+    FramePadding: ImVec2;
+    FrameRounding: float = 0.0;
+    FrameBorderSize: float = 0.0;
+    ItemSpacing: ImVec2;
+    ItemInnerSpacing: ImVec2;
+    CellPadding: ImVec2;
+    TouchExtraPadding: ImVec2;
+    IndentSpacing: float = 0.0;
+    ColumnsMinSpacing: float = 0.0;
+    ScrollbarSize: float = 0.0;
+    ScrollbarRounding: float = 0.0;
+    GrabMinSize: float = 0.0;
+    GrabRounding: float = 0.0;
+    LogSliderDeadzone: float = 0.0;
+    TabRounding: float = 0.0;
+    TabBorderSize: float = 0.0;
+    TabMinWidthForCloseButton: float = 0.0;
+    TabBarBorderSize: float = 0.0;
+    TabBarOverlineSize: float = 0.0;
+    TableAngledHeadersAngle: float = 0.0;
+    TableAngledHeadersTextAlign: ImVec2;
+    ColorButtonPosition: int = 0;
+    ButtonTextAlign: ImVec2;
+    SelectableTextAlign: ImVec2;
+    SeparatorTextBorderSize: float = 0.0;
+    SeparatorTextAlign: ImVec2;
+    SeparatorTextPadding: ImVec2;
+    DisplayWindowPadding: ImVec2;
+    DisplaySafeAreaPadding: ImVec2;
+    MouseCursorScale: float = 0.0;
+    AntiAliasedLines: bool = false;
+    AntiAliasedLinesUseTex: bool = false;
+    AntiAliasedFill: bool = false;
+    CurveTessellationTol: float = 0.0;
+    CircleTessellationMaxError: float = 0.0;
+    Colors: ImVec4[56];
+    HoverStationaryDelay: float = 0.0;
+    HoverDelayShort: float = 0.0;
+    HoverDelayNormal: float = 0.0;
+    HoverFlagsForTooltipMouse: int = 0;
+    HoverFlagsForTooltipNav: int = 0;
+}
+struct ImGuiKeyData {
+    Down: bool = false;
+    DownDuration: float = 0.0;
+    DownDurationPrev: float = 0.0;
+    AnalogValue: float = 0.0;
+}
+// [struct ImGuiIO] emitted as a 2976-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiIO {
+    bytes: u8[2976];
+}
+struct ImGuiInputTextCallbackData {
+    Ctx: void* = nullptr;
+    EventFlag: int = 0;
+    Flags: int = 0;
+    UserData: void* = nullptr;
+    EventChar: u16 = 0;
+    EventKey: int = 0;
+    Buf: char* = nullptr;
+    BufTextLen: int = 0;
+    BufSize: int = 0;
+    BufDirty: bool = false;
+    CursorPos: int = 0;
+    SelectionStart: int = 0;
+    SelectionEnd: int = 0;
+}
+struct ImGuiSizeCallbackData {
+    UserData: void* = nullptr;
+    Pos: ImVec2;
+    CurrentSize: ImVec2;
+    DesiredSize: ImVec2;
+}
+struct ImGuiPayload {
+    Data: void* = nullptr;
+    DataSize: int = 0;
+    SourceId: uint = 0;
+    SourceParentId: uint = 0;
+    DataFrameCount: int = 0;
+    DataType: char[33];
+    Preview: bool = false;
+    Delivery: bool = false;
+}
+struct ImGuiOnceUponAFrame {
+    RefFrame: int = 0;
+}
+// [struct ImGuiTextFilter] emitted as a 280-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiTextFilter {
+    bytes: u8[280];
+}
+// [struct ImGuiTextBuffer] emitted as a 16-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiTextBuffer {
+    bytes: u8[16];
+}
+// [struct ImGuiStoragePair] emitted as a 16-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiStoragePair {
+    bytes: u8[16];
+}
+// [struct ImGuiStorage] emitted as a 16-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiStorage {
+    bytes: u8[16];
+}
+struct ImGuiListClipper {
+    Ctx: void* = nullptr;
+    DisplayStart: int = 0;
+    DisplayEnd: int = 0;
+    ItemsCount: int = 0;
+    ItemsHeight: float = 0.0;
+    StartPosY: float = 0.0;
+    StartSeekOffsetY: double = 0.0;
+    TempData: void* = nullptr;
+}
+struct ImColor {
+    Value: ImVec4;
+}
+// [struct ImGuiMultiSelectIO] emitted as a 40-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImGuiMultiSelectIO {
+    bytes: u8[40];
+}
+struct ImGuiSelectionRequest {
+    Type: uint = 0;
+    Selected: bool = false;
+    RangeDirection: i8 = 0;
+    RangeFirstItem: i64 = 0;
+    RangeLastItem: i64 = 0;
+}
+struct ImGuiSelectionBasicStorage {
+    Size: int = 0;
+    PreserveOrder: bool = false;
+    UserData: void* = nullptr;
+    AdapterIndexToStorageId: void* = nullptr;
+    _SelectionOrder: int = 0;
+    _Storage: ImGuiStorage;
+}
+struct ImGuiSelectionExternalStorage {
+    UserData: void* = nullptr;
+    AdapterSetItemSelected: void* = nullptr;
+}
+struct ImDrawCmd {
+    ClipRect: ImVec4;
+    TextureId: u64 = 0;
+    VtxOffset: uint = 0;
+    IdxOffset: uint = 0;
+    ElemCount: uint = 0;
+    UserCallback: void* = nullptr;
+    UserCallbackData: void* = nullptr;
+    UserCallbackDataSize: int = 0;
+    UserCallbackDataOffset: int = 0;
+}
+struct ImDrawVert {
+    pos: ImVec2;
+    uv: ImVec2;
+    col: uint = 0;
+}
+struct ImDrawCmdHeader {
+    ClipRect: ImVec4;
+    TextureId: u64 = 0;
+    VtxOffset: uint = 0;
+}
+// [struct ImDrawChannel] emitted as a 32-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImDrawChannel {
+    bytes: u8[32];
+}
+// [struct ImDrawListSplitter] emitted as a 24-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImDrawListSplitter {
+    bytes: u8[24];
+}
+// [struct ImDrawList] emitted as a 216-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImDrawList {
+    bytes: u8[216];
+}
+// [struct ImDrawData] emitted as a 64-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImDrawData {
+    bytes: u8[64];
+}
+struct ImFontConfig {
+    FontData: void* = nullptr;
+    FontDataSize: int = 0;
+    FontDataOwnedByAtlas: bool = false;
+    FontNo: int = 0;
+    SizePixels: float = 0.0;
+    OversampleH: int = 0;
+    OversampleV: int = 0;
+    PixelSnapH: bool = false;
+    GlyphExtraSpacing: ImVec2;
+    GlyphOffset: ImVec2;
+    GlyphRanges: u16* = nullptr;
+    GlyphMinAdvanceX: float = 0.0;
+    GlyphMaxAdvanceX: float = 0.0;
+    MergeMode: bool = false;
+    FontBuilderFlags: uint = 0;
+    RasterizerMultiply: float = 0.0;
+    RasterizerDensity: float = 0.0;
+    EllipsisChar: u16 = 0;
+    Name: char[40];
+    DstFont: ImFont* = nullptr;
+}
+// [struct ImFontGlyph] emitted as a 40-byte blob (align 4): bitfields
+struct ImFontGlyph {
+    bytes: u8[40];
+}
+// [struct ImFontGlyphRangesBuilder] emitted as a 16-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImFontGlyphRangesBuilder {
+    bytes: u8[16];
+}
+// [struct ImFontAtlasCustomRect] emitted as a 32-byte blob (align 8): bitfields
+struct ImFontAtlasCustomRect {
+    bytes: u8[32];
+}
+// [struct ImFontAtlas] emitted as a 1184-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImFontAtlas {
+    bytes: u8[1184];
+}
+// [struct ImFont] emitted as a 120-byte blob (align 8): layout not reproducible (anonymous members, packing, alignment or vtable)
+struct ImFont {
+    bytes: u8[120];
+}
+struct ImGuiViewport {
+    ID: uint = 0;
+    Flags: int = 0;
+    Pos: ImVec2;
+    Size: ImVec2;
+    WorkPos: ImVec2;
+    WorkSize: ImVec2;
+    PlatformHandle: void* = nullptr;
+    PlatformHandleRaw: void* = nullptr;
+}
+struct ImGuiPlatformIO {
+    Platform_GetClipboardTextFn: void* = nullptr;
+    Platform_SetClipboardTextFn: void* = nullptr;
+    Platform_ClipboardUserData: void* = nullptr;
+    Platform_OpenInShellFn: void* = nullptr;
+    Platform_OpenInShellUserData: void* = nullptr;
+    Platform_SetImeDataFn: void* = nullptr;
+    Platform_ImeUserData: void* = nullptr;
+    Platform_LocaleDecimalPoint: u16 = 0;
+    Renderer_RenderState: void* = nullptr;
+}
+struct ImGuiPlatformImeData {
+    WantVisible: bool = false;
+    InputPos: ImVec2;
+    InputLineHeight: float = 0.0;
+}
+
+const IMGUI_VERSION: char* = "1.91.5";
+const IMGUI_VERSION_NUM: int = 19150;
+const IMGUI_PAYLOAD_TYPE_COLOR_3F: char* = "_COL3F";
+const IMGUI_PAYLOAD_TYPE_COLOR_4F: char* = "_COL4F";
+const IM_UNICODE_CODEPOINT_INVALID: int = 65533;
+const IM_UNICODE_CODEPOINT_MAX: int = 65535;
+const IM_COL32_R_SHIFT: int = 0;
+const IM_COL32_G_SHIFT: int = 8;
+const IM_COL32_B_SHIFT: int = 16;
+const IM_COL32_A_SHIFT: int = 24;
+const IM_COL32_A_MASK: uint = 0xFF000000;
+const IM_DRAWLIST_TEX_LINES_WIDTH_MAX: int = 63;
+// enum ImGuiWindowFlags_
+const ImGuiWindowFlags_None: int = 0;
+const ImGuiWindowFlags_NoTitleBar: int = 1;
+const ImGuiWindowFlags_NoResize: int = 2;
+const ImGuiWindowFlags_NoMove: int = 4;
+const ImGuiWindowFlags_NoScrollbar: int = 8;
+const ImGuiWindowFlags_NoScrollWithMouse: int = 16;
+const ImGuiWindowFlags_NoCollapse: int = 32;
+const ImGuiWindowFlags_AlwaysAutoResize: int = 64;
+const ImGuiWindowFlags_NoBackground: int = 128;
+const ImGuiWindowFlags_NoSavedSettings: int = 256;
+const ImGuiWindowFlags_NoMouseInputs: int = 512;
+const ImGuiWindowFlags_MenuBar: int = 1024;
+const ImGuiWindowFlags_HorizontalScrollbar: int = 2048;
+const ImGuiWindowFlags_NoFocusOnAppearing: int = 4096;
+const ImGuiWindowFlags_NoBringToFrontOnFocus: int = 8192;
+const ImGuiWindowFlags_AlwaysVerticalScrollbar: int = 16384;
+const ImGuiWindowFlags_AlwaysHorizontalScrollbar: int = 32768;
+const ImGuiWindowFlags_NoNavInputs: int = 65536;
+const ImGuiWindowFlags_NoNavFocus: int = 131072;
+const ImGuiWindowFlags_UnsavedDocument: int = 262144;
+const ImGuiWindowFlags_NoNav: int = 196608;
+const ImGuiWindowFlags_NoDecoration: int = 43;
+const ImGuiWindowFlags_NoInputs: int = 197120;
+const ImGuiWindowFlags_ChildWindow: int = 16777216;
+const ImGuiWindowFlags_Tooltip: int = 33554432;
+const ImGuiWindowFlags_Popup: int = 67108864;
+const ImGuiWindowFlags_Modal: int = 134217728;
+const ImGuiWindowFlags_ChildMenu: int = 268435456;
+const ImGuiWindowFlags_AlwaysUseWindowPadding: int = 1073741824;
+const ImGuiWindowFlags_NavFlattened: int = -2147483648;
+// enum ImGuiChildFlags_
+const ImGuiChildFlags_None: uint = 0;
+const ImGuiChildFlags_Borders: uint = 1;
+const ImGuiChildFlags_AlwaysUseWindowPadding: uint = 2;
+const ImGuiChildFlags_ResizeX: uint = 4;
+const ImGuiChildFlags_ResizeY: uint = 8;
+const ImGuiChildFlags_AutoResizeX: uint = 16;
+const ImGuiChildFlags_AutoResizeY: uint = 32;
+const ImGuiChildFlags_AlwaysAutoResize: uint = 64;
+const ImGuiChildFlags_FrameStyle: uint = 128;
+const ImGuiChildFlags_NavFlattened: uint = 256;
+const ImGuiChildFlags_Border: uint = 1;
+// enum ImGuiItemFlags_
+const ImGuiItemFlags_None: uint = 0;
+const ImGuiItemFlags_NoTabStop: uint = 1;
+const ImGuiItemFlags_NoNav: uint = 2;
+const ImGuiItemFlags_NoNavDefaultFocus: uint = 4;
+const ImGuiItemFlags_ButtonRepeat: uint = 8;
+const ImGuiItemFlags_AutoClosePopups: uint = 16;
+const ImGuiItemFlags_AllowDuplicateId: uint = 32;
+// enum ImGuiInputTextFlags_
+const ImGuiInputTextFlags_None: uint = 0;
+const ImGuiInputTextFlags_CharsDecimal: uint = 1;
+const ImGuiInputTextFlags_CharsHexadecimal: uint = 2;
+const ImGuiInputTextFlags_CharsScientific: uint = 4;
+const ImGuiInputTextFlags_CharsUppercase: uint = 8;
+const ImGuiInputTextFlags_CharsNoBlank: uint = 16;
+const ImGuiInputTextFlags_AllowTabInput: uint = 32;
+const ImGuiInputTextFlags_EnterReturnsTrue: uint = 64;
+const ImGuiInputTextFlags_EscapeClearsAll: uint = 128;
+const ImGuiInputTextFlags_CtrlEnterForNewLine: uint = 256;
+const ImGuiInputTextFlags_ReadOnly: uint = 512;
+const ImGuiInputTextFlags_Password: uint = 1024;
+const ImGuiInputTextFlags_AlwaysOverwrite: uint = 2048;
+const ImGuiInputTextFlags_AutoSelectAll: uint = 4096;
+const ImGuiInputTextFlags_ParseEmptyRefVal: uint = 8192;
+const ImGuiInputTextFlags_DisplayEmptyRefVal: uint = 16384;
+const ImGuiInputTextFlags_NoHorizontalScroll: uint = 32768;
+const ImGuiInputTextFlags_NoUndoRedo: uint = 65536;
+const ImGuiInputTextFlags_CallbackCompletion: uint = 131072;
+const ImGuiInputTextFlags_CallbackHistory: uint = 262144;
+const ImGuiInputTextFlags_CallbackAlways: uint = 524288;
+const ImGuiInputTextFlags_CallbackCharFilter: uint = 1048576;
+const ImGuiInputTextFlags_CallbackResize: uint = 2097152;
+const ImGuiInputTextFlags_CallbackEdit: uint = 4194304;
+// enum ImGuiTreeNodeFlags_
+const ImGuiTreeNodeFlags_None: uint = 0;
+const ImGuiTreeNodeFlags_Selected: uint = 1;
+const ImGuiTreeNodeFlags_Framed: uint = 2;
+const ImGuiTreeNodeFlags_AllowOverlap: uint = 4;
+const ImGuiTreeNodeFlags_NoTreePushOnOpen: uint = 8;
+const ImGuiTreeNodeFlags_NoAutoOpenOnLog: uint = 16;
+const ImGuiTreeNodeFlags_DefaultOpen: uint = 32;
+const ImGuiTreeNodeFlags_OpenOnDoubleClick: uint = 64;
+const ImGuiTreeNodeFlags_OpenOnArrow: uint = 128;
+const ImGuiTreeNodeFlags_Leaf: uint = 256;
+const ImGuiTreeNodeFlags_Bullet: uint = 512;
+const ImGuiTreeNodeFlags_FramePadding: uint = 1024;
+const ImGuiTreeNodeFlags_SpanAvailWidth: uint = 2048;
+const ImGuiTreeNodeFlags_SpanFullWidth: uint = 4096;
+const ImGuiTreeNodeFlags_SpanTextWidth: uint = 8192;
+const ImGuiTreeNodeFlags_SpanAllColumns: uint = 16384;
+const ImGuiTreeNodeFlags_NavLeftJumpsBackHere: uint = 32768;
+const ImGuiTreeNodeFlags_CollapsingHeader: uint = 26;
+const ImGuiTreeNodeFlags_AllowItemOverlap: uint = 4;
+// enum ImGuiPopupFlags_
+const ImGuiPopupFlags_None: uint = 0;
+const ImGuiPopupFlags_MouseButtonLeft: uint = 0;
+const ImGuiPopupFlags_MouseButtonRight: uint = 1;
+const ImGuiPopupFlags_MouseButtonMiddle: uint = 2;
+const ImGuiPopupFlags_MouseButtonMask_: uint = 31;
+const ImGuiPopupFlags_MouseButtonDefault_: uint = 1;
+const ImGuiPopupFlags_NoReopen: uint = 32;
+const ImGuiPopupFlags_NoOpenOverExistingPopup: uint = 128;
+const ImGuiPopupFlags_NoOpenOverItems: uint = 256;
+const ImGuiPopupFlags_AnyPopupId: uint = 1024;
+const ImGuiPopupFlags_AnyPopupLevel: uint = 2048;
+const ImGuiPopupFlags_AnyPopup: uint = 3072;
+// enum ImGuiSelectableFlags_
+const ImGuiSelectableFlags_None: uint = 0;
+const ImGuiSelectableFlags_NoAutoClosePopups: uint = 1;
+const ImGuiSelectableFlags_SpanAllColumns: uint = 2;
+const ImGuiSelectableFlags_AllowDoubleClick: uint = 4;
+const ImGuiSelectableFlags_Disabled: uint = 8;
+const ImGuiSelectableFlags_AllowOverlap: uint = 16;
+const ImGuiSelectableFlags_Highlight: uint = 32;
+const ImGuiSelectableFlags_DontClosePopups: uint = 1;
+const ImGuiSelectableFlags_AllowItemOverlap: uint = 16;
+// enum ImGuiComboFlags_
+const ImGuiComboFlags_None: uint = 0;
+const ImGuiComboFlags_PopupAlignLeft: uint = 1;
+const ImGuiComboFlags_HeightSmall: uint = 2;
+const ImGuiComboFlags_HeightRegular: uint = 4;
+const ImGuiComboFlags_HeightLarge: uint = 8;
+const ImGuiComboFlags_HeightLargest: uint = 16;
+const ImGuiComboFlags_NoArrowButton: uint = 32;
+const ImGuiComboFlags_NoPreview: uint = 64;
+const ImGuiComboFlags_WidthFitPreview: uint = 128;
+const ImGuiComboFlags_HeightMask_: uint = 30;
+// enum ImGuiTabBarFlags_
+const ImGuiTabBarFlags_None: uint = 0;
+const ImGuiTabBarFlags_Reorderable: uint = 1;
+const ImGuiTabBarFlags_AutoSelectNewTabs: uint = 2;
+const ImGuiTabBarFlags_TabListPopupButton: uint = 4;
+const ImGuiTabBarFlags_NoCloseWithMiddleMouseButton: uint = 8;
+const ImGuiTabBarFlags_NoTabListScrollingButtons: uint = 16;
+const ImGuiTabBarFlags_NoTooltip: uint = 32;
+const ImGuiTabBarFlags_DrawSelectedOverline: uint = 64;
+const ImGuiTabBarFlags_FittingPolicyResizeDown: uint = 128;
+const ImGuiTabBarFlags_FittingPolicyScroll: uint = 256;
+const ImGuiTabBarFlags_FittingPolicyMask_: uint = 384;
+const ImGuiTabBarFlags_FittingPolicyDefault_: uint = 128;
+// enum ImGuiTabItemFlags_
+const ImGuiTabItemFlags_None: uint = 0;
+const ImGuiTabItemFlags_UnsavedDocument: uint = 1;
+const ImGuiTabItemFlags_SetSelected: uint = 2;
+const ImGuiTabItemFlags_NoCloseWithMiddleMouseButton: uint = 4;
+const ImGuiTabItemFlags_NoPushId: uint = 8;
+const ImGuiTabItemFlags_NoTooltip: uint = 16;
+const ImGuiTabItemFlags_NoReorder: uint = 32;
+const ImGuiTabItemFlags_Leading: uint = 64;
+const ImGuiTabItemFlags_Trailing: uint = 128;
+const ImGuiTabItemFlags_NoAssumedClosure: uint = 256;
+// enum ImGuiFocusedFlags_
+const ImGuiFocusedFlags_None: uint = 0;
+const ImGuiFocusedFlags_ChildWindows: uint = 1;
+const ImGuiFocusedFlags_RootWindow: uint = 2;
+const ImGuiFocusedFlags_AnyWindow: uint = 4;
+const ImGuiFocusedFlags_NoPopupHierarchy: uint = 8;
+const ImGuiFocusedFlags_RootAndChildWindows: uint = 3;
+// enum ImGuiHoveredFlags_
+const ImGuiHoveredFlags_None: uint = 0;
+const ImGuiHoveredFlags_ChildWindows: uint = 1;
+const ImGuiHoveredFlags_RootWindow: uint = 2;
+const ImGuiHoveredFlags_AnyWindow: uint = 4;
+const ImGuiHoveredFlags_NoPopupHierarchy: uint = 8;
+const ImGuiHoveredFlags_AllowWhenBlockedByPopup: uint = 32;
+const ImGuiHoveredFlags_AllowWhenBlockedByActiveItem: uint = 128;
+const ImGuiHoveredFlags_AllowWhenOverlappedByItem: uint = 256;
+const ImGuiHoveredFlags_AllowWhenOverlappedByWindow: uint = 512;
+const ImGuiHoveredFlags_AllowWhenDisabled: uint = 1024;
+const ImGuiHoveredFlags_NoNavOverride: uint = 2048;
+const ImGuiHoveredFlags_AllowWhenOverlapped: uint = 768;
+const ImGuiHoveredFlags_RectOnly: uint = 928;
+const ImGuiHoveredFlags_RootAndChildWindows: uint = 3;
+const ImGuiHoveredFlags_ForTooltip: uint = 4096;
+const ImGuiHoveredFlags_Stationary: uint = 8192;
+const ImGuiHoveredFlags_DelayNone: uint = 16384;
+const ImGuiHoveredFlags_DelayShort: uint = 32768;
+const ImGuiHoveredFlags_DelayNormal: uint = 65536;
+const ImGuiHoveredFlags_NoSharedDelay: uint = 131072;
+// enum ImGuiDragDropFlags_
+const ImGuiDragDropFlags_None: uint = 0;
+const ImGuiDragDropFlags_SourceNoPreviewTooltip: uint = 1;
+const ImGuiDragDropFlags_SourceNoDisableHover: uint = 2;
+const ImGuiDragDropFlags_SourceNoHoldToOpenOthers: uint = 4;
+const ImGuiDragDropFlags_SourceAllowNullID: uint = 8;
+const ImGuiDragDropFlags_SourceExtern: uint = 16;
+const ImGuiDragDropFlags_PayloadAutoExpire: uint = 32;
+const ImGuiDragDropFlags_PayloadNoCrossContext: uint = 64;
+const ImGuiDragDropFlags_PayloadNoCrossProcess: uint = 128;
+const ImGuiDragDropFlags_AcceptBeforeDelivery: uint = 1024;
+const ImGuiDragDropFlags_AcceptNoDrawDefaultRect: uint = 2048;
+const ImGuiDragDropFlags_AcceptNoPreviewTooltip: uint = 4096;
+const ImGuiDragDropFlags_AcceptPeekOnly: uint = 3072;
+const ImGuiDragDropFlags_SourceAutoExpirePayload: uint = 32;
+// enum ImGuiDataType_
+const ImGuiDataType_S8: uint = 0;
+const ImGuiDataType_U8: uint = 1;
+const ImGuiDataType_S16: uint = 2;
+const ImGuiDataType_U16: uint = 3;
+const ImGuiDataType_S32: uint = 4;
+const ImGuiDataType_U32: uint = 5;
+const ImGuiDataType_S64: uint = 6;
+const ImGuiDataType_U64: uint = 7;
+const ImGuiDataType_Float: uint = 8;
+const ImGuiDataType_Double: uint = 9;
+const ImGuiDataType_Bool: uint = 10;
+const ImGuiDataType_COUNT: uint = 11;
+// enum ImGuiDir
+const ImGuiDir_None: int = -1;
+const ImGuiDir_Left: int = 0;
+const ImGuiDir_Right: int = 1;
+const ImGuiDir_Up: int = 2;
+const ImGuiDir_Down: int = 3;
+const ImGuiDir_COUNT: int = 4;
+// enum ImGuiSortDirection
+const ImGuiSortDirection_None: u8 = 0;
+const ImGuiSortDirection_Ascending: u8 = 1;
+const ImGuiSortDirection_Descending: u8 = 2;
+// enum ImGuiKey
+const ImGuiKey_None: int = 0;
+const ImGuiKey_NamedKey_BEGIN: int = 512;
+const ImGuiKey_Tab: int = 512;
+const ImGuiKey_LeftArrow: int = 513;
+const ImGuiKey_RightArrow: int = 514;
+const ImGuiKey_UpArrow: int = 515;
+const ImGuiKey_DownArrow: int = 516;
+const ImGuiKey_PageUp: int = 517;
+const ImGuiKey_PageDown: int = 518;
+const ImGuiKey_Home: int = 519;
+const ImGuiKey_End: int = 520;
+const ImGuiKey_Insert: int = 521;
+const ImGuiKey_Delete: int = 522;
+const ImGuiKey_Backspace: int = 523;
+const ImGuiKey_Space: int = 524;
+const ImGuiKey_Enter: int = 525;
+const ImGuiKey_Escape: int = 526;
+const ImGuiKey_LeftCtrl: int = 527;
+const ImGuiKey_LeftShift: int = 528;
+const ImGuiKey_LeftAlt: int = 529;
+const ImGuiKey_LeftSuper: int = 530;
+const ImGuiKey_RightCtrl: int = 531;
+const ImGuiKey_RightShift: int = 532;
+const ImGuiKey_RightAlt: int = 533;
+const ImGuiKey_RightSuper: int = 534;
+const ImGuiKey_Menu: int = 535;
+const ImGuiKey_0: int = 536;
+const ImGuiKey_1: int = 537;
+const ImGuiKey_2: int = 538;
+const ImGuiKey_3: int = 539;
+const ImGuiKey_4: int = 540;
+const ImGuiKey_5: int = 541;
+const ImGuiKey_6: int = 542;
+const ImGuiKey_7: int = 543;
+const ImGuiKey_8: int = 544;
+const ImGuiKey_9: int = 545;
+const ImGuiKey_A: int = 546;
+const ImGuiKey_B: int = 547;
+const ImGuiKey_C: int = 548;
+const ImGuiKey_D: int = 549;
+const ImGuiKey_E: int = 550;
+const ImGuiKey_F: int = 551;
+const ImGuiKey_G: int = 552;
+const ImGuiKey_H: int = 553;
+const ImGuiKey_I: int = 554;
+const ImGuiKey_J: int = 555;
+const ImGuiKey_K: int = 556;
+const ImGuiKey_L: int = 557;
+const ImGuiKey_M: int = 558;
+const ImGuiKey_N: int = 559;
+const ImGuiKey_O: int = 560;
+const ImGuiKey_P: int = 561;
+const ImGuiKey_Q: int = 562;
+const ImGuiKey_R: int = 563;
+const ImGuiKey_S: int = 564;
+const ImGuiKey_T: int = 565;
+const ImGuiKey_U: int = 566;
+const ImGuiKey_V: int = 567;
+const ImGuiKey_W: int = 568;
+const ImGuiKey_X: int = 569;
+const ImGuiKey_Y: int = 570;
+const ImGuiKey_Z: int = 571;
+const ImGuiKey_F1: int = 572;
+const ImGuiKey_F2: int = 573;
+const ImGuiKey_F3: int = 574;
+const ImGuiKey_F4: int = 575;
+const ImGuiKey_F5: int = 576;
+const ImGuiKey_F6: int = 577;
+const ImGuiKey_F7: int = 578;
+const ImGuiKey_F8: int = 579;
+const ImGuiKey_F9: int = 580;
+const ImGuiKey_F10: int = 581;
+const ImGuiKey_F11: int = 582;
+const ImGuiKey_F12: int = 583;
+const ImGuiKey_F13: int = 584;
+const ImGuiKey_F14: int = 585;
+const ImGuiKey_F15: int = 586;
+const ImGuiKey_F16: int = 587;
+const ImGuiKey_F17: int = 588;
+const ImGuiKey_F18: int = 589;
+const ImGuiKey_F19: int = 590;
+const ImGuiKey_F20: int = 591;
+const ImGuiKey_F21: int = 592;
+const ImGuiKey_F22: int = 593;
+const ImGuiKey_F23: int = 594;
+const ImGuiKey_F24: int = 595;
+const ImGuiKey_Apostrophe: int = 596;
+const ImGuiKey_Comma: int = 597;
+const ImGuiKey_Minus: int = 598;
+const ImGuiKey_Period: int = 599;
+const ImGuiKey_Slash: int = 600;
+const ImGuiKey_Semicolon: int = 601;
+const ImGuiKey_Equal: int = 602;
+const ImGuiKey_LeftBracket: int = 603;
+const ImGuiKey_Backslash: int = 604;
+const ImGuiKey_RightBracket: int = 605;
+const ImGuiKey_GraveAccent: int = 606;
+const ImGuiKey_CapsLock: int = 607;
+const ImGuiKey_ScrollLock: int = 608;
+const ImGuiKey_NumLock: int = 609;
+const ImGuiKey_PrintScreen: int = 610;
+const ImGuiKey_Pause: int = 611;
+const ImGuiKey_Keypad0: int = 612;
+const ImGuiKey_Keypad1: int = 613;
+const ImGuiKey_Keypad2: int = 614;
+const ImGuiKey_Keypad3: int = 615;
+const ImGuiKey_Keypad4: int = 616;
+const ImGuiKey_Keypad5: int = 617;
+const ImGuiKey_Keypad6: int = 618;
+const ImGuiKey_Keypad7: int = 619;
+const ImGuiKey_Keypad8: int = 620;
+const ImGuiKey_Keypad9: int = 621;
+const ImGuiKey_KeypadDecimal: int = 622;
+const ImGuiKey_KeypadDivide: int = 623;
+const ImGuiKey_KeypadMultiply: int = 624;
+const ImGuiKey_KeypadSubtract: int = 625;
+const ImGuiKey_KeypadAdd: int = 626;
+const ImGuiKey_KeypadEnter: int = 627;
+const ImGuiKey_KeypadEqual: int = 628;
+const ImGuiKey_AppBack: int = 629;
+const ImGuiKey_AppForward: int = 630;
+const ImGuiKey_GamepadStart: int = 631;
+const ImGuiKey_GamepadBack: int = 632;
+const ImGuiKey_GamepadFaceLeft: int = 633;
+const ImGuiKey_GamepadFaceRight: int = 634;
+const ImGuiKey_GamepadFaceUp: int = 635;
+const ImGuiKey_GamepadFaceDown: int = 636;
+const ImGuiKey_GamepadDpadLeft: int = 637;
+const ImGuiKey_GamepadDpadRight: int = 638;
+const ImGuiKey_GamepadDpadUp: int = 639;
+const ImGuiKey_GamepadDpadDown: int = 640;
+const ImGuiKey_GamepadL1: int = 641;
+const ImGuiKey_GamepadR1: int = 642;
+const ImGuiKey_GamepadL2: int = 643;
+const ImGuiKey_GamepadR2: int = 644;
+const ImGuiKey_GamepadL3: int = 645;
+const ImGuiKey_GamepadR3: int = 646;
+const ImGuiKey_GamepadLStickLeft: int = 647;
+const ImGuiKey_GamepadLStickRight: int = 648;
+const ImGuiKey_GamepadLStickUp: int = 649;
+const ImGuiKey_GamepadLStickDown: int = 650;
+const ImGuiKey_GamepadRStickLeft: int = 651;
+const ImGuiKey_GamepadRStickRight: int = 652;
+const ImGuiKey_GamepadRStickUp: int = 653;
+const ImGuiKey_GamepadRStickDown: int = 654;
+const ImGuiKey_MouseLeft: int = 655;
+const ImGuiKey_MouseRight: int = 656;
+const ImGuiKey_MouseMiddle: int = 657;
+const ImGuiKey_MouseX1: int = 658;
+const ImGuiKey_MouseX2: int = 659;
+const ImGuiKey_MouseWheelX: int = 660;
+const ImGuiKey_MouseWheelY: int = 661;
+const ImGuiKey_ReservedForModCtrl: int = 662;
+const ImGuiKey_ReservedForModShift: int = 663;
+const ImGuiKey_ReservedForModAlt: int = 664;
+const ImGuiKey_ReservedForModSuper: int = 665;
+const ImGuiKey_NamedKey_END: int = 666;
+const ImGuiMod_None: int = 0;
+const ImGuiMod_Ctrl: int = 4096;
+const ImGuiMod_Shift: int = 8192;
+const ImGuiMod_Alt: int = 16384;
+const ImGuiMod_Super: int = 32768;
+const ImGuiMod_Mask_: int = 61440;
+const ImGuiKey_NamedKey_COUNT: int = 154;
+const ImGuiKey_COUNT: int = 666;
+const ImGuiMod_Shortcut: int = 4096;
+const ImGuiKey_ModCtrl: int = 4096;
+const ImGuiKey_ModShift: int = 8192;
+const ImGuiKey_ModAlt: int = 16384;
+const ImGuiKey_ModSuper: int = 32768;
+// enum ImGuiInputFlags_
+const ImGuiInputFlags_None: uint = 0;
+const ImGuiInputFlags_Repeat: uint = 1;
+const ImGuiInputFlags_RouteActive: uint = 1024;
+const ImGuiInputFlags_RouteFocused: uint = 2048;
+const ImGuiInputFlags_RouteGlobal: uint = 4096;
+const ImGuiInputFlags_RouteAlways: uint = 8192;
+const ImGuiInputFlags_RouteOverFocused: uint = 16384;
+const ImGuiInputFlags_RouteOverActive: uint = 32768;
+const ImGuiInputFlags_RouteUnlessBgFocused: uint = 65536;
+const ImGuiInputFlags_RouteFromRootWindow: uint = 131072;
+const ImGuiInputFlags_Tooltip: uint = 262144;
+// enum ImGuiConfigFlags_
+const ImGuiConfigFlags_None: uint = 0;
+const ImGuiConfigFlags_NavEnableKeyboard: uint = 1;
+const ImGuiConfigFlags_NavEnableGamepad: uint = 2;
+const ImGuiConfigFlags_NoMouse: uint = 16;
+const ImGuiConfigFlags_NoMouseCursorChange: uint = 32;
+const ImGuiConfigFlags_NoKeyboard: uint = 64;
+const ImGuiConfigFlags_IsSRGB: uint = 1048576;
+const ImGuiConfigFlags_IsTouchScreen: uint = 2097152;
+const ImGuiConfigFlags_NavEnableSetMousePos: uint = 4;
+const ImGuiConfigFlags_NavNoCaptureKeyboard: uint = 8;
+// enum ImGuiBackendFlags_
+const ImGuiBackendFlags_None: uint = 0;
+const ImGuiBackendFlags_HasGamepad: uint = 1;
+const ImGuiBackendFlags_HasMouseCursors: uint = 2;
+const ImGuiBackendFlags_HasSetMousePos: uint = 4;
+const ImGuiBackendFlags_RendererHasVtxOffset: uint = 8;
+// enum ImGuiCol_
+const ImGuiCol_Text: uint = 0;
+const ImGuiCol_TextDisabled: uint = 1;
+const ImGuiCol_WindowBg: uint = 2;
+const ImGuiCol_ChildBg: uint = 3;
+const ImGuiCol_PopupBg: uint = 4;
+const ImGuiCol_Border: uint = 5;
+const ImGuiCol_BorderShadow: uint = 6;
+const ImGuiCol_FrameBg: uint = 7;
+const ImGuiCol_FrameBgHovered: uint = 8;
+const ImGuiCol_FrameBgActive: uint = 9;
+const ImGuiCol_TitleBg: uint = 10;
+const ImGuiCol_TitleBgActive: uint = 11;
+const ImGuiCol_TitleBgCollapsed: uint = 12;
+const ImGuiCol_MenuBarBg: uint = 13;
+const ImGuiCol_ScrollbarBg: uint = 14;
+const ImGuiCol_ScrollbarGrab: uint = 15;
+const ImGuiCol_ScrollbarGrabHovered: uint = 16;
+const ImGuiCol_ScrollbarGrabActive: uint = 17;
+const ImGuiCol_CheckMark: uint = 18;
+const ImGuiCol_SliderGrab: uint = 19;
+const ImGuiCol_SliderGrabActive: uint = 20;
+const ImGuiCol_Button: uint = 21;
+const ImGuiCol_ButtonHovered: uint = 22;
+const ImGuiCol_ButtonActive: uint = 23;
+const ImGuiCol_Header: uint = 24;
+const ImGuiCol_HeaderHovered: uint = 25;
+const ImGuiCol_HeaderActive: uint = 26;
+const ImGuiCol_Separator: uint = 27;
+const ImGuiCol_SeparatorHovered: uint = 28;
+const ImGuiCol_SeparatorActive: uint = 29;
+const ImGuiCol_ResizeGrip: uint = 30;
+const ImGuiCol_ResizeGripHovered: uint = 31;
+const ImGuiCol_ResizeGripActive: uint = 32;
+const ImGuiCol_TabHovered: uint = 33;
+const ImGuiCol_Tab: uint = 34;
+const ImGuiCol_TabSelected: uint = 35;
+const ImGuiCol_TabSelectedOverline: uint = 36;
+const ImGuiCol_TabDimmed: uint = 37;
+const ImGuiCol_TabDimmedSelected: uint = 38;
+const ImGuiCol_TabDimmedSelectedOverline: uint = 39;
+const ImGuiCol_PlotLines: uint = 40;
+const ImGuiCol_PlotLinesHovered: uint = 41;
+const ImGuiCol_PlotHistogram: uint = 42;
+const ImGuiCol_PlotHistogramHovered: uint = 43;
+const ImGuiCol_TableHeaderBg: uint = 44;
+const ImGuiCol_TableBorderStrong: uint = 45;
+const ImGuiCol_TableBorderLight: uint = 46;
+const ImGuiCol_TableRowBg: uint = 47;
+const ImGuiCol_TableRowBgAlt: uint = 48;
+const ImGuiCol_TextLink: uint = 49;
+const ImGuiCol_TextSelectedBg: uint = 50;
+const ImGuiCol_DragDropTarget: uint = 51;
+const ImGuiCol_NavCursor: uint = 52;
+const ImGuiCol_NavWindowingHighlight: uint = 53;
+const ImGuiCol_NavWindowingDimBg: uint = 54;
+const ImGuiCol_ModalWindowDimBg: uint = 55;
+const ImGuiCol_COUNT: uint = 56;
+const ImGuiCol_TabActive: uint = 35;
+const ImGuiCol_TabUnfocused: uint = 37;
+const ImGuiCol_TabUnfocusedActive: uint = 38;
+const ImGuiCol_NavHighlight: uint = 52;
+// enum ImGuiStyleVar_
+const ImGuiStyleVar_Alpha: uint = 0;
+const ImGuiStyleVar_DisabledAlpha: uint = 1;
+const ImGuiStyleVar_WindowPadding: uint = 2;
+const ImGuiStyleVar_WindowRounding: uint = 3;
+const ImGuiStyleVar_WindowBorderSize: uint = 4;
+const ImGuiStyleVar_WindowMinSize: uint = 5;
+const ImGuiStyleVar_WindowTitleAlign: uint = 6;
+const ImGuiStyleVar_ChildRounding: uint = 7;
+const ImGuiStyleVar_ChildBorderSize: uint = 8;
+const ImGuiStyleVar_PopupRounding: uint = 9;
+const ImGuiStyleVar_PopupBorderSize: uint = 10;
+const ImGuiStyleVar_FramePadding: uint = 11;
+const ImGuiStyleVar_FrameRounding: uint = 12;
+const ImGuiStyleVar_FrameBorderSize: uint = 13;
+const ImGuiStyleVar_ItemSpacing: uint = 14;
+const ImGuiStyleVar_ItemInnerSpacing: uint = 15;
+const ImGuiStyleVar_IndentSpacing: uint = 16;
+const ImGuiStyleVar_CellPadding: uint = 17;
+const ImGuiStyleVar_ScrollbarSize: uint = 18;
+const ImGuiStyleVar_ScrollbarRounding: uint = 19;
+const ImGuiStyleVar_GrabMinSize: uint = 20;
+const ImGuiStyleVar_GrabRounding: uint = 21;
+const ImGuiStyleVar_TabRounding: uint = 22;
+const ImGuiStyleVar_TabBorderSize: uint = 23;
+const ImGuiStyleVar_TabBarBorderSize: uint = 24;
+const ImGuiStyleVar_TabBarOverlineSize: uint = 25;
+const ImGuiStyleVar_TableAngledHeadersAngle: uint = 26;
+const ImGuiStyleVar_TableAngledHeadersTextAlign: uint = 27;
+const ImGuiStyleVar_ButtonTextAlign: uint = 28;
+const ImGuiStyleVar_SelectableTextAlign: uint = 29;
+const ImGuiStyleVar_SeparatorTextBorderSize: uint = 30;
+const ImGuiStyleVar_SeparatorTextAlign: uint = 31;
+const ImGuiStyleVar_SeparatorTextPadding: uint = 32;
+const ImGuiStyleVar_COUNT: uint = 33;
+// enum ImGuiButtonFlags_
+const ImGuiButtonFlags_None: uint = 0;
+const ImGuiButtonFlags_MouseButtonLeft: uint = 1;
+const ImGuiButtonFlags_MouseButtonRight: uint = 2;
+const ImGuiButtonFlags_MouseButtonMiddle: uint = 4;
+const ImGuiButtonFlags_MouseButtonMask_: uint = 7;
+const ImGuiButtonFlags_EnableNav: uint = 8;
+// enum ImGuiColorEditFlags_
+const ImGuiColorEditFlags_None: uint = 0;
+const ImGuiColorEditFlags_NoAlpha: uint = 2;
+const ImGuiColorEditFlags_NoPicker: uint = 4;
+const ImGuiColorEditFlags_NoOptions: uint = 8;
+const ImGuiColorEditFlags_NoSmallPreview: uint = 16;
+const ImGuiColorEditFlags_NoInputs: uint = 32;
+const ImGuiColorEditFlags_NoTooltip: uint = 64;
+const ImGuiColorEditFlags_NoLabel: uint = 128;
+const ImGuiColorEditFlags_NoSidePreview: uint = 256;
+const ImGuiColorEditFlags_NoDragDrop: uint = 512;
+const ImGuiColorEditFlags_NoBorder: uint = 1024;
+const ImGuiColorEditFlags_AlphaBar: uint = 65536;
+const ImGuiColorEditFlags_AlphaPreview: uint = 131072;
+const ImGuiColorEditFlags_AlphaPreviewHalf: uint = 262144;
+const ImGuiColorEditFlags_HDR: uint = 524288;
+const ImGuiColorEditFlags_DisplayRGB: uint = 1048576;
+const ImGuiColorEditFlags_DisplayHSV: uint = 2097152;
+const ImGuiColorEditFlags_DisplayHex: uint = 4194304;
+const ImGuiColorEditFlags_Uint8: uint = 8388608;
+const ImGuiColorEditFlags_Float: uint = 16777216;
+const ImGuiColorEditFlags_PickerHueBar: uint = 33554432;
+const ImGuiColorEditFlags_PickerHueWheel: uint = 67108864;
+const ImGuiColorEditFlags_InputRGB: uint = 134217728;
+const ImGuiColorEditFlags_InputHSV: uint = 268435456;
+const ImGuiColorEditFlags_DefaultOptions_: uint = 177209344;
+const ImGuiColorEditFlags_DisplayMask_: uint = 7340032;
+const ImGuiColorEditFlags_DataTypeMask_: uint = 25165824;
+const ImGuiColorEditFlags_PickerMask_: uint = 100663296;
+const ImGuiColorEditFlags_InputMask_: uint = 402653184;
+// enum ImGuiSliderFlags_
+const ImGuiSliderFlags_None: uint = 0;
+const ImGuiSliderFlags_Logarithmic: uint = 32;
+const ImGuiSliderFlags_NoRoundToFormat: uint = 64;
+const ImGuiSliderFlags_NoInput: uint = 128;
+const ImGuiSliderFlags_WrapAround: uint = 256;
+const ImGuiSliderFlags_ClampOnInput: uint = 512;
+const ImGuiSliderFlags_ClampZeroRange: uint = 1024;
+const ImGuiSliderFlags_AlwaysClamp: uint = 1536;
+const ImGuiSliderFlags_InvalidMask_: uint = 1879048207;
+// enum ImGuiMouseButton_
+const ImGuiMouseButton_Left: uint = 0;
+const ImGuiMouseButton_Right: uint = 1;
+const ImGuiMouseButton_Middle: uint = 2;
+const ImGuiMouseButton_COUNT: uint = 5;
+// enum ImGuiMouseCursor_
+const ImGuiMouseCursor_None: int = -1;
+const ImGuiMouseCursor_Arrow: int = 0;
+const ImGuiMouseCursor_TextInput: int = 1;
+const ImGuiMouseCursor_ResizeAll: int = 2;
+const ImGuiMouseCursor_ResizeNS: int = 3;
+const ImGuiMouseCursor_ResizeEW: int = 4;
+const ImGuiMouseCursor_ResizeNESW: int = 5;
+const ImGuiMouseCursor_ResizeNWSE: int = 6;
+const ImGuiMouseCursor_Hand: int = 7;
+const ImGuiMouseCursor_NotAllowed: int = 8;
+const ImGuiMouseCursor_COUNT: int = 9;
+// enum ImGuiMouseSource
+const ImGuiMouseSource_Mouse: int = 0;
+const ImGuiMouseSource_TouchScreen: int = 1;
+const ImGuiMouseSource_Pen: int = 2;
+const ImGuiMouseSource_COUNT: int = 3;
+// enum ImGuiCond_
+const ImGuiCond_None: uint = 0;
+const ImGuiCond_Always: uint = 1;
+const ImGuiCond_Once: uint = 2;
+const ImGuiCond_FirstUseEver: uint = 4;
+const ImGuiCond_Appearing: uint = 8;
+// enum ImGuiTableFlags_
+const ImGuiTableFlags_None: uint = 0;
+const ImGuiTableFlags_Resizable: uint = 1;
+const ImGuiTableFlags_Reorderable: uint = 2;
+const ImGuiTableFlags_Hideable: uint = 4;
+const ImGuiTableFlags_Sortable: uint = 8;
+const ImGuiTableFlags_NoSavedSettings: uint = 16;
+const ImGuiTableFlags_ContextMenuInBody: uint = 32;
+const ImGuiTableFlags_RowBg: uint = 64;
+const ImGuiTableFlags_BordersInnerH: uint = 128;
+const ImGuiTableFlags_BordersOuterH: uint = 256;
+const ImGuiTableFlags_BordersInnerV: uint = 512;
+const ImGuiTableFlags_BordersOuterV: uint = 1024;
+const ImGuiTableFlags_BordersH: uint = 384;
+const ImGuiTableFlags_BordersV: uint = 1536;
+const ImGuiTableFlags_BordersInner: uint = 640;
+const ImGuiTableFlags_BordersOuter: uint = 1280;
+const ImGuiTableFlags_Borders: uint = 1920;
+const ImGuiTableFlags_NoBordersInBody: uint = 2048;
+const ImGuiTableFlags_NoBordersInBodyUntilResize: uint = 4096;
+const ImGuiTableFlags_SizingFixedFit: uint = 8192;
+const ImGuiTableFlags_SizingFixedSame: uint = 16384;
+const ImGuiTableFlags_SizingStretchProp: uint = 24576;
+const ImGuiTableFlags_SizingStretchSame: uint = 32768;
+const ImGuiTableFlags_NoHostExtendX: uint = 65536;
+const ImGuiTableFlags_NoHostExtendY: uint = 131072;
+const ImGuiTableFlags_NoKeepColumnsVisible: uint = 262144;
+const ImGuiTableFlags_PreciseWidths: uint = 524288;
+const ImGuiTableFlags_NoClip: uint = 1048576;
+const ImGuiTableFlags_PadOuterX: uint = 2097152;
+const ImGuiTableFlags_NoPadOuterX: uint = 4194304;
+const ImGuiTableFlags_NoPadInnerX: uint = 8388608;
+const ImGuiTableFlags_ScrollX: uint = 16777216;
+const ImGuiTableFlags_ScrollY: uint = 33554432;
+const ImGuiTableFlags_SortMulti: uint = 67108864;
+const ImGuiTableFlags_SortTristate: uint = 134217728;
+const ImGuiTableFlags_HighlightHoveredColumn: uint = 268435456;
+const ImGuiTableFlags_SizingMask_: uint = 57344;
+// enum ImGuiTableColumnFlags_
+const ImGuiTableColumnFlags_None: uint = 0;
+const ImGuiTableColumnFlags_Disabled: uint = 1;
+const ImGuiTableColumnFlags_DefaultHide: uint = 2;
+const ImGuiTableColumnFlags_DefaultSort: uint = 4;
+const ImGuiTableColumnFlags_WidthStretch: uint = 8;
+const ImGuiTableColumnFlags_WidthFixed: uint = 16;
+const ImGuiTableColumnFlags_NoResize: uint = 32;
+const ImGuiTableColumnFlags_NoReorder: uint = 64;
+const ImGuiTableColumnFlags_NoHide: uint = 128;
+const ImGuiTableColumnFlags_NoClip: uint = 256;
+const ImGuiTableColumnFlags_NoSort: uint = 512;
+const ImGuiTableColumnFlags_NoSortAscending: uint = 1024;
+const ImGuiTableColumnFlags_NoSortDescending: uint = 2048;
+const ImGuiTableColumnFlags_NoHeaderLabel: uint = 4096;
+const ImGuiTableColumnFlags_NoHeaderWidth: uint = 8192;
+const ImGuiTableColumnFlags_PreferSortAscending: uint = 16384;
+const ImGuiTableColumnFlags_PreferSortDescending: uint = 32768;
+const ImGuiTableColumnFlags_IndentEnable: uint = 65536;
+const ImGuiTableColumnFlags_IndentDisable: uint = 131072;
+const ImGuiTableColumnFlags_AngledHeader: uint = 262144;
+const ImGuiTableColumnFlags_IsEnabled: uint = 16777216;
+const ImGuiTableColumnFlags_IsVisible: uint = 33554432;
+const ImGuiTableColumnFlags_IsSorted: uint = 67108864;
+const ImGuiTableColumnFlags_IsHovered: uint = 134217728;
+const ImGuiTableColumnFlags_WidthMask_: uint = 24;
+const ImGuiTableColumnFlags_IndentMask_: uint = 196608;
+const ImGuiTableColumnFlags_StatusMask_: uint = 251658240;
+const ImGuiTableColumnFlags_NoDirectResize_: uint = 1073741824;
+// enum ImGuiTableRowFlags_
+const ImGuiTableRowFlags_None: uint = 0;
+const ImGuiTableRowFlags_Headers: uint = 1;
+// enum ImGuiTableBgTarget_
+const ImGuiTableBgTarget_None: uint = 0;
+const ImGuiTableBgTarget_RowBg0: uint = 1;
+const ImGuiTableBgTarget_RowBg1: uint = 2;
+const ImGuiTableBgTarget_CellBg: uint = 3;
+// enum ImGuiMultiSelectFlags_
+const ImGuiMultiSelectFlags_None: uint = 0;
+const ImGuiMultiSelectFlags_SingleSelect: uint = 1;
+const ImGuiMultiSelectFlags_NoSelectAll: uint = 2;
+const ImGuiMultiSelectFlags_NoRangeSelect: uint = 4;
+const ImGuiMultiSelectFlags_NoAutoSelect: uint = 8;
+const ImGuiMultiSelectFlags_NoAutoClear: uint = 16;
+const ImGuiMultiSelectFlags_NoAutoClearOnReselect: uint = 32;
+const ImGuiMultiSelectFlags_BoxSelect1d: uint = 64;
+const ImGuiMultiSelectFlags_BoxSelect2d: uint = 128;
+const ImGuiMultiSelectFlags_BoxSelectNoScroll: uint = 256;
+const ImGuiMultiSelectFlags_ClearOnEscape: uint = 512;
+const ImGuiMultiSelectFlags_ClearOnClickVoid: uint = 1024;
+const ImGuiMultiSelectFlags_ScopeWindow: uint = 2048;
+const ImGuiMultiSelectFlags_ScopeRect: uint = 4096;
+const ImGuiMultiSelectFlags_SelectOnClick: uint = 8192;
+const ImGuiMultiSelectFlags_SelectOnClickRelease: uint = 16384;
+const ImGuiMultiSelectFlags_NavWrapX: uint = 65536;
+// enum ImGuiSelectionRequestType
+const ImGuiSelectionRequestType_None: uint = 0;
+const ImGuiSelectionRequestType_SetAll: uint = 1;
+const ImGuiSelectionRequestType_SetRange: uint = 2;
+// enum ImDrawFlags_
+const ImDrawFlags_None: uint = 0;
+const ImDrawFlags_Closed: uint = 1;
+const ImDrawFlags_RoundCornersTopLeft: uint = 16;
+const ImDrawFlags_RoundCornersTopRight: uint = 32;
+const ImDrawFlags_RoundCornersBottomLeft: uint = 64;
+const ImDrawFlags_RoundCornersBottomRight: uint = 128;
+const ImDrawFlags_RoundCornersNone: uint = 256;
+const ImDrawFlags_RoundCornersTop: uint = 48;
+const ImDrawFlags_RoundCornersBottom: uint = 192;
+const ImDrawFlags_RoundCornersLeft: uint = 80;
+const ImDrawFlags_RoundCornersRight: uint = 160;
+const ImDrawFlags_RoundCornersAll: uint = 240;
+const ImDrawFlags_RoundCornersDefault_: uint = 240;
+const ImDrawFlags_RoundCornersMask_: uint = 496;
+// enum ImDrawListFlags_
+const ImDrawListFlags_None: uint = 0;
+const ImDrawListFlags_AntiAliasedLines: uint = 1;
+const ImDrawListFlags_AntiAliasedLinesUseTex: uint = 2;
+const ImDrawListFlags_AntiAliasedFill: uint = 4;
+const ImDrawListFlags_AllowVtxOffset: uint = 8;
+// enum ImFontAtlasFlags_
+const ImFontAtlasFlags_None: uint = 0;
+const ImFontAtlasFlags_NoPowerOfTwoHeight: uint = 1;
+const ImFontAtlasFlags_NoMouseCursors: uint = 2;
+const ImFontAtlasFlags_NoBakedLines: uint = 4;
+// enum ImGuiViewportFlags_
+const ImGuiViewportFlags_None: uint = 0;
+const ImGuiViewportFlags_IsPlatformWindow: uint = 1;
+const ImGuiViewportFlags_IsPlatformMonitor: uint = 2;
+const ImGuiViewportFlags_OwnedByApp: uint = 4;
+
+// typedef ImGuiID = uint
+// typedef ImS8 = i8
+// typedef ImU8 = u8
+// typedef ImS16 = i16
+// typedef ImU16 = u16
+// typedef ImS32 = int
+// typedef ImU32 = uint
+// typedef ImS64 = i64
+// typedef ImU64 = u64
+// typedef ImGuiCol = int
+// typedef ImGuiCond = int
+// typedef ImGuiDataType = int
+// typedef ImGuiMouseButton = int
+// typedef ImGuiMouseCursor = int
+// typedef ImGuiStyleVar = int
+// typedef ImGuiTableBgTarget = int
+// typedef ImDrawFlags = int
+// typedef ImDrawListFlags = int
+// typedef ImFontAtlasFlags = int
+// typedef ImGuiBackendFlags = int
+// typedef ImGuiButtonFlags = int
+// typedef ImGuiChildFlags = int
+// typedef ImGuiColorEditFlags = int
+// typedef ImGuiConfigFlags = int
+// typedef ImGuiComboFlags = int
+// typedef ImGuiDragDropFlags = int
+// typedef ImGuiFocusedFlags = int
+// typedef ImGuiHoveredFlags = int
+// typedef ImGuiInputFlags = int
+// typedef ImGuiInputTextFlags = int
+// typedef ImGuiItemFlags = int
+// typedef ImGuiKeyChord = int
+// typedef ImGuiPopupFlags = int
+// typedef ImGuiMultiSelectFlags = int
+// typedef ImGuiSelectableFlags = int
+// typedef ImGuiSliderFlags = int
+// typedef ImGuiTabBarFlags = int
+// typedef ImGuiTabItemFlags = int
+// typedef ImGuiTableFlags = int
+// typedef ImGuiTableColumnFlags = int
+// typedef ImGuiTableRowFlags = int
+// typedef ImGuiTreeNodeFlags = int
+// typedef ImGuiViewportFlags = int
+// typedef ImGuiWindowFlags = int
+// typedef ImTextureID = u64
+// typedef ImDrawIdx = u16
+// typedef ImWchar32 = uint
+// typedef ImWchar16 = u16
+// typedef ImWchar = u16
+// typedef ImGuiSelectionUserData = i64
+// typedef ImGuiInputTextCallback = void*
+// typedef ImGuiSizeCallback = void*
+// typedef ImGuiMemAllocFunc = void*
+// typedef ImGuiMemFreeFunc = void*
+// typedef ImDrawCallback = void*
+
+// skipped 'ImGui::CreateContext': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DestroyContext': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCurrentContext': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetCurrentContext': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetIO': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetPlatformIO': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetStyle': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::NewFrame': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndFrame': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Render': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetDrawData': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowDemoWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowMetricsWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowDebugLogWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowIDStackToolWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowAboutWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowStyleEditor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowStyleSelector': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowFontSelector': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowUserGuide': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetVersion': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::StyleColorsDark': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::StyleColorsLight': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::StyleColorsClassic': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Begin': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::End': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginChild': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginChild': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndChild': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsWindowAppearing': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsWindowCollapsed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsWindowFocused': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsWindowHovered': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowDrawList': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowHeight': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowSizeConstraints': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowContentSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowCollapsed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowScroll': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextWindowBgAlpha': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowCollapsed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowFontScale': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowCollapsed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetWindowFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetScrollX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetScrollY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetScrollMaxX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetScrollMaxY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollHereX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollHereY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollFromPosX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetScrollFromPosY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushFont': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopFont': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleColor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleColor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopStyleColor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleVar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleVar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleVarX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushStyleVarY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopStyleVar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushItemFlag': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopItemFlag': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushItemWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopItemWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CalcItemWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushTextWrapPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopTextWrapPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFont': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFontSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFontTexUvWhitePixel': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColorU32': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColorU32': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColorU32': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetStyleColorVec4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCursorScreenPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetCursorScreenPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetContentRegionAvail': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCursorPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCursorPosX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCursorPosY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetCursorPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetCursorPosX': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetCursorPosY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetCursorStartPos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Separator': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SameLine': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::NewLine': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Spacing': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Dummy': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Indent': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Unindent': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginGroup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndGroup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::AlignTextToFramePadding': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetTextLineHeight': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetTextLineHeightWithSpacing': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFrameHeight': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFrameHeightWithSpacing': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextUnformatted': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Text': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextColored': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextColoredV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextDisabled': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextDisabledV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextWrapped': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextWrappedV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LabelText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LabelTextV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BulletText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BulletTextV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SeparatorText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Button': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SmallButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InvisibleButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ArrowButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Checkbox': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CheckboxFlags': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CheckboxFlags': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::RadioButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::RadioButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ProgressBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Bullet': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextLink': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TextLinkOpenURL': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Image': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ImageButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginCombo': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndCombo': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Combo': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Combo': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Combo': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragFloat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragFloat2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragFloat3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragFloat4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragFloatRange2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragInt': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragInt2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragInt3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragInt4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragIntRange2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragScalar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DragScalarN': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderFloat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderFloat2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderFloat3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderFloat4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderAngle': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderInt': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderInt2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderInt3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderInt4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderScalar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SliderScalarN': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::VSliderFloat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::VSliderInt': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::VSliderScalar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputTextMultiline': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputTextWithHint': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputFloat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputFloat2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputFloat3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputFloat4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputInt': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputInt2': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputInt3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputInt4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputDouble': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputScalar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::InputScalarN': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorEdit3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorEdit4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorPicker3': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorPicker4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetColorEditOptions': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNode': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNode': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNode': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeEx': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeEx': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeEx': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeExV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreeNodeExV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreePush': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreePush': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TreePop': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetTreeNodeToLabelSpacing': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CollapsingHeader': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CollapsingHeader': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemOpen': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemStorageID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Selectable': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Selectable': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginMultiSelect': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndMultiSelect': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemSelectionUserData': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemToggledSelection': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginListBox': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndListBox': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ListBox': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ListBox': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PlotLines': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PlotLines': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PlotHistogram': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PlotHistogram': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Value': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Value': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Value': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Value': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginMenuBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndMenuBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginMainMenuBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndMainMenuBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginMenu': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndMenu': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::MenuItem': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::MenuItem': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginTooltip': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndTooltip': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetTooltip': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetTooltipV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginItemTooltip': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetItemTooltip': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetItemTooltipV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginPopupModal': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::OpenPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::OpenPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::OpenPopupOnItemClick': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CloseCurrentPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginPopupContextItem': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginPopupContextWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginPopupContextVoid': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsPopupOpen': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginTable': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndTable': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableNextRow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableNextColumn': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableSetColumnIndex': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableSetupColumn': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableSetupScrollFreeze': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableHeader': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableHeadersRow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableAngledHeadersRow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetSortSpecs': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetColumnCount': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetColumnIndex': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetRowIndex': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetColumnName': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetColumnFlags': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableSetColumnEnabled': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableGetHoveredColumn': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TableSetBgColor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Columns': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::NextColumn': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColumnIndex': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColumnWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetColumnWidth': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColumnOffset': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetColumnOffset': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetColumnsCount': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginTabBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndTabBar': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginTabItem': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndTabItem': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::TabItemButton': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetTabItemClosed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogToTTY': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogToFile': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogToClipboard': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogFinish': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogButtons': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LogTextV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginDragDropSource': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetDragDropPayload': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndDragDropSource': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginDragDropTarget': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::AcceptDragDropPayload': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndDragDropTarget': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetDragDropPayload': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginDisabled': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndDisabled': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushClipRect': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopClipRect': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetItemDefaultFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetKeyboardFocusHere': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNavCursorVisible': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemAllowOverlap': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemHovered': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemActive': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemFocused': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemClicked': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemVisible': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemEdited': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemActivated': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemDeactivated': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemDeactivatedAfterEdit': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsItemToggledOpen': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsAnyItemHovered': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsAnyItemActive': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsAnyItemFocused': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetItemID': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetItemRectMin': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetItemRectMax': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetItemRectSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMainViewport': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetBackgroundDrawList': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetForegroundDrawList': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsRectVisible': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsRectVisible': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetTime': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetFrameCount': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetDrawListSharedData': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetStyleColorName': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetStateStorage': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetStateStorage': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::CalcTextSize': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorConvertU32ToFloat4': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorConvertFloat4ToU32': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorConvertRGBtoHSV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ColorConvertHSVtoRGB': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsKeyDown': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsKeyPressed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsKeyReleased': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsKeyChordPressed': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetKeyPressedAmount': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetKeyName': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextFrameWantCaptureKeyboard': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::Shortcut': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextItemShortcut': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetItemKeyOwner': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseDown': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseClicked': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseReleased': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseDoubleClicked': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMouseClickedCount': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseHoveringRect': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMousePosValid': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsAnyMouseDown': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMousePos': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMousePosOnOpeningCurrentPopup': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::IsMouseDragging': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMouseDragDelta': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ResetMouseDragDelta': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetMouseCursor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetMouseCursor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetNextFrameWantCaptureMouse': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetClipboardText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetClipboardText': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LoadIniSettingsFromDisk': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::LoadIniSettingsFromMemory': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SaveIniSettingsToDisk': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SaveIniSettingsToMemory': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugTextEncoding': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugFlashStyleColor': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugStartItemPicker': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugCheckVersionAndDataLayout': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugLog': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::DebugLogV': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetAllocatorFunctions': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetAllocatorFunctions': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::MemAlloc': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::MemFree': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushButtonRepeat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopButtonRepeat': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushTabStop': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopTabStop': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetContentRegionMax': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowContentRegionMin': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::GetWindowContentRegionMax': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::BeginChildFrame': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::EndChildFrame': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::ShowStackToolWindow': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::SetItemAllowOverlap': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PushAllowKeyboardFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+// skipped 'ImGui::PopAllowKeyboardFocus': C++ linkage (mangled symbol; wrap it in extern "C")
+

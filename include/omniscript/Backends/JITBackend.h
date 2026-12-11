@@ -1,6 +1,6 @@
 #pragma once
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Backend.h>
+#include <omniscript/Backends/Backend.h>
 
 namespace Omniscript {
 class JITBackend : public Backend {

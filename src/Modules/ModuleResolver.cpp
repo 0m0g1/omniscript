@@ -1,9 +1,9 @@
 // src/Modules/ModuleResolver.cpp
 #include <omniscript/Modules/ModuleResolver.h>
 #include <omniscript/Modules/Sha256.h>
-#include <omniscript/BuildCache.h>
-#include <omniscript/PkgFetch.h>
-#include <omniscript/utils.h>
+#include <omniscript/Driver/BuildCache.h>
+#include <omniscript/Modules/PkgFetch.h>
+#include <omniscript/Core/utils.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>

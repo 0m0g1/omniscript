@@ -1,11 +1,11 @@
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Parser.h>
-#include <omniscript/Tokens.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Frontend/Parser.h>
+#include <omniscript/Frontend/Tokens.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/ModuleAndImportStatements.h>
 #include <omniscript/Statements/FunctionStatement.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/omniscript_pch.h>
 
 namespace Omniscript {

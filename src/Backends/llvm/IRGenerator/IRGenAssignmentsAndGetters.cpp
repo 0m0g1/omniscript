@@ -1,6 +1,6 @@
 // IRGenAssignmentsAndGetters.cpp
 #include <omniscript/Backends/LLVM/IRGenerator.h>
-#include <omniscript/VariableAttributes.h>
+#include <omniscript/Semantic/VariableAttributes.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/WindowsAPILLVMResolver.h>

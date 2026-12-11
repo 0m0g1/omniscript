@@ -5,7 +5,7 @@
 #include <omniscript/Statements/CallableStatement.h>
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Expressions/LiteralExpressions.h>

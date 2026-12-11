@@ -1,5 +1,5 @@
 #include <omniscript/Backends/llvm/IRGenerator.h>
-#include <omniscript/CompilationErrors.h>
+#include <omniscript/Diagnostics/CompilationErrors.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/CLLVMResolver.h>
 
 #include <llvm/ADT/StringMap.h>

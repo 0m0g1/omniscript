@@ -1,8 +1,8 @@
 // src/DocGen.cpp
-#include <omniscript/DocGen.h>
-#include <omniscript/Lexer.h>
-#include <omniscript/Tokens.h>
-#include <omniscript/utils.h>
+#include <omniscript/Tooling/DocGen.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Core/utils.h>
 
 #include <algorithm>
 #include <cctype>

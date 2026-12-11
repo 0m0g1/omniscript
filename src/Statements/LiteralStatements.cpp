@@ -1,11 +1,11 @@
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/SafeRegions.h>
+#include <omniscript/Safety/SafeRegions.h>
 #include <omniscript/Statements/LiteralStatements.h>
 #include <omniscript/Statements/AccessStatements.h>   // MemberAccess (`can as` hook call)
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/Statements/Statement.h>

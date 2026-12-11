@@ -1,8 +1,8 @@
 // Compiler.cpp (replaces the repo's Compiler.cpp; change: do not re-parse sources the engine already parsed)
-#include <omniscript/Compiler.h>
-#include <omniscript/Engine.h>
-#include <omniscript/EngineConfigs.h>
-#include <omniscript/Parser.h>
+#include <omniscript/Driver/Compiler.h>
+#include <omniscript/Driver/Engine.h>
+#include <omniscript/Driver/EngineConfigs.h>
+#include <omniscript/Frontend/Parser.h>
 #include <omniscript/extern/ExternResolver.h>
 #include <omniscript/Statements/ExternHeaderBlock.h>
 #include <filesystem>

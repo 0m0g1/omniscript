@@ -2,10 +2,10 @@
 #include <omniscript/Statements/TypeStatements.h>
 #include <omniscript/Expressions/TypeExpressions.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 #include <omniscript/Types/DerivedTypes.h>
 
 #include <omniscript/Expressions/BlockExpression.h>

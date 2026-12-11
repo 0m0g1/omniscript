@@ -1,8 +1,8 @@
 #pragma once
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Target_config.h>
+#include <omniscript/Target/Target_config.h>
 #include <omniscript/Statements/CallableStatement.h>
-#include <omniscript/LibraryPaths.h>
+#include <omniscript/Target/LibraryPaths.h>
 
 namespace Omniscript {
 

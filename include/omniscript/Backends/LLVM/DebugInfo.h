@@ -1,7 +1,7 @@
 // include/omniscript/Backends/LLVM/DebugInfo.h
 #pragma once
 
-#include <omniscript/FileSpan.h>
+#include <omniscript/Core/FileSpan.h>
 
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DebugInfoMetadata.h>

@@ -16,8 +16,8 @@
 #include <omniscript/Expressions/AccessExpressions.h>
 #include <omniscript/Expressions/CallableExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>
-#include <omniscript/AsmEmit.h>   // after LiteralExpressions.h
-#include <omniscript/SafeRegions.h>
+#include <omniscript/Backends/AsmEmit.h>   // after LiteralExpressions.h
+#include <omniscript/Safety/SafeRegions.h>
 #include <omniscript/Expressions/AssignmentExpression.h>
 #include <omniscript/Expressions/ControlFlowExpressions.h>
 #include <omniscript/Expressions/TryExpression.h>

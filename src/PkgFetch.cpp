@@ -3,7 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #endif
-#include <omniscript/PkgFetch.h>
+#include <omniscript/Modules/PkgFetch.h>
 #include <omniscript/Modules/Sha256.h>
 
 #include <curl/curl.h>

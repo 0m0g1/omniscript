@@ -13,12 +13,12 @@
 #include <omniscript/Statements/StructConstructorStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
-#include <omniscript/Lexer.h>
-#include <omniscript/Parser.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
+#include <omniscript/Frontend/Lexer.h>
+#include <omniscript/Frontend/Parser.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Symboltable.h>
+#include <omniscript/Semantic/Symboltable.h>
 
 #include <omniscript/Expressions/AggregateExpressions.h>
 #include <omniscript/Expressions/BlockExpression.h>
@@ -28,7 +28,7 @@
 #include <omniscript/extern/ExternResolver.h>
 #include <omniscript/Statements/ExternHeaderBlock.h>
 #include <omniscript/Modules/ModuleResolver.h>
-#include <omniscript/BuildCache.h>
+#include <omniscript/Driver/BuildCache.h>
 
 namespace Omniscript {
 

@@ -36,7 +36,7 @@ std::string findExportingSystemLibrary(const std::string& name) {
         if (lit != loaded.end()) mod = lit->second;
         else { mod = LoadLibraryA((std::string(lib) + ".dll").c_str()); loaded[lib] = mod; }
         if (!mod) continue;
-        // Exports are ANSI/wide-suffixed (CopyFileA), but scripts may declare the plain name.
+        // Exports are ANSI/wide-suffixed (CopyFileA), but tools/tools\scripts may declare the plain name.
         if (GetProcAddress(mod, name.c_str()) || GetProcAddress(mod, (name + "A").c_str())) {
             found = lib;
             break;

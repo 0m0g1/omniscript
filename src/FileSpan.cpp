@@ -1,5 +1,5 @@
 // core.cpp
-#include <omniscript/FileSpan.h>
+#include <omniscript/Core/FileSpan.h>
 
 namespace Omniscript {
 // filePosition method definitions

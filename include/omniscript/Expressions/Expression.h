@@ -1,10 +1,10 @@
 #pragma once
 
-#include <omniscript/Tokens.h>
-#include <omniscript/Core.h>
+#include <omniscript/Frontend/Tokens.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Types/BaseType.h>
-#include <omniscript/MemberModifiers.h>
+#include <omniscript/Semantic/MemberModifiers.h>
 
 namespace Omniscript {
     

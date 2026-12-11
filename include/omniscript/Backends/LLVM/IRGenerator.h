@@ -1,14 +1,14 @@
 #pragma once
 
 #include <unordered_set>
-#include <omniscript/Core.h>
-#include <omniscript/utils.h>
+#include <omniscript/Core/Core.h>
+#include <omniscript/Core/utils.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Expressions/Expression.h>
 #include <omniscript/Statements/Statement.h>
-#include <omniscript/Symboltable.h>
-#include <omniscript/EngineConfigs.h>
+#include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Driver/EngineConfigs.h>
 #include <omniscript/Backends/LLVM/DebugInfo.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/StructExpression.h>

@@ -1,5 +1,5 @@
 // src/BuildCache.cpp
-#include <omniscript/BuildCache.h>
+#include <omniscript/Driver/BuildCache.h>
 #include <omniscript/Modules/Sha256.h>
 
 #ifdef _WIN32

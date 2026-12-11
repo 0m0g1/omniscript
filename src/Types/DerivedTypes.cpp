@@ -2,7 +2,7 @@
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/DerivedTypes.h>
 #include <omniscript/Types/TraitCapability.h>
-#include <omniscript/Console.h>
+#include <omniscript/Core/Console.h>
 
 namespace Omniscript {
 

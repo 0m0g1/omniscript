@@ -1,4 +1,4 @@
-#include <omniscript/Core.h>
+#include <omniscript/Core/Core.h>
 #include <omniscript/Types/TraitCapability.h>
 #include <omniscript/Types/BaseType.h>
 #include <omniscript/Types/DerivedTypes.h>

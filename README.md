@@ -67,10 +67,10 @@ All guides live in [`docs/`](docs/) (TODO: confirm paths).
 
 | If you want to... | Read |
 |---|---|
-| Learn the language (also written for AI assistants) | [`OMNISCRIPT_SYNTAX_GUIDE.md`](docs/OMNISCRIPT_SYNTAX_GUIDE.md) |
-| Use or publish packages | [`PACKAGES.md`](docs/PACKAGES.md) |
-| Draw, build GUIs or terminal UIs | [`OMNISCRIPT_UI_CANVAS_GUIDE.md`](docs/OMNISCRIPT_UI_CANVAS_GUIDE.md) |
-| Use interfaces and `can as` | [`OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`](docs/OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md) |
+| Learn the language (also written for AI assistants) | [`OMNISCRIPT_SYNTAX_GUIDE.md`](docs/guide/OMNISCRIPT_SYNTAX_GUIDE.md) |
+| Use or publish packages | [`PACKAGES.md`](docs/guide/PACKAGES.md) |
+| Draw, build GUIs or terminal UIs | [`OMNISCRIPT_UI_CANVAS_GUIDE.md`](docs/guide/OMNISCRIPT_UI_CANVAS_GUIDE.md) |
+| Use interfaces and `can as` | [`OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`](docs/guide/OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md) |
 | See known bugs and limits | [`OMNISCRIPT_BUGS_AND_LIMITATIONS.md`](docs/OMNISCRIPT_BUGS_AND_LIMITATIONS.md) |
 | See what is unverified | [`OMNISCRIPT_OPEN_PROBES.md`](docs/OMNISCRIPT_OPEN_PROBES.md) |
 | See what changed | [`CHANGELOG.md`](CHANGELOG.md) |
@@ -92,7 +92,7 @@ A VS Code extension provides a language server, formatter and debugger (hover, c
 
 ## Examples
 
-Runnable examples are in [`docs/examples/`](docs/examples/), including a Game Boy core and a benchmark suite (`docs/examples/bench/`).
+Runnable examples are in [`examples/`](examples/), including a Game Boy core and a benchmark suite (`benchmarks/`).
 
 ## Known issues
 
@@ -110,7 +110,7 @@ Full lists: `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` and section 16 of the syntax gu
 
 ## Performance
 
-TODO: add the benchmark setup (machine, OS, compiler versions, flags) next to any figure, and link `docs/examples/bench/` so people can reproduce it. Without the setup, don't quote numbers.
+TODO: add the benchmark setup (machine, OS, compiler versions, flags) next to any figure, and link `benchmarks/` so people can reproduce it. Without the setup, don't quote numbers.
 
 ## Contributing
 
