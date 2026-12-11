@@ -21,7 +21,7 @@ if (git status --porcelain) { throw "Working tree is not clean. Commit or stash 
 
 $map = New-Object System.Collections.Generic.List[object]   # @(old, new) pairs for the path rewrite
 
-function Mv([string]$from, [string]$to) {
+function Move-Git([string]$from, [string]$to) {
     if (-not (Test-Path -LiteralPath $from)) { Write-Warning "missing, skipped: $from"; return }
     if (Test-Path -LiteralPath $to) { throw "destination already exists: $to" }
     $dir = Split-Path $to -Parent
@@ -32,8 +32,8 @@ function Mv([string]$from, [string]$to) {
 }
 
 # Moves every name in $names from $srcDir into $dstDir (files or folders).
-function MvAll([string]$srcDir, [string[]]$names, [string]$dstDir) {
-    foreach ($n in $names) { Mv "$srcDir/$n" "$dstDir/$n" }
+function Move-GitGroup([string]$srcDir, [string[]]$names, [string]$dstDir) {
+    foreach ($n in $names) { Move-Git "$srcDir/$n" "$dstDir/$n" }
 }
 
 # ------------------------------------------------------------------ 1. docs
@@ -43,10 +43,10 @@ $guide = 'intro.md','overview.md','gettingstarted.md','syntax.md','datatypes.md'
          'ffi.md','externalbindings.md','ui-guide.md','OMNISCRIPT_SYNTAX_GUIDE.md',
          'OMNISCRIPT_UI_CANVAS_GUIDE.md','OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md',
          'OMNISCRIPT_MODULE_SYSTEM.md','PACKAGES.md'
-MvAll 'docs' $guide 'docs/guide'
+Move-GitGroup 'docs' $guide 'docs/guide'
 
 $compiler = 'Compiler.md','SymbolTable.md','buildinstructions.md','OMNISCRIPT_STD_ARCHITECTURE.md'
-MvAll 'docs' $compiler 'docs/compiler'
+Move-GitGroup 'docs' $compiler 'docs/compiler'
 
 $internal = 'OMNISCRIPT_CAN_AS_HANDOFF.md','OMNISCRIPT_CAN_AS_INTERFACES_HANDOFF.md',
             'OMNISCRIPT_CLASS_CONTEXT_DUMP_11.txt','OMNISCRIPT_HIGHLEVEL_PLAN.md',
@@ -54,10 +54,10 @@ $internal = 'OMNISCRIPT_CAN_AS_HANDOFF.md','OMNISCRIPT_CAN_AS_INTERFACES_HANDOFF
             'OMNISCRIPT_SAFETY_CONTEXT.txt','OMNISCRIPT_STD_MODULE_PLAN.md','OMNISCRIPT_STD_PLAN.md',
             'OMNISCRIPT_TESTING_PROJECTS.md','OMNISCRIPT_bgs_context.txt',
             'omniscript-cross-platform-plan.md','temp.md'
-MvAll 'docs' $internal 'docs/internal'
+Move-GitGroup 'docs' $internal 'docs/internal'
 
-Mv 'book' 'docs/compiler/api'
-Mv 'docs/CHANGELOG.md' 'CHANGELOG.md'
+Move-Git 'book' 'docs/compiler/api'
+Move-Git 'docs/CHANGELOG.md' 'CHANGELOG.md'
 # docs/std.md, docs/std-index.md stay: Osengine --doc-all / --doc-list writes them there.
 # docs/OMNISCRIPT_BUGS_AND_LIMITATIONS.md stays at the top of docs/.
 
@@ -66,54 +66,54 @@ Write-Host "== examples and tests" -ForegroundColor Cyan
 $ex = 'docs/examples'
 
 # Benchmarks
-Mv "$ex/bench" 'benchmarks'
+Move-Git "$ex/bench" 'benchmarks'
 
 # Language feature demos
-MvAll $ex @('01_null_safety_bad.os','01_null_safety_good.os','classes.os','enums.os','generics.os',
+Move-GitGroup $ex @('01_null_safety_bad.os','01_null_safety_good.os','classes.os','enums.os','generics.os',
             'namespaces.os','strings.os','types.os','function-overloading.os','templatestructs.os',
             'osobject.os','destructor_demo.os','ownership_demo.os','forloop.os','Rc.os',
             'assembly.os','Embedded.os','ffisample.h') 'examples/language'
 
 # Small programs and std library use
-MvAll $ex @('hello.os','hello_2.os','fib.os','factorial.os','bf.os','Calculator.os','word_counter.os',
+Move-GitGroup $ex @('hello.os','hello_2.os','fib.os','factorial.os','bf.os','Calculator.os','word_counter.os',
             'date.os','time.os','timer.os','path.os','file.os','json.os','http.os','math.os',
             '03_script_speed.os','mini.os','grep','computer_assignment','pharmacy','gb') 'examples/programs'
 
 # Graphics, UI, audio
-MvAll $ex @('02_window.os','bouncer.os','city.os','dual_particles.os','graphics.os',
+Move-GitGroup $ex @('02_window.os','bouncer.os','city.os','dual_particles.os','graphics.os',
             'graphicsbeautiful.os','filepicker_demo.os','titlebar_demo.os','showcase.os',
             'dual_window_city','opengl','vk','audio','osbrowser') 'examples/graphics'
-MvAll $ex @('icon.ico','icon.png') 'examples/assets'
+Move-GitGroup $ex @('icon.ico','icon.png') 'examples/assets'
 
 # Bare metal / embedded
-MvAll $ex @('mini_os','esp','interrupts','serial_hello.os') 'examples/systems'
+Move-GitGroup $ex @('mini_os','esp','interrupts','serial_hello.os') 'examples/systems'
 
 # Probes (single-question compiler checks)
-Mv "$ex/probes" 'tests/probes'
-Mv "$ex/probe" 'tests/probes/p33'
-Mv "$ex/syntax_probe" 'tests/probes/syntax'
+Move-Git "$ex/probes" 'tests/probes'
+Move-Git "$ex/probe" 'tests/probes/p33'
+Move-Git "$ex/syntax_probe" 'tests/probes/syntax'
 # docs/examples/k_probe.os is an exact copy of probes/k_probe.os
 git rm -q -- "$ex/k_probe.os"; $map.Add(@("$ex/k_probe.os", 'tests/probes/k_probe.os'))
 Get-ChildItem $ex -File | Where-Object {
     $_.Name -match '^(p\d+[a-z]?_|q\d+_)' -or $_.Name -match 'probe'
-} | ForEach-Object { Mv "$ex/$($_.Name)" "tests/probes/$($_.Name)" }
+} | ForEach-Object { Move-Git "$ex/$($_.Name)" "tests/probes/$($_.Name)" }
 
 # Regression tests by area
-Get-ChildItem $ex -File -Filter 'match_*.os' | ForEach-Object { Mv "$ex/$($_.Name)" "tests/match/$($_.Name)" }
-Mv "$ex/ownership" 'tests/ownership'
-MvAll $ex @('align_tests','offsetoff_tests','packed_patch','volatile_tests','asm_patch') 'tests/layout'
-Mv "$ex/tests_ffi" 'tests/ffi'
-MvAll $ex @('mod_a.os','mod_b.os','modtest.os') 'tests/modules'
+Get-ChildItem $ex -File -Filter 'match_*.os' | ForEach-Object { Move-Git "$ex/$($_.Name)" "tests/match/$($_.Name)" }
+Move-Git "$ex/ownership" 'tests/ownership'
+Move-GitGroup $ex @('align_tests','offsetoff_tests','packed_patch','volatile_tests','asm_patch') 'tests/layout'
+Move-Git "$ex/tests_ffi" 'tests/ffi'
+Move-GitGroup $ex @('mod_a.os','mod_b.os','modtest.os') 'tests/modules'
 
 # Everything left in docs/examples is a test / scratch file
-Get-ChildItem $ex | ForEach-Object { Mv "$ex/$($_.Name)" "tests/misc/$($_.Name)" }
+Get-ChildItem $ex | ForEach-Object { Move-Git "$ex/$($_.Name)" "tests/misc/$($_.Name)" }
 $map.Add(@($ex, 'examples'))   # any remaining generic link to the old folder
 
 # ------------------------------------------------------------------ 3. tools
 Write-Host "== tools" -ForegroundColor Cyan
-Mv 'installer' 'tools/installer'
-Mv 'scripts'   'tools/scripts'
-Mv 'resources' 'tools/resources'
+Move-Git 'installer' 'tools/installer'
+Move-Git 'scripts'   'tools/scripts'
+Move-Git 'resources' 'tools/resources'
 
 # ------------------------------------------------------------------ 4. headers
 Write-Host "== headers" -ForegroundColor Cyan
