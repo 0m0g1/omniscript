@@ -1,13 +1,16 @@
 // standard/1/List.os
-// Tier 2: growable array List<T>. Owns its buffer: call free() when done (no destructors yet).
-// NEVER copy a List with `=` (double free); everything that can fail returns bool.
-// If T itself owns memory (e.g. String), free the elements first, then the list.
+// Tier 2: growable array List<T>. Frees its buffer automatically when it goes out of scope.
+// `let b = a;` makes a copy of the buffer. Elements are copied bit for bit and are NOT destroyed
+// by the list: if T itself owns memory (e.g. String), free the elements yourself.
 //
 //   let xs: List.List<i32>;
-//   xs.push(10); xs.push(20);
-//   let v: i32 = 0;
-//   if (xs.get(1, &v)) { ... }
-//   xs.free();
+//   xs += 20;                 // append  (same as xs.append(20) / xs.push(20))
+//   xs.prepend(10);           // [10, 20]
+//   let ys = xs + 30;         // new list [10, 20, 30]; xs is unchanged
+//   xs -= 10;                 // removes the first 10
+//   let zs = ys - 30;         // new list without the first 30
+//
+// `-`, `-=` and remove() compare elements with ==.
 
 module Core = import "standard/1/Core.os";
 module CMem = import "standard/1/c/mem.os";
@@ -31,6 +34,23 @@ struct List<T> {
     data: T* = nullptr;
     len: u64 = 0;
     cap: u64 = 0;
+
+    constructor() { }
+
+    // Copy constructor: the new list gets its own buffer.
+    constructor(o: List<T>&) {
+        if (!this.reserve(o.len)) Core.panic("List: out of memory while copying");
+        let i: u64 = 0;
+        while (i < o.len) {
+            this.data[i] = o.data[i];
+            i = i + 1;
+        }
+        this.len = o.len;
+    }
+
+    ~destructor() {
+        this.free();
+    }
 
     reserve(n: u64) => bool {
         if (n <= this.cap) return true;
@@ -131,4 +151,53 @@ struct List<T> {
             j = j - 1;
         }
     }
+
+    append(v: T) => bool { return this.push(v); }
+    prepend(v: T) => bool { return this.insert(0, v); }
+
+    // Removes the first element equal to v. Returns false if there is none.
+    remove(v: T) => bool {
+        let i: u64 = 0;
+        while (i < this.len) {
+            if (this.data[i] == v) return this.removeAt(i);
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // ---- operators ----
+
+    can += (v: T) => void {
+        if (!this.push(v)) Core.panic("List: out of memory");
+    }
+
+    can -= (v: T) => void { this.remove(v); }
+
+    can + (v: T) => List<T> {
+        let out: List<T>;
+        if (!out.reserve(this.len + 1)) Core.panic("List: out of memory");
+        let i: u64 = 0;
+        while (i < this.len) {
+            out.push(this.data[i]);
+            i = i + 1;
+        }
+        out.push(v);
+        return out;
+    }
+
+    can - (v: T) => List<T> {
+        let out: List<T>;
+        let skipped: bool = false;
+        let i: u64 = 0;
+        while (i < this.len) {
+            if (!skipped && this.data[i] == v) {
+                skipped = true;
+            } else {
+                out.push(this.data[i]);
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
 }

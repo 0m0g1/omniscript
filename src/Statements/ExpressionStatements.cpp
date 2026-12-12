@@ -1,4 +1,5 @@
 // src/Statements/ExpressionStatements.cpp
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Diagnostics/FixSuggestions.h>
 #include <omniscript/Safety/SafeRegions.h>
@@ -75,6 +76,12 @@ bool hasOperatorMethod(SymbolTableType scope, const std::shared_ptr<Type>& t, co
     if (t->isPointer()) return false;
     auto udt = std::dynamic_pointer_cast<UserDefinedType>(t);
     if (!udt) return false;
+    // A generic instance is created lazily. Make it exist before looking for its operators, otherwise
+    // `xs += v` as the first use of a `List<T>` finds none (member calls already do this).
+    if (!udt->templateName.empty() && !udt->typeArgs.empty() &&
+        GenericInstantiator::hasTemplate(udt->templateName)) {
+        GenericInstantiator::ensureInstance(udt);
+    }
     for (const std::string& n : { udt->name, canonicalTypeName(udt->name) }) {
         const std::string method = n + ".operator" + suffix;
         if (scope->get(method) || !scope->getOverloads(method).empty()) return true;

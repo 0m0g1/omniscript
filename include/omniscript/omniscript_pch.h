@@ -55,13 +55,14 @@
 #elif defined(__linux__) || defined(__APPLE__)
     #include <sys/resource.h>
     #include <unistd.h>
-    if defined(__APPLE__)
+    #if defined(__APPLE__)
         #include <mach/mach.h>
         #include <sys/utsname.h>
         #include <TargetConditionals.h>
     #elif defined(__linux__)
         #include <sys/utsname.h>
         #include <malloc.h>
+    #endif
 #endif
 
 #if defined(__AVX512F__)

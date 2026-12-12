@@ -131,6 +131,9 @@ public:
     // Expressions of instances created since the last call. Emit them before their first use.
     static std::vector<std::shared_ptr<Expression>> drainPending();
 
+    // Queue a type synthesised during expression (e.g. an anonymous struct) so codegen declares it.
+    static void queueForEmit(const std::shared_ptr<Expression>& expr) { pending().push_back(expr); }
+
 private:
     static std::map<std::string, Template>& templates();
     static std::map<std::string, bool>& instances();   // instance name -> created

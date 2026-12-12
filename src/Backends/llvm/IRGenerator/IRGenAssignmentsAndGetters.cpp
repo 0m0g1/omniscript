@@ -335,6 +335,18 @@ llvm::Value* IRGenerator::assignVariable(
                 // aggregates evaluate to their address; copy the value
                 newValue = Builder->CreateLoad(type, newValue);
             }
+            if (auto* st = llvm::dyn_cast_or_null<llvm::StructType>(type);
+                statement->isReassignment && st && st->hasName() && findCopyConstructor(st->getName().str())) {
+                if (llvm::Function* dtor = findDestructor(st->getName().str())) {
+                    llvm::Value* source = nullptr;
+                    if (auto* load = llvm::dyn_cast<llvm::LoadInst>(newValue)) source = load->getPointerOperand();
+                    const bool temporary = source && (source->getName().starts_with("__anonymous_") ||
+                                                      source->getName().starts_with("__ctor_tmp_"));
+                    newValue = copyOwnedStruct(newValue, type);
+                    Builder->CreateCall(dtor, { existingVar });
+                    if (temporary) unregisterDtorLocal(source);   // moved into the variable
+                }
+            }
             llvm::StoreInst* store = Builder->CreateStore(newValue, existingVar, isVolatile || volatileStorage.count(existingVar) > 0);
             store->setAlignment(activeModule->getDataLayout().getPrefTypeAlign(newValue->getType()));
         }
@@ -825,6 +837,7 @@ llvm::Value* IRGenerator::assignVariable(
                 }
             }
             
+            if (!freshTemp) initValue = copyOwnedStruct(initValue, alloca->getAllocatedType());
             llvm::StoreInst* store = Builder->CreateStore(initValue, alloca, isVolatile);
             store->setAlignment(align);
             if (freshTemp) unregisterDtorLocal(freshTemp);   // `alloca` now owns the object

@@ -408,6 +408,25 @@ llvm::Function* IRGenerator::findCopyConstructor(const std::string& structName) 
     return nullptr;
 }
 
+llvm::Value* IRGenerator::copyOwnedStruct(llvm::Value* value, llvm::Type* type) {
+    auto* st = llvm::dyn_cast_or_null<llvm::StructType>(type);
+    if (!value || !st || !st->hasName()) return value;
+    // A value loaded from storage names an existing object. A call result does not: it is already a temporary.
+    auto* load = llvm::dyn_cast<llvm::LoadInst>(value);
+    if (!load) return value;
+    llvm::Value* source = load->getPointerOperand();
+    if (source->getName().starts_with("__anonymous_") || source->getName().starts_with("__ctor_tmp_")) return value;
+    llvm::Function* copyCtor = findCopyConstructor(st->getName().str());
+    if (!copyCtor || !findDestructor(st->getName().str())) return value;
+
+    llvm::Function* fn = Builder->GetInsertBlock()->getParent();
+    llvm::IRBuilder<> entry(&fn->getEntryBlock(), fn->getEntryBlock().begin());
+    llvm::AllocaInst* copy = entry.CreateAlloca(st, nullptr, "assign.copy");
+    Builder->CreateStore(llvm::Constant::getNullValue(st), copy);
+    Builder->CreateCall(copyCtor, { copy, source });
+    return Builder->CreateLoad(st, copy, "assign.val");
+}
+
 // `member = Temp(...)` / `arr[i] = local` moves the object into its new owner, which destroys it.
 // Drop the source from the scope-exit list so it is not destroyed twice.
 void IRGenerator::unregisterDtorLocal(llvm::Value* ptr) {

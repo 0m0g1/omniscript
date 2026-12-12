@@ -5,6 +5,7 @@
 #include <cctype>
 #include <omniscript/Types/Types.h>
 #include <omniscript/Semantic/Symboltable.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Core/Core.h>
 
 namespace Omniscript {
@@ -115,9 +116,11 @@ private:
             }
             ConstructStructPrototype proto(name, body);
             proto.setSpan(getSpan());
-            // Registers the type and stores the StructExpression in `scope` under `name`;
-            // codegen finds it there (IRGenerator::codegen, findStructDecl).
-            if (!proto.express(scope)) return nullptr;
+            // Registers the type in `scope`. The expression is also queued so codegen declares the struct
+            // before the local that uses it is allocated.
+            auto expr = proto.express(scope);
+            if (!expr) return nullptr;
+            GenericInstantiator::queueForEmit(expr);
         }
         return scope->getType(name);
     }

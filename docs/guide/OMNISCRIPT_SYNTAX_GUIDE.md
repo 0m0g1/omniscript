@@ -242,6 +242,15 @@ let arr: Res* = new Res[2]("z");  delete[] arr;
 ```
 - **Differs from C++:** the destructor is spelled literally `~destructor`, not `~TypeName`; the spelling is deliberate [author].
 - Literals: `Pt { x: 1, y: 2 }`, `Pt { 1, 2 }`, `Pt(1, 2)`, `new Pt(1,2)`. With a constructor, args go to it; without, they initialise fields. Unset fields keep defaults.
+- **Object literals without a type name** [test]: use these for one-off grouped values instead of declaring a throwaway struct.
+  ```
+  let player = { name: "Bo", score: 0 };    // the compiler creates the struct type
+  player.score = 10;
+  ```
+  - This is a normal static struct, not a JavaScript object: fields and their types are fixed, and you cannot add a field later.
+  - Without a type, every field needs a name. `{ 800, 600 }` works only where the type is already known (`let c: Config = { 800, 600 };`).
+  - Declare a named `struct` when the type appears in a function signature or field, or needs methods.
+  - It is not a dictionary. For keys known only at run time, use `Map` or `StrMap`.
 - Default ctor/dtor are inserted independently. Destructors run on all exits in reverse order, members after owner; `List<T>` destroys elements.
 - Returning a local by value is a move. Copying a struct with a destructor needs `constructor(o: Buf&)`, else pass a pointer.
 - `arena a { let s: Str.String(a); let n: Res* = new(a) Res("x"); }` frees at block end.

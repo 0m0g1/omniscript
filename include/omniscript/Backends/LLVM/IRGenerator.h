@@ -378,6 +378,9 @@ public:
     void registerDtorLocal(llvm::Value* alloca, llvm::Type* type);
     llvm::Function* findDestructor(const std::string& structName);        // `<Struct>.destructor`, tolerant of mangled suffixes
     llvm::Function* findCopyConstructor(const std::string& structName);   // `<Struct>.constructor(this, o: <Struct>&)`
+    // `let b = a;` / `b = a;`: copies a struct that has a destructor and a copy constructor, so each variable
+    // owns its own resources. Temporaries are returned unchanged (they are moved).
+    llvm::Value* copyOwnedStruct(llvm::Value* value, llvm::Type* type);
     void unregisterDtorLocal(llvm::Value* ptr);   // the value was moved elsewhere (member / element): its new owner destroys it
     void registerDefer(const std::shared_ptr<Expression>& action, SymbolTableType scope);   // `defer`
     void emitDtors(size_t fromDepth, llvm::Value* skip = nullptr);         // emit scopes top..fromDepth, does not pop them
