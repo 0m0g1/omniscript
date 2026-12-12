@@ -11,6 +11,7 @@ inline std::string errorTypeName(const std::shared_ptr<Type>& t) {
     std::string n = t->toString();   // getName() is not distinct per type (int and char* gave the same name)
     if (n.empty()) n = t->getName();
     if (n == "* String") n = "* Char";   // a string literal is typed `* String`; the guide's string type is `char*`
+    if (n == "String") n = "* Char";     // the `string` type is also a pointer to text: `catch (e: string)` takes a thrown literal / char*
     return n;
 }
 

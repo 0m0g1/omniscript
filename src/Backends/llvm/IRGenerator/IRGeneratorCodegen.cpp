@@ -1104,7 +1104,11 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         llvm::Value* val = codegen(ret->value, scope);
         // Aggregates evaluate to their address (arr[i], this.field, a local struct): a by-value
         // return of a struct/array needs the value itself.
-        if (val && type && val->getType()->isPointerTy() && (type->isStructTy() || type->isArrayTy())) {
+        // Exception: a function name returned from a closure-typed function is itself a pointer, but it is not the
+        // address of a {code, env} pair. createReturn turns it into one (makeClosureValue), so it must stay a Function.
+        const bool fnReturnedAsClosure = val && type == closureStructType() && llvm::isa<llvm::Function>(val);
+        if (val && type && val->getType()->isPointerTy() && (type->isStructTy() || type->isArrayTy()) &&
+            !fnReturnedAsClosure) {
             val = Builder->CreateLoad(type, val, "ret.load");
         }
         if (val && isUnsignedOmniType(ret->value->getType())) unsignedValues.insert(val);

@@ -10,6 +10,7 @@
 #include <omniscript/Statements/ExpressionStatements.h>
 #include <omniscript/Statements/ObjectLiteralStatement.h>
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
+#include <omniscript/Statements/FunctionStatement.h>
 #include <omniscript/Core/Core.h>
 #include <omniscript/Core/utils.h>
 #include <omniscript/Frontend/Parser.h>
@@ -567,6 +568,29 @@ std::shared_ptr<Statement> Parser::factor() {
     } else if (currentToken.getType() == TokenTypes::Null) {
         eat(TokenTypes::Null);
         left = std::make_shared<Null>();
+    }
+
+    // `move(a) function(x: T) => R { ... }` as an expression (`let c: closure(T) => R = move(a) function(...) ...`).
+    // `move` is a keyword only for `move ( <identifier> ) function (`; any other use of the name stays an ordinary call.
+    // The lambda is parsed exactly like an anonymous function and then marked as a move closure, the same two fields
+    // parseMoveFunction sets for the statement form.
+    else if (currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "move" &&
+             lexer.peekToken(1).getType() == TokenTypes::LeftParen &&
+             lexer.peekToken(2).getType() == TokenTypes::Identifier &&
+             lexer.peekToken(3).getType() == TokenTypes::RightParen &&
+             lexer.peekToken(4).getType() == TokenTypes::Function &&
+             lexer.peekToken(5).getType() == TokenTypes::LeftParen) {
+        eat(TokenTypes::Identifier);                       // the contextual keyword `move`
+        eat(TokenTypes::LeftParen);
+        const std::string arenaName = currentToken.getValue();
+        eat(TokenTypes::Identifier);
+        eat(TokenTypes::RightParen);
+        eat(TokenTypes::Function);
+        left = parseLambdaFunction();
+        if (auto decl = std::dynamic_pointer_cast<FunctionDeclaration>(left)) {
+            decl->isMove = true;
+            decl->moveArena = arenaName;
+        }
     }
 
     // Anonymous function expression: `function(a: T) => R { ... }` / `fn<T>(a: T) => R { ... }`.
