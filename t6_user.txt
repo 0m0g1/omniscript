@@ -1,0 +1,117 @@
+define %omni.closure @"makeAdder(A.Arena*,Int32)"(ptr nofree captures(none) %a, i32 %k) local_unnamed_addr #9 {
+entry:
+  %0 = load ptr, ptr %a, align 8
+  %eqtmp.i = icmp eq ptr %0, null
+  br i1 %eqtmp.i, label %then.i, label %sc.rhs.i
+
+sc.rhs.i:                                         ; preds = %entry
+  %1 = getelementptr inbounds nuw i8, ptr %a, i64 8
+  %2 = load i64, ptr %1, align 8
+  %addtmp1.i = add i64 %2, 32
+  %3 = getelementptr inbounds nuw i8, ptr %a, i64 16
+  %4 = load i64, ptr %3, align 8
+  %ugttmp.i = icmp ugt i64 %addtmp1.i, %4
+  br i1 %ugttmp.i, label %then.i, label %ifcont17.i
+
+then.i:                                           ; preds = %sc.rhs.i, %entry
+  %5 = tail call dereferenceable_or_null(65536) ptr @malloc(i64 65536)
+  call void @llvm.assume(i1 true) [ "nonnull"(ptr %5) ]
+  %ptrtoint.i = ptrtoint ptr %0 to i64
+  store i64 %ptrtoint.i, ptr %5, align 8
+  store ptr %5, ptr %a, align 8
+  %6 = getelementptr inbounds nuw i8, ptr %a, i64 16
+  store i64 65536, ptr %6, align 8
+  br label %ifcont17.i
+
+ifcont17.i:                                       ; preds = %sc.rhs.i, %then.i
+  %addtmp21.pre-phi.i = phi i64 [ 48, %then.i ], [ %addtmp1.i, %sc.rhs.i ]
+  %7 = phi i64 [ 16, %then.i ], [ %2, %sc.rhs.i ]
+  %8 = phi ptr [ %5, %then.i ], [ %0, %sc.rhs.i ]
+  %ptrtoint18.i = ptrtoint ptr %8 to i64
+  %9 = getelementptr inbounds nuw i8, ptr %a, i64 8
+  %addtmp19.i = add i64 %7, %ptrtoint18.i
+  %inttoptr.i = inttoptr i64 %addtmp19.i to ptr
+  store i64 %addtmp21.pre-phi.i, ptr %9, align 8
+  %10 = getelementptr inbounds nuw i8, ptr %inttoptr.i, i64 8
+  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(24) %10, i8 0, i64 24, i1 false)
+  %11 = getelementptr inbounds nuw i8, ptr %inttoptr.i, i64 16
+  store i32 %k, ptr %11, align 1
+  store ptr %11, ptr %inttoptr.i, align 8
+  %ret.load.unpack = load ptr, ptr @"addK(Int32)", align 8
+  %12 = insertvalue %omni.closure poison, ptr %ret.load.unpack, 0
+  %ret.load.unpack1 = load ptr, ptr getelementptr inbounds nuw (i8, ptr @"addK(Int32)", i64 8), align 8
+  %ret.load2 = insertvalue %omni.closure %12, ptr %ret.load.unpack1, 1
+  ret %omni.closure %ret.load2
+}
+
+define i32 @"addK(Int32)"(ptr nofree readonly captures(none) %env, i32 %x) local_unnamed_addr #18 {
+entry:
+  %cap.0 = load ptr, ptr %env, align 8
+  %k.val = load i32, ptr %cap.0, align 4
+  %addtmp = add i32 %k.val, %x
+  ret i32 %addtmp
+}
+
+define range(i32 0, 2) i32 @main() local_unnamed_addr {
+entry:
+  %0 = tail call i32 @_setmode(i32 0, i32 32768)
+  %1 = tail call i32 @_setmode(i32 1, i32 32768)
+  %2 = tail call i32 @_setmode(i32 2, i32 32768)
+  %err.flag.i = load i8, ptr @__omni_err_flag, align 1
+  %err.raised.not.i = icmp eq i8 %err.flag.i, 0
+  br i1 %err.raised.not.i, label %err.cont5.i, label %uncaught
+
+err.cont5.i:                                      ; preds = %entry
+  %3 = tail call dereferenceable_or_null(65536) ptr @malloc(i64 65536)
+  call void @llvm.assume(i1 true) [ "nonnull"(ptr %3) ]
+  store i64 0, ptr %3, align 8
+  %ptrtoint18.i.i.i = ptrtoint ptr %3 to i64
+  %addtmp19.i.i.i = add i64 %ptrtoint18.i.i.i, 16
+  %inttoptr.i.i.i = inttoptr i64 %addtmp19.i.i.i to ptr
+  %4 = getelementptr inbounds nuw i8, ptr %inttoptr.i.i.i, i64 8
+  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(24) %4, i8 0, i64 24, i1 false)
+  %5 = getelementptr inbounds nuw i8, ptr %inttoptr.i.i.i, i64 16
+  store i32 10, ptr %5, align 1
+  store ptr %5, ptr %inttoptr.i.i.i, align 8
+  %ret.load.unpack1.i.i = load ptr, ptr getelementptr inbounds nuw (i8, ptr @"addK(Int32)", i64 8), align 8
+  %ret.load.unpack.i.i = load ptr, ptr @"addK(Int32)", align 8
+  %6 = tail call i32 %ret.load.unpack.i.i(ptr %ret.load.unpack1.i.i, i32 5), !inline_history !7
+  %err.flag6.i = load i8, ptr @__omni_err_flag, align 1
+  %err.raised7.not.i = icmp eq i8 %err.flag6.i, 0
+  br i1 %err.raised7.not.i, label %err.cont9.i, label %uncaught
+
+err.cont9.i:                                      ; preds = %err.cont5.i
+  %int.cast.i.i = sext i32 %6 to i64
+  tail call void @"Console.println(Int64)"(i64 %int.cast.i.i)
+  %err.flag.i.i = load i8, ptr @__omni_err_flag, align 1
+  %err.raised.not.i.i = icmp eq i8 %err.flag.i.i, 0
+  br i1 %err.raised.not.i.i, label %common.ret, label %uncaught
+
+common.ret:                                       ; preds = %err.cont9.i, %uncaught
+  %common.ret.op = phi i32 [ 1, %uncaught ], [ 0, %err.cont9.i ]
+  ret i32 %common.ret.op
+
+uncaught:                                         ; preds = %err.cont9.i, %err.cont5.i, %entry
+  store i8 1, ptr @__omni_err_flag, align 1
+  %7 = tail call i32 @_write(i32 2, ptr nonnull @uncaught.msg.41, i32 58)
+  br label %common.ret
+}
+
+define range(i32 0, 2) i32 @main.40() local_unnamed_addr {
+entry:
+  %0 = tail call i32 @_setmode(i32 0, i32 32768)
+  %1 = tail call i32 @_setmode(i32 1, i32 32768)
+  %2 = tail call i32 @_setmode(i32 2, i32 32768)
+  %3 = load i8, ptr @__omni_err_flag, align 1
+  %.not = icmp eq i8 %3, 0
+  br i1 %.not, label %common.ret, label %uncaught
+
+common.ret:                                       ; preds = %entry, %uncaught
+  %common.ret.op = phi i32 [ 1, %uncaught ], [ 0, %entry ]
+  ret i32 %common.ret.op
+
+uncaught:                                         ; preds = %entry
+  %4 = tail call i32 @_write(i32 2, ptr nonnull @uncaught.msg.41, i32 58)
+  br label %common.ret
+}
+

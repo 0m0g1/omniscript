@@ -934,8 +934,11 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         // Like any function declared inside a user body, that function is generated at its creation point (below),
         // while the creator's variables are in scope, so it can capture them. Other functions in a block are
         // registered up front and generated later, as before.
+        // `move(a) function f ...` declared in a nested block (e.g. inside `arena a { ... }`) is generated in place for the
+        // same reason: deferred generation runs without the creator's locals in scope, so every captured name would be
+        // reported as "not found in scope".
         auto isInPlaceLambda = [&](const std::shared_ptr<FunctionExpression>& f) {
-            return f->name.rfind("__lambda_", 0) == 0 && !f->isExtern && !f->isIntrinsic && !f->isVarArg &&
+            return (f->name.rfind("__lambda_", 0) == 0 || f->isMove) && !f->isExtern && !f->isIntrinsic && !f->isVarArg &&
                    !bodyStack_.empty() && Builder->GetInsertBlock() &&
                    bodyStack_.back()->getName() != "__top_level__";
         };
