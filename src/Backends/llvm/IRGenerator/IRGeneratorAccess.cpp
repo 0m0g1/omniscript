@@ -250,9 +250,9 @@ llvm::Value* IRGenerator::handleMemberAccess(
         // Struct and array values are passed around as pointers to their storage, so load the
         // value before storing it into an aggregate-typed field (otherwise the pointer itself
         // would be written into the field).
-        if ((currentType->isStructTy() || currentType->isArrayTy()) &&
-            valueToStore->getType()->isPointerTy()) {
-            if (currentType->isStructTy()) unregisterDtorLocal(valueToStore);   // moved into the field
+        if (currentType->isStructTy()) {
+            valueToStore = storeableStruct(valueToStore, currentType);
+        } else if (currentType->isArrayTy() && valueToStore->getType()->isPointerTy()) {
             valueToStore = Builder->CreateLoad(currentType, valueToStore);
         }
         if (valueToStore->getType() != currentType) {
@@ -359,9 +359,8 @@ llvm::Value* IRGenerator::handleArrowAccess(
             return nullptr;
         }
         // Aggregates are passed as addresses; load before storing into an aggregate field
-        if ((fieldType->isStructTy() || fieldType->isArrayTy()) &&
-            valueToStore->getType()->isPointerTy()) {
-            if (fieldType->isStructTy()) unregisterDtorLocal(valueToStore);   // moved into the field
+        if (fieldType->isStructTy()) valueToStore = storeableStruct(valueToStore, fieldType);
+        if (fieldType->isArrayTy() && valueToStore->getType()->isPointerTy()) {
             valueToStore = Builder->CreateLoad(fieldType, valueToStore);
         } else if (valueToStore->getType() != fieldType) {
             valueToStore = generateCast(valueToStore, fieldType);
@@ -593,8 +592,8 @@ llvm::Value* IRGenerator::handleIndexAccess(
             return nullptr;
         }
         
+        if (elemTy->isStructTy()) valueToStore = storeableStruct(valueToStore, elemTy);
         if (isAggregate && valueToStore->getType()->isPointerTy()) {
-            if (elemTy->isStructTy()) unregisterDtorLocal(valueToStore);   // moved into the element
             valueToStore = Builder->CreateLoad(elemTy, valueToStore);
         } else if (valueToStore->getType() != elemTy) {
             valueToStore = generateCast(valueToStore, elemTy);

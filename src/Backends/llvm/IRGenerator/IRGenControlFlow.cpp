@@ -38,6 +38,21 @@ llvm::Value* IRGenerator::createReturn(llvm::Value* returnValue, llvm::Type* exp
         return nullptr;
     }
     
+    // Returning a field, element or global: the owner keeps it, so the caller gets a copy.
+    // Returning a local is still a move.
+    if (returnValue) {
+        auto* st = llvm::dyn_cast<llvm::StructType>(Builder->GetInsertBlock()->getParent()->getReturnType());
+        if (st && st->hasName() && findCopyConstructor(st->getName().str()) && findDestructor(st->getName().str())) {
+            llvm::Value* source = nullptr;
+            if (returnValue->getType()->isPointerTy()) source = returnValue;
+            else if (auto* load = llvm::dyn_cast<llvm::LoadInst>(returnValue)) source = load->getPointerOperand();
+            if (source && !llvm::isa<llvm::AllocaInst>(source->stripPointerCasts())) {
+                if (returnValue->getType()->isPointerTy()) returnValue = Builder->CreateLoad(st, source);
+                returnValue = copyOwnedStruct(returnValue, st);
+            }
+        }
+    }
+
     llvm::Value* moved = nullptr;
     if (auto* ld = llvm::dyn_cast_or_null<llvm::LoadInst>(returnValue)) moved = ld->getPointerOperand()->stripPointerCasts();
     else if (llvm::isa_and_nonnull<llvm::AllocaInst>(returnValue)) moved = returnValue;
@@ -425,6 +440,27 @@ llvm::Value* IRGenerator::copyOwnedStruct(llvm::Value* value, llvm::Type* type) 
     Builder->CreateStore(llvm::Constant::getNullValue(st), copy);
     Builder->CreateCall(copyCtor, { copy, source });
     return Builder->CreateLoad(st, copy, "assign.val");
+}
+
+llvm::Value* IRGenerator::storeableStruct(llvm::Value* value, llvm::Type* type) {
+    auto* st = llvm::dyn_cast_or_null<llvm::StructType>(type);
+    if (!value || !st) return value;
+    llvm::Value* source = nullptr;
+    if (value->getType()->isPointerTy()) source = value;
+    else if (auto* load = llvm::dyn_cast<llvm::LoadInst>(value)) source = load->getPointerOperand();
+    if (!source) return value;   // a call result: already a temporary
+
+    const bool temporary = source->getName().starts_with("__anonymous_") ||
+                           source->getName().starts_with("__ctor_tmp_");
+    const bool copyable = st->hasName() && findCopyConstructor(st->getName().str()) &&
+                          findDestructor(st->getName().str());
+    if (value->getType()->isPointerTy()) {
+        if (!copyable || temporary) unregisterDtorLocal(source);   // moved
+        value = Builder->CreateLoad(st, source);
+    } else if (temporary) {
+        unregisterDtorLocal(source);
+    }
+    return copyable && !temporary ? copyOwnedStruct(value, st) : value;
 }
 
 // `member = Temp(...)` / `arr[i] = local` moves the object into its new owner, which destroys it.

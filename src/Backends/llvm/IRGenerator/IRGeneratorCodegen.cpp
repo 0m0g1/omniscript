@@ -334,9 +334,17 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
     auto pullPending = [&]() {
         for (auto& inst : GenericInstantiator::drainPending()) genericEmitQueue.push_back(inst);
     };
-    auto instanceName = [](const std::shared_ptr<Expression>& e) -> std::string {
+    // A queued instance is a struct or class, possibly wrapped in a block.
+    std::function<std::string(const std::shared_ptr<Expression>&)> instanceName =
+        [&](const std::shared_ptr<Expression>& e) -> std::string {
         if (auto st = std::dynamic_pointer_cast<StructExpression>(e)) return st->name;
         if (auto cl = std::dynamic_pointer_cast<ClassExpression>(e)) return cl->structExpr ? cl->structExpr->name : "";
+        if (auto block = std::dynamic_pointer_cast<BlockExpression>(e)) {
+            for (const auto& v : block->values) {
+                const std::string found = instanceName(v);
+                if (!found.empty()) return found;
+            }
+        }
         return "";
     };
     auto emitOne = [&](size_t idx) {
@@ -357,7 +365,11 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         pullPending();
         for (size_t i = 0; i < genericEmitQueue.size(); ++i) {
             const std::string q = instanceName(genericEmitQueue[i]);
-            if (q == n || (q.size() > n.size() && q.compare(q.size() - n.size() - 1, std::string::npos, "." + n) == 0)) {
+            // `n` may be alias-qualified (`List.List_i32`) while the queued instance is `List_i32`.
+            const size_t aliasDot = n.find('.');
+            const bool aliased = aliasDot != std::string::npos && q == n.substr(aliasDot + 1);
+            if (q == n || q == canonicalTypeName(n) || aliased ||
+                (q.size() > n.size() && q.compare(q.size() - n.size() - 1, std::string::npos, "." + n) == 0)) {
                 emitOne(i);
                 return;
             }

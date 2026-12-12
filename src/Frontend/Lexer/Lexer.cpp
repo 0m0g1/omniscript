@@ -340,7 +340,7 @@ Token Lexer::getNextToken() {
     }
 }
 
-Token Lexer::peekToken(unsigned long long offset) {
+Token Lexer::peekToken(size_t offset) {
     // Check if the token is already in the cache
     // Todo:: cache lookahead tokens
     // if (offset < tokenCache_.size()) {

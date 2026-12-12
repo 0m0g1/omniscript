@@ -1,3 +1,6 @@
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Expressions/CastExpression.h>
 #include <omniscript/Expressions/LiteralExpressions.h>

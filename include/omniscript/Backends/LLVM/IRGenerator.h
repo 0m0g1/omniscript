@@ -381,6 +381,8 @@ public:
     // `let b = a;` / `b = a;`: copies a struct that has a destructor and a copy constructor, so each variable
     // owns its own resources. Temporaries are returned unchanged (they are moved).
     llvm::Value* copyOwnedStruct(llvm::Value* value, llvm::Type* type);
+    // Value to store into a field or element: copies an owned struct, moves a temporary.
+    llvm::Value* storeableStruct(llvm::Value* value, llvm::Type* type);
     void unregisterDtorLocal(llvm::Value* ptr);   // the value was moved elsewhere (member / element): its new owner destroys it
     void registerDefer(const std::shared_ptr<Expression>& action, SymbolTableType scope);   // `defer`
     void emitDtors(size_t fromDepth, llvm::Value* skip = nullptr);         // emit scopes top..fromDepth, does not pop them
