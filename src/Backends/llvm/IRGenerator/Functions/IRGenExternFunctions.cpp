@@ -11,7 +11,8 @@ bool isPosixLibcFunction(const std::string& name) {
         "fdopen", "fileno", "popen", "pclose", "getline", "strdup", "strcasecmp", "strncasecmp",
         "open", "close", "read", "write", "lseek", "isatty", "unlink", "rmdir", "mkdir", "chdir", "getcwd",
         "stat", "opendir", "readdir", "closedir", "realpath", "setenv", "unsetenv", "getpid",
-        "usleep", "nanosleep", "clock_gettime", "gettimeofday", "localtime_r", "gmtime_r", "sysconf"
+        "usleep", "nanosleep", "clock_gettime", "gettimeofday", "localtime_r", "gmtime_r", "sysconf",
+        "pthread_create", "pthread_detach"
     };
     return names.count(name) != 0;
 }
@@ -136,6 +137,16 @@ llvm::Function* IRGenerator::createExternFunction(
 
     llvm::FunctionType* funcType = llvm::FunctionType::get(returnType, paramTypes, isVarArg);
     llvm::Function* function = nullptr;
+
+    // Not a library symbol: the backend defines it once `main` exists (for code that must start the program
+    // itself, like the Android activity glue).
+    if (externName == "__omni_run_program") {
+        function = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage, externName,
+                                          currentModule ? &*currentModule : &*Module);
+        activeScope->set(name, function);
+        activeScope->set(externName, function);
+        return function;
+    }
 
     // Enhanced resolver selection logic
     auto tryAddResolver = [&](const std::string& libPath, auto&& resolverFactory) -> ExternalFunctionResolver* {

@@ -313,6 +313,18 @@ void LLVMAOTBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
 
     if (config.entry.empty()) {
         irGen->addMainFunction();
+
+        if (llvm::Module* m = irGen->getCurrentModule()) {
+            llvm::Function* run = m->getFunction("__omni_run_program");
+            llvm::Function* mainFn = m->getFunction("main");
+            if (run && run->isDeclaration() && mainFn) {
+                llvm::IRBuilder<> b(llvm::BasicBlock::Create(m->getContext(), "entry", run));
+                std::vector<llvm::Value*> args;
+                for (llvm::Argument& a : mainFn->args()) args.push_back(llvm::Constant::getNullValue(a.getType()));
+                b.CreateCall(mainFn, args);
+                b.CreateRetVoid();
+            }
+        }
     } else {
         DEBUG_LOG("Using custom entry point: " + config.entry);
         // Export the entry function under its plain name so a linker can find it.
