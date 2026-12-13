@@ -7,6 +7,7 @@
 module GL = import "standard/1/c/opengl.os";
 module G = import "standard/1/c/glfw.os";
 module CMem = import "standard/1/c/mem.os";
+module CStr = import "standard/1/c/string.os";
 
 // ---- constants ----
 let COLOR_BUFFER_BIT: u32 = 0x4000;
@@ -177,19 +178,11 @@ function isES() => bool {
 
 // Returns src itself when nothing needs changing, otherwise a malloc'd copy (the caller frees it).
 function esSource(src: char*) => char* {
-    let head: char* = "#version 330 core";
-    let i: int = 0;
-    while (i < 17 && (src[i] as int) == (head[i] as int)) { i = i + 1; }
-    if (i < 17) return src;
+    if (CStr.strncmp(src, "#version 330 core", 17) != 0) return src;
     let pre: char* = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;";
-    let np: int = 0; while ((pre[np] as int) != 0) { np = np + 1; }
-    let ns: int = 0; while ((src[ns] as int) != 0) { ns = ns + 1; }
-    let out = CMem.malloc((np + ns) as u64) as char*;
-    let k: int = 0;
-    while (k < np) { out[k] = pre[k]; k = k + 1; }
-    let j: int = 17;
-    while (j < ns) { out[k] = src[j]; k = k + 1; j = j + 1; }
-    out[k] = 0 as char;
+    let out = CMem.malloc((CStr.strlen(pre) + CStr.strlen(src) + 1) as u64) as char*;
+    CStr.strcpy(out, pre);
+    CStr.strcat(out, &src[17]);
     return out;
 }
 

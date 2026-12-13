@@ -62,34 +62,40 @@ function drainInput(fd: int, events: int, queue: void*) => int {
     return 1;   // keep listening
 }
 
-function inputCreated(activity: void*, queue: void*) => void {
+function cbInputCreated(activity: void*, queue: void*) => void {
     AInputQueue_attachLooper(queue, ALooper_forThread(), 1, drainInput as void*, queue);
 }
 
-function inputDestroyed(activity: void*, queue: void*) => void {
+function cbInputDestroyed(activity: void*, queue: void*) => void {
     AInputQueue_detachLooper(queue);
 }
 
-function windowCreated(activity: void*, window: void*) => void { H.windowCreated(window); }
-function windowResized(activity: void*, window: void*) => void { }      // the size is read from the window every frame
-function windowRedrawNeeded(activity: void*, window: void*) => void { }
-function windowDestroyed(activity: void*, window: void*) => void { H.windowDestroyed(window); }
-function focusChanged(activity: void*, focus: int) => void { H.setFocus(focus); }
-function resumed(activity: void*) => void { H.setResumed(1); }
-function paused(activity: void*) => void { H.setResumed(0); }
-function destroyed(activity: void*) => void { H.activityDestroyed(); }
+module Dbg = import "standard/1/c/console.os";
+function cbWindowCreated(activity: void*, window: void*) => void {
+    let info: [160]char;
+    Dbg.snprintf(&info as char*, 160, "app: activity %p, window %p", activity, window);
+    Dbg.logWrite(4, "omniscript", &info as char*);
+    H.windowCreated(window);
+}
+function cbWindowResized(activity: void*, window: void*) => void { }      // the size is read from the window every frame
+function cbWindowRedrawNeeded(activity: void*, window: void*) => void { }
+function cbWindowDestroyed(activity: void*, window: void*) => void { H.windowDestroyed(window); }
+function cbFocusChanged(activity: void*, focus: int) => void { H.setFocus(focus); }
+function cbResumed(activity: void*) => void { H.setResumed(1); }
+function cbPaused(activity: void*) => void { H.setResumed(0); }
+function cbDestroyed(activity: void*) => void { H.activityDestroyed(); }
 
 export "C" function ANativeActivity_onCreate(activity: Activity*, savedState: void*, savedSize: u64) => void {
-    activity.callbacks.onInputQueueCreated = inputCreated as void*;
-    activity.callbacks.onInputQueueDestroyed = inputDestroyed as void*;
-    activity.callbacks.onNativeWindowCreated = windowCreated as void*;
-    activity.callbacks.onNativeWindowResized = windowResized as void*;
-    activity.callbacks.onNativeWindowRedrawNeeded = windowRedrawNeeded as void*;
-    activity.callbacks.onNativeWindowDestroyed = windowDestroyed as void*;
-    activity.callbacks.onWindowFocusChanged = focusChanged as void*;
-    activity.callbacks.onResume = resumed as void*;
-    activity.callbacks.onPause = paused as void*;
-    activity.callbacks.onDestroy = destroyed as void*;
+    activity.callbacks.onInputQueueCreated = cbInputCreated as void*;
+    activity.callbacks.onInputQueueDestroyed = cbInputDestroyed as void*;
+    activity.callbacks.onNativeWindowCreated = cbWindowCreated as void*;
+    activity.callbacks.onNativeWindowResized = cbWindowResized as void*;
+    activity.callbacks.onNativeWindowRedrawNeeded = cbWindowRedrawNeeded as void*;
+    activity.callbacks.onNativeWindowDestroyed = cbWindowDestroyed as void*;
+    activity.callbacks.onWindowFocusChanged = cbFocusChanged as void*;
+    activity.callbacks.onResume = cbResumed as void*;
+    activity.callbacks.onPause = cbPaused as void*;
+    activity.callbacks.onDestroy = cbDestroyed as void*;
     H.activityCreated();
 
     // Android can recreate the activity inside the same process: the program must run only once at a time.

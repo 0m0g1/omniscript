@@ -759,7 +759,9 @@ void LLVMAOTBackend::createSharedLibrary(const std::string& objFile, const std::
         if (clang.empty()) throw CompilationFailed(error);
 
         std::string cmd = "\"" + clang + "\" -shared -o \"" + libFile + "\" \"" + objFile + "\" -llog -landroid -lm -ldl";
-        for (const auto& flag : config.aot.linkerFlags) cmd += " " + flag;
+        for (const auto& flag : linkerDependencies.getLinkerFlags()) cmd += " " + flag;   // EGL, vulkan, GLESv2...
+for (const auto& flag : config.aot.linkerFlags) cmd += " " + flag;
+cmd += " -lGLESv3 -Wl,--no-undefined";
         DEBUG_LOG("Creating Android shared library with command: " + cmd);
 #ifdef _WIN32
         const std::string shellCmd = "\"" + cmd + "\"";   // cmd.exe strips the outer quote pair

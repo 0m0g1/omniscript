@@ -10,7 +10,7 @@ extern "C" fn getcwd(buf: char*, size: u64) => char*;
 extern "C" fn chdir(path: char*) => int;
 extern "C" fn mkdir(path: char*, mode: uint) => int;
 extern "C" fn rmdir(path: char*) => int;
-extern "C" fn access(path: char*, mode: int) => int;
+extern "C" fn stat(path: char*, buf: u8*) => int;
 extern "C" fn sysconf(name: int) => i64;
 
 function _putenv_s(name: char*, value: char*) => int { return setenv(name, value, 1); }
@@ -18,5 +18,9 @@ function _getcwd(buf: char*, size: int) => char* { return getcwd(buf, size as u6
 function _chdir(path: char*) => int { return chdir(path); }
 function _mkdir(path: char*) => int { return mkdir(path, 493); }              // 0755
 function _rmdir(path: char*) => int { return rmdir(path); }
-function _access(path: char*, mode: int) => int { return access(path, mode); }
+// Existence check only (mode is ignored): the compiler cannot resolve access() yet.
+function _access(path: char*, mode: int) => int {
+    let info: [256]u8;                                   // larger than struct stat
+    return stat(path, &info as u8*);
+}
 function GetActiveProcessorCount(group: uint) => uint { return sysconf(84) as uint; }   // _SC_NPROCESSORS_ONLN

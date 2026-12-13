@@ -71,11 +71,19 @@ function glfwWindowHint(h: int, v: int) => void {
 }
 
 // ---- EGL ----
+module Dbg = import "standard/1/c/console.os";
+extern "C" fn eglGetError() => int;
+function dbg(step: char*) => void {
+    let line: [160]char;
+    Dbg.snprintf(&line as char*, 160, "egl: %s (error 0x%x)", step, eglGetError());
+    Dbg.logWrite(4, "omniscript", &line as char*);
+}
+
 function eglSetup() => bool {
     dpy = eglGetDisplay(nullptr);
-    if (dpy == nullptr) return false;
+    if (dpy == nullptr) { dbg("no display"); return false; }
     let maj: int = 0; let mnr: int = 0;
-    if (eglInitialize(dpy, &maj, &mnr) == 0) return false;
+    if (eglInitialize(dpy, &maj, &mnr) == 0) { dbg("initialize failed"); return false; }
     let n: int = 0;
     let depth: int = 24;
     let ok: bool = false;
@@ -84,9 +92,10 @@ function eglSetup() => bool {
         let a: int[15] = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3025, depth, 0x3040, 0x40, 0x3033, 4, 0x3038];
         if (eglChooseConfig(dpy, &a[0], &cfg, 1, &n) != 0 && n > 0) { ok = true; } else { depth = depth - 8; }
     }
-    if (!ok) return false;
+    if (!ok) { dbg("no matching config"); return false; }
     let ca: int[3] = [0x3098, 3, 0x3038];                // EGL_CONTEXT_CLIENT_VERSION 3
     ctx = eglCreateContext(dpy, cfg, nullptr, &ca[0]);
+    if (ctx == nullptr) dbg("create context failed"); else dbg("context ok");
     return ctx != nullptr;
 }
 
@@ -104,12 +113,16 @@ function bindSurface() => void {
         let fmt: int = 0;
         eglGetConfigAttrib(dpy, cfg, 0x302E, &fmt);      // EGL_NATIVE_VISUAL_ID
         ANativeWindow_setBuffersGeometry(w, 0, 0, fmt);
+        let info: [160]char;
+        Dbg.snprintf(&info as char*, 160, "egl: window %p, size %d x %d, format %d", w, H.sW(), H.sH(), fmt);
+        Dbg.logWrite(4, "omniscript", &info as char*);
         surf = eglCreateWindowSurface(dpy, cfg, w, nullptr);
         if (surf != nullptr) {
             eglMakeCurrent(dpy, surf, surf, ctx);
             isCur = true;
             eglSwapInterval(dpy, swapInt);
-        }
+            dbg("surface ok");
+        } else dbg("create surface failed");
     }
     H.ack(g);                                            // the system is waiting for the old surface to go away
 }
@@ -117,9 +130,10 @@ function bindSurface() => void {
 // ---- window ----
 function glfwCreateWindow(w: int, h: int, title: char*, mon: void*, share: void*) => void* {
     if (created) return nullptr;
-    if (!H.waitForWindow(15000)) return nullptr;
+    if (!H.waitForWindow(15000)) { dbg("no native window"); return nullptr; }
     H.snapshot();
     closeFlag = 0;
+    if (clientApi != GLFW_OPENGL_API_VALUE) dbg("client api is not OpenGL");
     if (clientApi == GLFW_OPENGL_API_VALUE) {
         if (!eglSetup()) return nullptr;
         bindSurface();
