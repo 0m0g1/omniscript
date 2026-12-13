@@ -70,6 +70,7 @@ docs/examples/gb/soft_oal.dll
 docs/examples/gb/stb.dll
 docs/examples/gb/webp.dll
 
+examples/programs/gb/data/
 examples/programs/gb/roms/gb-test-roms/
 examples/programs/gb/roms/hhdb/
 examples/programs/gb/roms

@@ -76,6 +76,22 @@ include "examples/programs/gb/emu/ui_helpers.os";
 include "examples/programs/gb/emu/audio_debug.os";
 include "examples/programs/gb/emu/emu_thread.os";
 
+function logScan(path: char*) => void {
+    let m: Str.String;
+    m.set("scan ");
+    m.append(path);
+    if (Fs.isDirectory(path)) { m.append(": dir ok"); } else { m.append(": NOT a directory"); }
+    let es: L.List<Fs.Entry>;
+    if (Fs.scan(path, &es)) {
+        m.append(", entries=");
+        m.appendInt(es.len as int);
+        Fs.freeEntries(&es);
+    } else {
+        m.append(", Fs.scan failed");
+    }
+    Console.println(m.cstr());
+}
+
 function argIs(a: char*, b: char*) => bool {
     let i: int = 0;
     while (a[i] != 0 as char && a[i] == b[i]) { i = i + 1; }
@@ -103,8 +119,19 @@ function main(argc: int, argv: char**) => int {
     // to the app's files folder, so "roms" is relative to it. Put ROMs there with adb.
     let plat0: int = Sys.platform()[0];
     if (plat0 == 97) {                          // 'a' = "android"
+        logScan("roms");
+        logScan("/sdcard/Android/data/com.omniscript.emu/files/roms");
+        logScan("/storage/emulated/0/Android/data/com.omniscript.emu/files/roms");
         SKIPPED = 0;
-        if (scanFolder("roms", 0) > 0) { libSave(); }
+        // app-private <files>/roms (adb run-as) and the app-specific external folder, which plain `adb push` can write
+        let found: int = scanFolder("roms", 0);
+        found = found + scanFolder("/sdcard/Android/data/com.omniscript.emu/files/roms", 0);
+        if (found > 0) { libSave(); }
+                let lm: Str.String;
+        lm.set("library after scan: ");
+        lm.appendInt(LCOUNT);
+        lm.append(" games");
+        Console.println(lm.cstr());
     }
     let startScreen: int = 0;
     startScreen = 2;
@@ -579,7 +606,7 @@ function main(argc: int, argv: char**) => int {
             let nowS: int = Time.unixSeconds() as int;
             let wW: int = win.width();
             let winH: int = win.height();       // full window height (pen.* coordinates)
-            let wH: int = winH - TB_H;          // height below the title bar (all layout maths)
+            let wH: int = winH - TB_H - TOP_PAD;   // height below the title bar (all layout maths)
             let goLib: bool = false;
 
             if (win.keyPressed(298) || dbgB.clicked) {
@@ -1355,7 +1382,7 @@ function main(argc: int, argv: char**) => int {
                 let w: float = (scrW as float) * sc;
                 let h: float = (scrH as float) * sc;
                 let ox: float = (areaW - w) / 2.0;
-                let oy: float = (TB_H as float) + (areaH - h) / 2.0;
+                let oy: float = ((TB_H + TOP_PAD) as float) + (areaH - h) / 2.0;
 
                 if (kind == 2 && dbg && win.keyPressed(68)) { adv.dumpOam(); }
                 if (kind == 2 && dbg && win.keyPressed(75)) { adv.dumpState(); }

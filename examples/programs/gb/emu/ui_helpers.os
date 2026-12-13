@@ -96,6 +96,15 @@ function css2(ui: UI.Ui*, light: bool, d: char*, l: char*) => void {
 function applyTheme(ui: UI.Ui*, root: UI.Node*, light: bool) => void {
     // no clearCss(): that would also drop the TitleBar.os defaults. Later rules win at equal specificity, so re-adding the whole sheet switches theme.
     if (light) { root.style("background-color: #eceef5;"); } else { root.style("background-color: #111118;"); }
+    let plat0: int = Sys.platform()[0];
+    if (plat0 == 97) {                          // 'a' = "android": keep the title bar clear of the status bar
+        TOP_PAD = ANDROID_TOP_PAD;
+        let padS: Str.String;
+        padS.set("padding-top: ");
+        padS.appendInt(TOP_PAD);
+        padS.append("px;");
+        root.style(padS.cstr());
+    }
     css2(ui, light, ".btn { background-color: #2a2a3d; color: #e8e8f0; border-radius: 10px; border: 1px solid #3d3d57; padding: 8px 14px; text-align: center; cursor: pointer; white-space: nowrap; }", ".btn { background-color: #ffffff; color: #23233a; border-radius: 10px; border: 1px solid #c3c8de; padding: 8px 14px; text-align: center; cursor: pointer; white-space: nowrap; }");
     css2(ui, light, ".btn:hover { background-color: #3a3a58; border-color: #5B7CFA; }", ".btn:hover { background-color: #eef1ff; border-color: #5B7CFA; }");
     ui.addCss(".primary { background-color: #5B7CFA; color: #ffffff; border-color: #7f9bff; font-weight: bold; }");

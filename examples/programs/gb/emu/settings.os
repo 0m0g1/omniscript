@@ -7,6 +7,10 @@ let DATA_DIR: char* = "";
 // PlayStation BIOS (512 KB), relative to the launch folder. If it is missing, PS1 programs use the small stand-in kernel.
 let PS1_BIOS: char* = "examples/programs/gb/ps1/bios.bin";
 let PAD_H: int = 190;         // height of the on-screen pad panel
+// Space above the title bar for the Android status bar / camera cutout (the app draws edge to edge). Set by applyTheme() on
+// Android from ANDROID_TOP_PAD; 0 elsewhere. Tune ANDROID_TOP_PAD if the bar still overlaps (or leaves a gap) on your phone.
+let ANDROID_TOP_PAD: int = 88;
+let TOP_PAD: int = 0;
 let TB_H: int = 36;           // height of the custom title bar (TitleBar.os); pen.* coordinates are window-absolute, so add it to y
 let ROW_H: int = 106;          // height of one library row
 let LIST_Y: int = 52;         // y below the title bar where the library list starts (one chip row; the header lives in the title bar)

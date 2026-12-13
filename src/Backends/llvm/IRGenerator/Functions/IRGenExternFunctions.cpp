@@ -3,28 +3,6 @@
 
 namespace Omniscript {
 
-namespace {
-// POSIX libc functions that Linux, Android and macOS all export. The host's C library can't answer for a
-// cross target (msvcrt only has "_fdopen"), so these are declared directly and the target linker binds them.
-bool isPosixLibcFunction(const std::string& name) {
-    static const std::unordered_set<std::string> names = {
-        "fdopen", "fileno", "popen", "pclose", "getline", "strdup", "strcasecmp", "strncasecmp",
-        "open", "close", "read", "write", "lseek", "isatty", "unlink", "rmdir", "mkdir", "chdir", "getcwd",
-        "stat", "opendir", "readdir", "closedir", "realpath", "setenv", "unsetenv", "getpid",
-        "usleep", "nanosleep", "clock_gettime", "gettimeofday", "localtime_r", "gmtime_r", "sysconf",
-        "pthread_create", "pthread_detach",
-        // threads, mutexes and condition variables (standard/1/platform/android/c/thread.os)
-        "pthread_join", "pthread_mutexattr_init", "pthread_mutexattr_settype", "pthread_mutexattr_destroy",
-        "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock",
-        "pthread_mutex_destroy", "pthread_cond_init", "pthread_cond_wait", "pthread_cond_timedwait",
-        "pthread_cond_signal", "pthread_cond_broadcast", "gettid", "sched_yield",
-        // files (standard/1/platform/android/c/fs.os); "access" is the one the os.os overlay says cannot be resolved
-        "mkstemp", "access"
-    };
-    return names.count(name) != 0;
-}
-} // namespace
-
 llvm::Function* IRGenerator::createExternFunction(
     std::shared_ptr<FunctionExpression> func,
     SymbolTableType scope
@@ -429,8 +407,12 @@ llvm::Function* IRGenerator::createExternFunction(
 
         if (!function && !staticExists && !dynamicExists &&
             genericStatic.empty() && genericDynamic.empty() &&
-            (targetOS == TargetOS::Linux || targetOS == TargetOS::Android || targetOS == TargetOS::MacOS) &&
-            isPosixLibcFunction(externName)) {
+            (targetOS == TargetOS::Linux || targetOS == TargetOS::Android || targetOS == TargetOS::MacOS)) {
+            // A linkage-only `extern "C"` on these targets is trusted: the symbol is declared and the target's own
+            // linker (the NDK clang for Android, with --no-undefined) binds it or reports it as undefined. The host
+            // cannot answer for the target's libc (msvcrt has no fseeko, ftello, fdopen, pthread_*), so a host-side
+            // name list only ever lagged behind what the platform modules declare. Names that matter for -l flags
+            // (NDK libraries such as liblog) were already handled by AndroidResolver above.
             function = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage,
                                               externName, Module.get());
         }
