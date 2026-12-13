@@ -72,6 +72,7 @@ docs/examples/gb/webp.dll
 
 examples/programs/gb/roms/gb-test-roms/
 examples/programs/gb/roms/hhdb/
+examples/programs/gb/roms
 # --- editor/CMake leftovers and scratch output that should not be committed ---
 /build/
 t6.ll

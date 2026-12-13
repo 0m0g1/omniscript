@@ -162,9 +162,42 @@ function enableDepth() => void { GL.glEnable(DEPTH_TEST); GL.glDepthFunc(LESS); 
 function enableCull() => void { GL.glEnable(CULL_FACE); GL.glCullFace(BACK); GL.glFrontFace(CCW); }
 
 // ---- shaders ----
+// OpenGL ES (Android) runs the same GLSL: sources that start with "#version 330 core" are rewritten to
+// "#version 300 es" plus default precisions before they reach the driver. Desktop GL gets them untouched.
+let esState: int = 0;      // 0 = not asked yet, 1 = desktop OpenGL, 2 = OpenGL ES
+
+function isES() => bool {
+    if (esState == 0) {
+        esState = 1;
+        let v: char* = GL.glGetString(VERSION);
+        if (v != nullptr && (v[7] as int) == 69 && (v[8] as int) == 83) esState = 2;     // "OpenGL ES 3.x ..."
+    }
+    return esState == 2;
+}
+
+// Returns src itself when nothing needs changing, otherwise a malloc'd copy (the caller frees it).
+function esSource(src: char*) => char* {
+    let head: char* = "#version 330 core";
+    let i: int = 0;
+    while (i < 17 && (src[i] as int) == (head[i] as int)) { i = i + 1; }
+    if (i < 17) return src;
+    let pre: char* = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;";
+    let np: int = 0; while ((pre[np] as int) != 0) { np = np + 1; }
+    let ns: int = 0; while ((src[ns] as int) != 0) { ns = ns + 1; }
+    let out = CMem.malloc((np + ns) as u64) as char*;
+    let k: int = 0;
+    while (k < np) { out[k] = pre[k]; k = k + 1; }
+    let j: int = 17;
+    while (j < ns) { out[k] = src[j]; k = k + 1; j = j + 1; }
+    out[k] = 0 as char;
+    return out;
+}
+
 function compile(kind: u32, src: char*) => u32 {
+    let use: char* = src;
+    if (isES()) use = esSource(src);
     let sh: u32 = glCreateShader(kind);
-    glShaderSource(sh, 1, &src, nullptr);
+    glShaderSource(sh, 1, &use, nullptr);
     glCompileShader(sh);
     let ok: int = 0;
     glGetShaderiv(sh, COMPILE_STATUS, &ok);
@@ -172,8 +205,9 @@ function compile(kind: u32, src: char*) => u32 {
         let n: int = 0;
         glGetShaderInfoLog(sh, 4095, &n, lastLog);
         glDeleteShader(sh);
-        return 0;
+        sh = 0;
     }
+    if (use != src) CMem.free(use as void*);
     return sh;
 }
 

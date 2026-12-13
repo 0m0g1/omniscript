@@ -9,6 +9,7 @@
 // Structs assume C layout (natural alignment, x86_64). No `return` inside loop bodies (compiler quirk).
 module V = import "standard/1/c/vulkan.os";
 module G = import "standard/1/c/glfw.os";
+module SG = import "standard/1/c/surfacegen.os";
 module S = import "standard/1/c/stdio.os";
 module W = import "standard/1/Window.os";
 module L = import "standard/1/List.os";
@@ -322,6 +323,7 @@ struct Vulkan {
     winHandle: void* = nullptr;
     instance: void* = nullptr;
     surface: u64 = 0;
+    surfGen: int = 0;                    // window generation the surface belongs to (Android replaces the native window)
     phys: void* = nullptr;
     device: void* = nullptr;
     queue: void* = nullptr;
@@ -397,6 +399,7 @@ struct Vulkan {
         this.descPool = core.descPool; this.texLayout = core.texLayout; this.sampler = core.sampler;
         this.vsync = core.vsync;
         if (G.glfwCreateWindowSurface(this.instance, win, nullptr, &this.surface) != VK_SUCCESS) return false;
+        this.surfGen = SG.surfaceGen();
         let present: u32 = 0;
         V.vkGetPhysicalDeviceSurfaceSupportKHR(this.phys, this.queueFamily, this.surface, &present);
         if (present == 0) return false;
@@ -434,6 +437,7 @@ struct Vulkan {
         if (V.vkCreateInstance(&ici as void*, nullptr, &this.instance) != VK_SUCCESS) return false;
 
         if (G.glfwCreateWindowSurface(this.instance, win, nullptr, &this.surface) != VK_SUCCESS) return false;
+        this.surfGen = SG.surfaceGen();
         if (!this.pickDevice()) return false;
         if (!this.createDevice(useLayer)) return false;
         this.memProps = CMem.malloc(520) as u32*;
@@ -635,6 +639,20 @@ struct Vulkan {
         i = 0;
         while (i < this.views.len) { V.vkDestroyImageView(this.device, this.views.data[i], nullptr); i = i + 1; }
         this.views.len = 0;
+    }
+
+    // Android destroys the native window when the app goes to the background and gives a new one back: the old
+    // VkSurfaceKHR is dead, so drop the swapchain with it and build both again. Pipelines and buffers stay valid.
+    // Returns false (and tries again next frame) while there is no window.
+    rebuildSurface(sg: int) => bool {
+        V.vkDeviceWaitIdle(this.device);
+        this.destroyFramebuffersAndViews();
+        if (this.swapchain != 0) { V.vkDestroySwapchainKHR(this.device, this.swapchain, nullptr); this.swapchain = 0; }
+        if (this.surface != 0) { V.vkDestroySurfaceKHR(this.instance, this.surface, nullptr); this.surface = 0; }
+        if (G.glfwCreateWindowSurface(this.instance, this.winHandle, nullptr, &this.surface) != VK_SUCCESS) { this.surface = 0; return false; }
+        this.surfGen = sg;
+        if (!this.createSwapchain()) return false;
+        return this.createFramebuffers();
     }
 
     // Called automatically on resize / out-of-date. Pipelines stay valid (dynamic viewport/scissor).
@@ -1002,6 +1020,8 @@ struct Vulkan {
         let w: int = 0; let h: int = 0;
         G.glfwGetFramebufferSize(this.winHandle, &w, &h);
         if (w == 0 || h == 0) return false;
+        let sg: int = SG.surfaceGen();
+        if (sg != this.surfGen) { if (!this.rebuildSurface(sg)) return false; }
         if ((w as u32) != this.extent.width || (h as u32) != this.extent.height) {
             if (!this.recreateSwapchain()) return false;
         }

@@ -102,7 +102,13 @@ void IRGenerator::addMainFunction() {
         Builder->SetInsertPoint(clean);
     }
     // Only on the clean path: with the error flag still set, a destructor would return after its first call.
-    Builder->CreateCall(getGlobalDtorsFunction(Module.get(), *Context));
+    // Android: the program runs on its own thread and the activity keeps living after main returns (window,
+    // canvas and input state are globals that the UI thread still uses), so the destructors are not called.
+    // They are still filled in so the function stays well-formed; the optimiser drops the unused function.
+    if (configs.resolveTargetOS() != TargetOS::Android)
+        Builder->CreateCall(getGlobalDtorsFunction(Module.get(), *Context));
+    else
+        getGlobalDtorsFunction(Module.get(), *Context);
     fillGlobalDtors(Module.get(), *Context);
     Builder->CreateRet(topLevelResult);
     

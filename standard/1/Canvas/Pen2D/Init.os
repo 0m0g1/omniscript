@@ -70,6 +70,21 @@
     pixelWidth() => int { return this.swW; }
     pixelHeight() => int { return this.swH; }
 
+    // The canvas2d vertex / fragment shader module: the SPIR-V embedded in the program when there is one (Android has
+    // no shader folder), otherwise the .spv file in shaderDir.
+    canvasModule(target: VK.Vulkan*, vertex: bool) => u64 {
+        let nb: u64 = 0;
+        let words: u32* = nullptr;
+        if (vertex) { words = SPV.vertWords(&nb); } else { words = SPV.fragWords(&nb); }
+        if (words != nullptr) return target.shaderFromWords(words, nb);
+        let name: char* = "canvas2d.frag.spv";
+        if (vertex) name = "canvas2d.vert.spv";
+        let path: char* = catStr(this.shaderDir, name);
+        let m: u64 = target.loadShader(path);
+        CMem.free(path as void*);
+        return m;
+    }
+
     // ---- vulkan backend: vk must already be a presentation target (Vulkan.init or Vulkan.attach) ----
     // dir = folder holding canvas2d.vert.spv / canvas2d.frag.spv (default "shaders/").
     initVulkan(target: VK.Vulkan*, dir: char*) => bool {
@@ -78,11 +93,8 @@
         this.shaderDir = dir;
         if (dir == nullptr) this.shaderDir = "shaders/";
         this.initTables();
-        let vsPath: char* = catStr(this.shaderDir, "canvas2d.vert.spv");
-        let fsPath: char* = catStr(this.shaderDir, "canvas2d.frag.spv");
-        let vs: u64 = target.loadShader(vsPath);
-        let fs: u64 = target.loadShader(fsPath);
-        CMem.free(vsPath as void*); CMem.free(fsPath as void*);
+        let vs: u64 = this.canvasModule(target, true);
+        let fs: u64 = this.canvasModule(target, false);
         if (vs == 0 || fs == 0) return false;
         let formats = CMem.malloc(12) as u32*;
         let offsets = CMem.malloc(12) as u32*;

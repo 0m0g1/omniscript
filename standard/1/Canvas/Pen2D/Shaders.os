@@ -19,9 +19,7 @@
     // Shaders live until the pen is freed (up to 16).
     createShaderSpv(fragSpvPath: char*) => u32 {
         if (this.backend != API_VULKAN || this.vkShaderCount >= 16) return 0;
-        let vsPath: char* = catStr(this.shaderDir, "canvas2d.vert.spv");
-        let vs: u64 = this.vk.loadShader(vsPath);
-        CMem.free(vsPath as void*);
+        let vs: u64 = this.canvasModule(this.vk, true);
         let fs: u64 = this.vk.loadShader(fragSpvPath);
         if (vs == 0 || fs == 0) { this.vk.destroyShader(vs); this.vk.destroyShader(fs); return 0; }
         let formats = CMem.malloc(12) as u32*;
