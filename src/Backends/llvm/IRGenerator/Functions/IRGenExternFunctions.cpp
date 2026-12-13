@@ -12,7 +12,14 @@ bool isPosixLibcFunction(const std::string& name) {
         "open", "close", "read", "write", "lseek", "isatty", "unlink", "rmdir", "mkdir", "chdir", "getcwd",
         "stat", "opendir", "readdir", "closedir", "realpath", "setenv", "unsetenv", "getpid",
         "usleep", "nanosleep", "clock_gettime", "gettimeofday", "localtime_r", "gmtime_r", "sysconf",
-        "pthread_create", "pthread_detach"
+        "pthread_create", "pthread_detach",
+        // threads, mutexes and condition variables (standard/1/platform/android/c/thread.os)
+        "pthread_join", "pthread_mutexattr_init", "pthread_mutexattr_settype", "pthread_mutexattr_destroy",
+        "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock",
+        "pthread_mutex_destroy", "pthread_cond_init", "pthread_cond_wait", "pthread_cond_timedwait",
+        "pthread_cond_signal", "pthread_cond_broadcast", "gettid", "sched_yield",
+        // files (standard/1/platform/android/c/fs.os); "access" is the one the os.os overlay says cannot be resolved
+        "mkstemp", "access"
     };
     return names.count(name) != 0;
 }

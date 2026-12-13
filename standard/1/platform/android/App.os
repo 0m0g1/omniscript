@@ -11,6 +11,7 @@ module H = import "standard/1/Host.os";
 
 extern "C" fn pthread_create(thread: u64*, attr: void*, start: void*, arg: void*) => int;
 extern "C" fn pthread_detach(thread: u64) => int;
+extern "C" fn chdir(path: char*) => int;
 extern "C" fn __omni_run_program() => void;    // filled in by the compiler: initialises globals, runs main
 
 extern "C" fn ALooper_forThread() => void*;
@@ -40,8 +41,13 @@ struct ActivityCallbacks {
     onLowMemory: void*;
 }
 
+// Layout of the NDK's ANativeActivity (64-bit): callbacks, vm, env, clazz, internalDataPath, ...
 struct Activity {
-    callbacks: ActivityCallbacks*;   // first field of ANativeActivity; the rest is not needed here
+    callbacks: ActivityCallbacks*;
+    vm: void*;
+    env: void*;
+    clazz: void*;
+    internalDataPath: char*;         // the app's private files folder, e.g. /data/user/0/<package>/files
 }
 
 function runProgram(arg: void*) => void* {
@@ -97,6 +103,10 @@ export "C" function ANativeActivity_onCreate(activity: Activity*, savedState: vo
     activity.callbacks.onPause = cbPaused as void*;
     activity.callbacks.onDestroy = cbDestroyed as void*;
     H.activityCreated();
+
+    // The process starts in "/" which is read-only: move into the app's private folder so relative paths
+    // (Fs, FileIo, save files, profiles) work the same as on desktop.
+    if (activity.internalDataPath != nullptr) chdir(activity.internalDataPath);
 
     // Android can recreate the activity inside the same process: the program must run only once at a time.
     // (If it already ran to the end, a new launch starts it again.)
