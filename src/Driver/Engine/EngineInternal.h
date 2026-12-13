@@ -679,7 +679,7 @@ std::string packageAndroidApk(const Config& config) {
              "    <uses-sdk android:minSdkVersion=\"" << minSdk << "\" android:targetSdkVersion=\"" << Toolchain::androidPins().targetApi << "\" />\n"
              "    <application android:label=\"" << config.androidAppName << "\" android:hasCode=\"false\"\n"
              "        android:debuggable=\"true\" android:extractNativeLibs=\"true\">\n"
-             "        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\"\n"
+             "        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\" android:screenOrientation=\"fullSensor\"\n"
              "            android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density\">\n"
              "            <meta-data android:name=\"android.app.lib_name\" android:value=\"main\" />\n"
              "            <intent-filter>\n"

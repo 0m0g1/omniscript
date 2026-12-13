@@ -81,6 +81,17 @@ function windowCreated(w: void*) => void {
     lock(); curWin = w; gen = gen + 1; unlock();
 }
 
+// Rotation / split-screen: the native window survives (configChanges in the manifest), so its size changes without windowCreated.
+// Re-read the screen size and bump `gen`: the program thread then runs bindSurface(), which sets the buffer geometry for the new size.
+// (Without this the old portrait-sized buffer is just stretched over the landscape screen.)
+function windowResized(w: void*) => void {
+    let nw: int = ANativeWindow_getWidth(w);
+    let nh: int = ANativeWindow_getHeight(w);
+    lock();
+    if (nw != nativeW || nh != nativeH) { nativeW = nw; nativeH = nh; gen = gen + 1; }
+    unlock();
+}
+
 // The system needs the window back as soon as this returns, so wait until the program thread has dropped its surface.
 function windowDestroyed(w: void*) => void {
     lock(); curWin = nullptr; gen = gen + 1; let g: int = gen; let alive: int = running; unlock();

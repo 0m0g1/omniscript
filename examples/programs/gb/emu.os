@@ -72,6 +72,7 @@ include "examples/programs/gb/emu/input_map.os";
 include "examples/programs/gb/emu/scan.os";
 include "examples/programs/gb/emu/profiles.os";
 include "examples/programs/gb/emu/ui_helpers.os";
+include "examples/programs/gb/emu/controls.os";    // data-driven on-screen controls (per-core layouts)
 include "examples/programs/gb/emu/audio_debug.os";
 include "examples/programs/gb/emu/emu_thread.os";
 
@@ -432,74 +433,8 @@ function main(argc: int, argv: char**) => int {
     // pad panel = column: [centre strip: shoulders, Select/Start] over [d-pad ... A/B]. Two rows so it fits a 480 px wide phone.
     let padRow: UI.Node* = gameScr.box();
     padRow.setAttr("class", "padpanel");
-    padRow.setStyle("position: relative;");       // every group below is position:absolute inside it; layoutPad (main loop) sets left/top per mode
-    // left: d-pad
-    let dpad: UI.Node* = padRow.box();
-    dpad.width = 200.0;
-    let dr1: UI.Node* = dpad.row();
-    dr1.padding = 2.0;
-    dr1.gap = 6.0;
-    spacer(dr1, 62.0, 50.0);
-    let pU: UI.Node* = padBtn(dr1, "^", 62.0, 50.0, "padb");
-    let dr2: UI.Node* = dpad.row();
-    dr2.padding = 2.0;
-    dr2.gap = 6.0;
-    let pL: UI.Node* = padBtn(dr2, "<", 62.0, 50.0, "padb");
-    spacer(dr2, 62.0, 50.0);
-    let pR: UI.Node* = padBtn(dr2, ">", 62.0, 50.0, "padb");
-    let dr3: UI.Node* = dpad.row();
-    dr3.padding = 2.0;
-    dr3.gap = 6.0;
-    spacer(dr3, 62.0, 50.0);
-    let pD: UI.Node* = padBtn(dr3, "v", 62.0, 50.0, "padb");
-    // centre: shoulder buttons (GBA), then Select / Start
-    let mid: UI.Node* = padRow.box();         // unused holder (keeps spMid valid); the groups below hang off padRow
-    mid.setAttr("hidden", "hidden");
-    let mr1: UI.Node* = padRow.row();
-    mr1.padding = 2.0;
-    mr1.gap = 10.0;
-    let pLs: UI.Node* = padBtn(mr1, "L", 110.0, 40.0, "padb");
-    let pRs: UI.Node* = padBtn(mr1, "R", 110.0, 40.0, "padb");
-    let spMid: UI.Node* = mid.box();
-    spMid.width = 10.0;
-    spMid.height = 44.0;
-    let mr1b: UI.Node* = padRow.row();
-    mr1b.padding = 2.0;
-    mr1b.gap = 10.0;
-    let pL2: UI.Node* = padBtn(mr1b, "L2", 110.0, 40.0, "padb");
-    let pR2: UI.Node* = padBtn(mr1b, "R2", 110.0, 40.0, "padb");
-    mr1b.setAttr("hidden", "hidden");
-    let mr2: UI.Node* = padRow.row();
-    mr2.padding = 2.0;
-    mr2.gap = 10.0;
-    let pSel: UI.Node* = padBtn(mr2, "Select", 110.0, 40.0, "padb");
-    let pSta: UI.Node* = padBtn(mr2, "Start", 110.0, 40.0, "padb");
-    let mrC: UI.Node* = padRow.row();                 // N64 C buttons (hidden for the other cores)
-    mrC.padding = 2.0;
-    mrC.gap = 6.0;
-    let pCu: UI.Node* = padBtn(mrC, "C^", 52.0, 40.0, "padb");
-    let pCd: UI.Node* = padBtn(mrC, "Cv", 52.0, 40.0, "padb");
-    let pCl: UI.Node* = padBtn(mrC, "C<", 52.0, 40.0, "padb");
-    let pCr: UI.Node* = padBtn(mrC, "C>", 52.0, 40.0, "padb");
-    mrC.setAttr("hidden", "hidden");
-    // right: B (lower left) and A (upper right), round
-    let rbox: UI.Node* = padRow.box();
-    rbox.width = 190.0;
-    let rr1: UI.Node* = rbox.row();
-    rr1.padding = 2.0;
-    rr1.gap = 10.0;
-    let spR1: UI.Node* = rr1.box();
-    spR1.width = 86.0;
-    spR1.height = 76.0;
-    let pTri: UI.Node* = padBtn(rr1, "Tri", 76.0, 76.0, "abtn");
-    pTri.setAttr("hidden", "hidden");
-    let pA: UI.Node* = padBtn(rr1, "A", 76.0, 76.0, "abtn");
-    let rr2: UI.Node* = rbox.row();
-    rr2.padding = 2.0;
-    rr2.gap = 10.0;
-    let pB: UI.Node* = padBtn(rr2, "B", 76.0, 76.0, "abtn");
-    let pSq: UI.Node* = padBtn(rr2, "Sq", 76.0, 76.0, "abtn");
-    pSq.setAttr("hidden", "hidden");
+    padRow.setStyle("position: relative;");       // ctlInit/ctlApply (emu/controls.os) fill it with absolutely positioned buttons per core and per orientation
+    ctlInit(padRow);                          // button pool + stick; emu/controls.os describes each core's controls and places them
     gameScr.setAttr("hidden", "hidden");
     padRow.setAttr("hidden", "hidden");
     ctrlScr.setAttr("hidden", "hidden");
@@ -532,12 +467,6 @@ function main(argc: int, argv: char**) => int {
     let pal: int = G_PAL;
     let prevKeys: int = 0;
     let prevKb: int = 0;                    // keyboard-only bits of the last frame (for the pad highlight)
-    let padN: UI.Node*[30];                // pad buttons by logical index: R L U D A B Select Start L R
-    padN[0] = pR; padN[1] = pL; padN[2] = pU; padN[3] = pD; padN[4] = pA;
-    padN[5] = pB; padN[6] = pSel; padN[7] = pSta; padN[8] = pLs; padN[9] = pRs;
-    padN[17] = pTri; padN[18] = pSq; padN[19] = pL2; padN[20] = pR2;
-    padN[21] = pCu; padN[22] = pCd; padN[23] = pCl; padN[24] = pCr;
-    padN[25] = pSel; padN[26] = pU; padN[27] = pD; padN[28] = pL; padN[29] = pR;      // N64: Z shows on Select, the D-pad keys light the arrows
     let img: u32 = 0;
     let acc: double = 0.0;
     let rtcAcc: double = 0.0;
@@ -681,26 +610,7 @@ function main(argc: int, argv: char**) => int {
                     gSpc.setAttr("hidden", "hidden");
                     if (padOn) { padRow.removeAttr("hidden"); } else { padRow.setAttr("hidden", "hidden"); }
                     saveB.removeAttr("hidden");
-                    if (kind >= 2) {
-                        pLs.removeAttr("hidden");
-                        pRs.removeAttr("hidden");
-                    } else {
-                        pLs.setAttr("hidden", "hidden");
-                        pRs.setAttr("hidden", "hidden");
-                    }
-                    if (kind == 4) {
-                        pLs.setText("L"); pRs.setText("R"); pA.setText("A"); pB.setText("B"); pSel.setText("Z");
-                        spMid.setAttr("hidden", "hidden"); mr1b.setAttr("hidden", "hidden"); mrC.removeAttr("hidden");
-                        spR1.removeAttr("hidden"); pTri.setAttr("hidden", "hidden"); pSq.setAttr("hidden", "hidden");
-                    } else if (kind == 3) {
-                        pLs.setText("L1"); pRs.setText("R1"); pA.setText("X"); pB.setText("O"); pSel.setText("Select");
-                        spMid.setAttr("hidden", "hidden"); mr1b.removeAttr("hidden"); mrC.setAttr("hidden", "hidden");
-                        spR1.setAttr("hidden", "hidden"); pTri.removeAttr("hidden"); pSq.removeAttr("hidden");
-                    } else {
-                        pLs.setText("L"); pRs.setText("R"); pA.setText("A"); pB.setText("B"); pSel.setText("Select");
-                        spMid.removeAttr("hidden"); mr1b.setAttr("hidden", "hidden"); mrC.setAttr("hidden", "hidden");
-                        spR1.removeAttr("hidden"); pTri.setAttr("hidden", "hidden"); pSq.setAttr("hidden", "hidden");
-                    }
+                    lastPadSig = -1;                      // rebuild the on-screen controls for this core
                     screen = 1;
                     STSLOT = 1;
                     autoAcc = 0.0;
@@ -1366,15 +1276,12 @@ function main(argc: int, argv: char**) => int {
                 let padH: int = 0;
                 // landscape (aspect > 1.5, a phone on its side): the pad floats over the picture's black side bars, so it needs no height
                 let land: bool = (wW * 10 > wH * 15);
-                let extraRows: int = 0;
-                if (kind >= 2) { extraRows = 1; }
-                if (kind == 3 || kind == 4) { extraRows = 2; }
-                if (padOn && !land) { padH = 8 + extraRows * 44 + 164 + 6 + 44 + 8 + ANDROID_BOTTOM_PAD_NOW; }
+                if (padOn && !land) { padH = ctlPortraitH(kind) + ANDROID_BOTTOM_PAD_NOW; }
                 let padSig: int = wW * 3 + wH * 1009 + kind * 31 + tbH * 7 + padH;
                 if (land) { padSig = padSig + 1; }
                 if (padSig != lastPadSig) {
                     lastPadSig = padSig;
-                    layoutPad(padRow, dpad, rbox, mr1, mr1b, mr2, mrC, wW, wH, tbH + TOP_PAD, padH, kind, land);
+                    ctlApply(padRow, kind, wW, wH, tbH + TOP_PAD, ANDROID_BOTTOM_PAD_NOW, land);
                 }
                 let midH: int = wH - padH;
                 if (midH < 40) { midH = 40; }
@@ -1421,27 +1328,19 @@ function main(argc: int, argv: char**) => int {
                     for (let u: int = 0; u < NACT; u = u + 1) {
                         let nb: int = nativeBit(kind, u);
                         if (nb >= 0 && (kchg & (1 << nb)) != 0) {
-                            let hn: UI.Node* = padN[u];
+                            let hn: UI.Node* = PADN[u];
                             let b0: char* = "padb";
                             let h0: char* = "padb hot";
-                            if (u == 4 || u == 5) { b0 = "abtn"; h0 = "abtn hot"; }
-                            if ((kb & (1 << nb)) != 0) { hn.setAttr("class", h0); } else { hn.setAttr("class", b0); }
+                            if (u == 4 || u == 5 || u == 17 || u == 18) { b0 = "abtn"; h0 = "abtn hot"; }
+                            if (hn != nullptr) {
+                                if ((kb & (1 << nb)) != 0) { hn.setAttr("class", h0); } else { hn.setAttr("class", b0); }
+                            }
                         }
                     }
                 }
                 prevKb = kb;
                 if (padOn) {
-                    cur = cur | padBit(kind, 0, pR) | padBit(kind, 1, pL) | padBit(kind, 2, pU) | padBit(kind, 3, pD);
-                    cur = cur | padBit(kind, 4, pA) | padBit(kind, 5, pB) | padBit(kind, 6, pSel) | padBit(kind, 7, pSta);
-                    cur = cur | padBit(kind, 8, pLs) | padBit(kind, 9, pRs);
-                    cur = cur | padBit(kind, 17, pTri) | padBit(kind, 18, pSq) | padBit(kind, 19, pL2) | padBit(kind, 20, pR2);
-                    if (kind == 4) {
-                        cur = cur | padBit(kind, 21, pCu) | padBit(kind, 22, pCd) | padBit(kind, 23, pCl) | padBit(kind, 24, pCr);
-                        if (padHit(pR)) { cur = cur | 65536; }       // on-screen arrows = analog stick
-                        if (padHit(pL)) { cur = cur | 131072; }
-                        if (padHit(pU)) { cur = cur | 262144; }
-                        if (padHit(pD)) { cur = cur | 524288; }
-                    }
+                    cur = cur | ctlInput(kind, win, win.mousePressed(), win.mouseDown());
                 }
                 ctx.keys.store(cur as i64);
                 prevKeys = cur;

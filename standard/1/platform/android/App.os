@@ -83,7 +83,7 @@ function cbWindowCreated(activity: void*, window: void*) => void {
     Dbg.logWrite(4, "omniscript", &info as char*);
     H.windowCreated(window);
 }
-function cbWindowResized(activity: void*, window: void*) => void { }      // the size is read from the window every frame
+function cbWindowResized(activity: void*, window: void*) => void { H.windowResized(window); }   // rotation: the window is kept (configChanges), so re-read the size and rebind the surface
 function cbWindowRedrawNeeded(activity: void*, window: void*) => void { }
 function cbWindowDestroyed(activity: void*, window: void*) => void { H.windowDestroyed(window); }
 function cbFocusChanged(activity: void*, focus: int) => void { H.setFocus(focus); }

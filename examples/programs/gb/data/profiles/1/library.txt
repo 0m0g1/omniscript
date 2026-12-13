@@ -62,3 +62,5 @@
 0|0|0|0|8d1da8fdcb161c1f|C:\dev\omniscript\omniscript\examples\programs\gb\roms/Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)/Legend of Zelda, The - Ocarina of Time (USA) (Rev 2).z64
 0|0|0|0|a268bc9fd656d4a0|C:\dev\omniscript\omniscript\examples\programs\gb\roms/Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc
 1|291|1797169582|0|583f8cf6363bac65|C:\dev\omniscript\omniscript\examples\programs\gb\roms/tobutobugirl/tobu.gb
+2|98|1797185575|0|d9ed871ef01bbfcb|C:\dev\omniscript\omniscript\examples\programs\gb\roms\Tekken 3 (USA)\Tekken 3 (USA) (Track 1).bin
+1|112|1797185461|0|8c1081145caf6d1a|C:\dev\omniscript\omniscript\examples\programs\gb\roms\Legend of Zelda, The - Majora's Mask (USA)\Legend of Zelda, The - Majora's Mask (USA).z64
