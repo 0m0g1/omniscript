@@ -99,7 +99,6 @@ module std {
     public module Audio = import "standard/1/Audio.os";
     public module Video = import "standard/1/Video.os";          
     public module Ui = import "standard/1/Ui.os";                         
-    public module TB = import "standard/1/TitleBar.os";              
 
     // ---------------- Tier 8: language tooling and interop ----------------
     public module Ffi = import "standard/1/Ffi.os";

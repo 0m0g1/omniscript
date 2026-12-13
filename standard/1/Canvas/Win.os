@@ -117,7 +117,7 @@ struct Win {
     setTitle(t: char*) => void { this.win.setTitle(t); }
     close() => void { this.win.requestClose(); }
     // window frame. setDecorated(false) removes the OS title bar AND borders: the app must then provide moving,
-    // resizing and the caption buttons (standard/1/TitleBar.os does).
+    // resizing and the caption buttons (standard/1/Ui/Controls/TitleBar.os (UI.TitleBar) does).
     setDecorated(on: bool) => void { this.win.setDecorated(on); }
     setPos(x: int, y: int) => void { this.win.setPos(x, y); }
     setSize(w: int, h: int) => void { this.win.setSize(w, h); }

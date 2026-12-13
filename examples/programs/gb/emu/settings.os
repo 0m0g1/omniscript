@@ -6,10 +6,13 @@ let ROM_PATH: char* = "";
 let DATA_DIR: char* = "";
 // PlayStation BIOS (512 KB), relative to the launch folder. If it is missing, PS1 programs use the small stand-in kernel.
 let PS1_BIOS: char* = "examples/programs/gb/ps1/bios.bin";
-let PAD_H: int = 190;         // height of the on-screen pad panel
+let PAD_H: int = 190;         // height of the d-pad + A/B row of the on-screen pad panel (plus 8+8 padding)
+let PAD_TOP_H: int = 96;      // the centre strip above it (shoulders, Select/Start); GB games only use 52 of it
 // Space above the title bar for the Android status bar / camera cutout (the app draws edge to edge). Set by applyTheme() on
 // Android from ANDROID_TOP_PAD; 0 elsewhere. Tune ANDROID_TOP_PAD if the bar still overlaps (or leaves a gap) on your phone.
 let ANDROID_TOP_PAD: int = 52;
+let ANDROID_BOTTOM_PAD: int = 48;   // space under the pad for the Android navigation bar (the app draws edge to edge)
+let ANDROID_BOTTOM_PAD_NOW: int = 0;  // set to ANDROID_BOTTOM_PAD at start-up on Android
 let TOP_PAD: int = 0;
 let TB_H: int = 36;           // height of the custom title bar (TitleBar.os); pen.* coordinates are window-absolute, so add it to y
 let ROW_H: int = 106;          // height of one library row

@@ -1,6 +1,5 @@
 module C = import "standard/1/Canvas.os";
 module UI = import "standard/1/Ui.os";
-module TB = import "standard/1/TitleBar.os";
 
 let app: C.Canvas;
 app.init();
@@ -10,7 +9,7 @@ ui.init(win);
 let root: UI.Node* = ui.root();
 root.style("background-color: #111118; color: #e8e8f0;");
 
-let bar: TB.TitleBar;
+let bar: UI.TitleBar;
 bar.init(&ui, win, root, "OMNI");            // first child of root
 let mine: UI.Node* = bar.content.button("My button");
 let status: UI.Node* = root.label("Drag the bar, double-click it, resize from every edge.");

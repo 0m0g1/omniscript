@@ -30,7 +30,7 @@
 //         %APPDATA%/OmniEmu. DATA_DIR below overrides both. On first launch old files are copied in
 //         (gb_profiles.txt, gb_library*.txt from the launch folder and the .sav/.state/.thumb files next to the ROMs).
 // Sound:  44.1 kHz stereo through OpenAL (audio_al.os). GB: four-channel APU. GBA: Direct Sound only.
-// Window: custom title bar (standard/1/TitleBar.os, TB_H = 36 px); the OS frame is removed. Drag the bar to move, double-click to maximize.
+// Window: custom title bar (Ui.TitleBar from standard/1/Ui/Controls/TitleBar.os; 36 px on desktop, wraps taller on phones); the OS frame is removed. Drag the bar to move, double-click to maximize.
 //         Debug mode: run with --debug (or press F9) for console logs and the D / K / I dump keys. Normal runs print nothing.
 //         While a game runs the bar also carries the game controls; the sun / moon button at its right end switches light and dark theme.
 // Carts:  GB / GBC: no mapper, MBC1, MBC2, MBC3 (+clock), MBC5, up to 2 MB (GBC mode when header 0x143 bit 7 is set). GBA: up to 32 MB.
@@ -49,7 +49,6 @@ module Audio = import "audio_al.os";
 module D = import "standard/1/Dialogs.os";
 module Fs = import "standard/1/Fs.os";
 module L = import "standard/1/List.os";
-module TB = import "standard/1/TitleBar.os";
 module Sys = import "standard/1/Sys.os";
 module Path = import "standard/1/Path.os";
 module Thr = import "standard/1/Thread.os";
@@ -129,8 +128,10 @@ function main(argc: int, argv: char**) => int {
     root.style("background-color: #111118;");
 
     // ---------- custom title bar (must be the first child of root; removes the OS frame) ----------
-    let bar: TB.TitleBar;
+    let bar: UI.TitleBar;
     bar.init(&ui, win, root, "Omni Emu");
+    let isAndroid: bool = Sys.platform()[0] == 97;
+    if (isAndroid) { bar.setMobile(true); ANDROID_BOTTOM_PAD_NOW = ANDROID_BOTTOM_PAD; }          // phone: no window buttons, no drag/resize (the title bar tools get the room)
     applyTheme(&ui, root, false);
 
     // ---------- title bar content: [library tools] [game tools] [spacer] [theme toggle] ----------
@@ -158,6 +159,7 @@ function main(argc: int, argv: char**) => int {
     libChips.gap = 8.0;
     libChips.padding = 8.0;
     libChips.setAttr("class", "bar2");
+    libChips.setStyle("flex-wrap: wrap;");
     let cAll: UI.Node* = mkBtn(libChips, "All");
     let cGb: UI.Node* = mkBtn(libChips, "GB");
     let cGbc: UI.Node* = mkBtn(libChips, "GBC");
@@ -407,6 +409,16 @@ function main(argc: int, argv: char**) => int {
     gSpc.grow = 1.0;
     let dbgB: UI.Node* = tbBtn(tools, "Debug: off");
     if (dbg) { dbgB.setText("Debug: ON"); }
+    let moreB: UI.Node* = tbBtn(tools, "...");        // phone only: shows the tools that do not fit in one row (Reset, Mute, Colour, Debug, Scan, Controls)
+    let moreOn: bool = false;
+    if (isAndroid) {
+        gTitle.setAttr("hidden", "hidden");
+        searchIn.width = 110.0;
+        resetB.setAttr("hidden", "hidden"); muteB.setAttr("hidden", "hidden"); palB.setAttr("hidden", "hidden");
+        dbgB.setAttr("hidden", "hidden"); scanB.setAttr("hidden", "hidden"); ctrlB.setAttr("hidden", "hidden");
+    } else {
+        moreB.setAttr("hidden", "hidden");
+    }
     let sunB: UI.Node* = tools.box();
     sunB.width = 34.0;
     sunB.height = 26.0;
@@ -417,11 +429,10 @@ function main(argc: int, argv: char**) => int {
     sunIm.markStyle();
     let gMid: UI.Node* = gameScr.box();
     gMid.height = 400.0;
-    let padRow: UI.Node* = gameScr.row();
-    padRow.gap = 8.0;
-    padRow.padding = 8.0;
-    padRow.height = 170.0;
+    // pad panel = column: [centre strip: shoulders, Select/Start] over [d-pad ... A/B]. Two rows so it fits a 480 px wide phone.
+    let padRow: UI.Node* = gameScr.box();
     padRow.setAttr("class", "padpanel");
+    padRow.setStyle("position: relative;");       // every group below is position:absolute inside it; layoutPad (main loop) sets left/top per mode
     // left: d-pad
     let dpad: UI.Node* = padRow.box();
     dpad.width = 200.0;
@@ -441,12 +452,10 @@ function main(argc: int, argv: char**) => int {
     dr3.gap = 6.0;
     spacer(dr3, 62.0, 50.0);
     let pD: UI.Node* = padBtn(dr3, "v", 62.0, 50.0, "padb");
-    let spA: UI.Node* = padRow.box();
-    spA.grow = 1.0;
     // centre: shoulder buttons (GBA), then Select / Start
-    let mid: UI.Node* = padRow.box();
-    mid.width = 230.0;
-    let mr1: UI.Node* = mid.row();
+    let mid: UI.Node* = padRow.box();         // unused holder (keeps spMid valid); the groups below hang off padRow
+    mid.setAttr("hidden", "hidden");
+    let mr1: UI.Node* = padRow.row();
     mr1.padding = 2.0;
     mr1.gap = 10.0;
     let pLs: UI.Node* = padBtn(mr1, "L", 110.0, 40.0, "padb");
@@ -454,18 +463,18 @@ function main(argc: int, argv: char**) => int {
     let spMid: UI.Node* = mid.box();
     spMid.width = 10.0;
     spMid.height = 44.0;
-    let mr1b: UI.Node* = mid.row();
+    let mr1b: UI.Node* = padRow.row();
     mr1b.padding = 2.0;
     mr1b.gap = 10.0;
     let pL2: UI.Node* = padBtn(mr1b, "L2", 110.0, 40.0, "padb");
     let pR2: UI.Node* = padBtn(mr1b, "R2", 110.0, 40.0, "padb");
     mr1b.setAttr("hidden", "hidden");
-    let mr2: UI.Node* = mid.row();
+    let mr2: UI.Node* = padRow.row();
     mr2.padding = 2.0;
     mr2.gap = 10.0;
     let pSel: UI.Node* = padBtn(mr2, "Select", 110.0, 40.0, "padb");
     let pSta: UI.Node* = padBtn(mr2, "Start", 110.0, 40.0, "padb");
-    let mrC: UI.Node* = mid.row();                 // N64 C buttons (hidden for the other cores)
+    let mrC: UI.Node* = padRow.row();                 // N64 C buttons (hidden for the other cores)
     mrC.padding = 2.0;
     mrC.gap = 6.0;
     let pCu: UI.Node* = padBtn(mrC, "C^", 52.0, 40.0, "padb");
@@ -473,8 +482,6 @@ function main(argc: int, argv: char**) => int {
     let pCl: UI.Node* = padBtn(mrC, "C<", 52.0, 40.0, "padb");
     let pCr: UI.Node* = padBtn(mrC, "C>", 52.0, 40.0, "padb");
     mrC.setAttr("hidden", "hidden");
-    let spB: UI.Node* = padRow.box();
-    spB.grow = 1.0;
     // right: B (lower left) and A (upper right), round
     let rbox: UI.Node* = padRow.box();
     rbox.width = 190.0;
@@ -552,6 +559,7 @@ function main(argc: int, argv: char**) => int {
     let lastCols: int = -1;
     let lastSel: int = -1;
     let lastMid: int = -1;
+    let lastPadSig: int = -1;
     let light: bool = false;
     let iconDirty: bool = true;
     let iconId: u32 = 0;
@@ -574,7 +582,8 @@ function main(argc: int, argv: char**) => int {
             let nowS: int = Time.unixSeconds() as int;
             let wW: int = win.width();
             let winH: int = win.height();       // full window height (pen.* coordinates)
-            let wH: int = winH - TB_H - TOP_PAD;   // height below the title bar (all layout maths)
+            let tbH: int = bar.height();
+            let wH: int = winH - tbH - TOP_PAD;   // height below the title bar (all layout maths)
             dbgFrame = dbgFrame + 1;
             if (dbgFrame <= 5 || dbgFrame % 120 == 0) {
                 let dm: Str.String;
@@ -602,6 +611,16 @@ function main(argc: int, argv: char**) => int {
                 ctx.em.unlock();
                 if (dbg) { toastTxt = "Debug mode ON (logs go to the console)"; } else { toastTxt = "Debug mode off"; }
                 toastT = 2.0;
+            }
+            if (moreB.clicked) {
+                moreOn = !moreOn;
+                if (moreOn) {
+                    resetB.removeAttr("hidden"); muteB.removeAttr("hidden"); palB.removeAttr("hidden");
+                    dbgB.removeAttr("hidden"); scanB.removeAttr("hidden"); ctrlB.removeAttr("hidden");
+                } else {
+                    resetB.setAttr("hidden", "hidden"); muteB.setAttr("hidden", "hidden"); palB.setAttr("hidden", "hidden");
+                    dbgB.setAttr("hidden", "hidden"); scanB.setAttr("hidden", "hidden"); ctrlB.setAttr("hidden", "hidden");
+                }
             }
             if (sunB.clicked) {
                 light = !light;
@@ -1345,7 +1364,18 @@ function main(argc: int, argv: char**) => int {
 
                 // picture size: largest fit between the toolbar and the pad
                 let padH: int = 0;
-                if (padOn) { padH = PAD_H; }
+                // landscape (aspect > 1.5, a phone on its side): the pad floats over the picture's black side bars, so it needs no height
+                let land: bool = (wW * 10 > wH * 15);
+                let extraRows: int = 0;
+                if (kind >= 2) { extraRows = 1; }
+                if (kind == 3 || kind == 4) { extraRows = 2; }
+                if (padOn && !land) { padH = 8 + extraRows * 44 + 164 + 6 + 44 + 8 + ANDROID_BOTTOM_PAD_NOW; }
+                let padSig: int = wW * 3 + wH * 1009 + kind * 31 + tbH * 7 + padH;
+                if (land) { padSig = padSig + 1; }
+                if (padSig != lastPadSig) {
+                    lastPadSig = padSig;
+                    layoutPad(padRow, dpad, rbox, mr1, mr1b, mr2, mrC, wW, wH, tbH + TOP_PAD, padH, kind, land);
+                }
                 let midH: int = wH - padH;
                 if (midH < 40) { midH = 40; }
                 if (midH != lastMid) {
@@ -1365,7 +1395,7 @@ function main(argc: int, argv: char**) => int {
                 let w: float = (scrW as float) * sc;
                 let h: float = (scrH as float) * sc;
                 let ox: float = (areaW - w) / 2.0;
-                let oy: float = ((TB_H + TOP_PAD) as float) + (areaH - h) / 2.0;
+                let oy: float = ((tbH + TOP_PAD) as float) + (areaH - h) / 2.0;
 
                 if (kind == 2 && dbg && win.keyPressed(68)) { adv.dumpOam(); }
                 if (kind == 2 && dbg && win.keyPressed(75)) { adv.dumpState(); }

@@ -51,12 +51,11 @@ ui.addCss(".gcard { ... }"); ui.addCss(".sel { border-color: #8FA8FF; background
 ```
 Helpers: `mkBtn(par, t)` = `par.button(t)` + class `btn`; `spacer(par, w, h)`; `padBtn(par, t, w, h, cls)` = exact-size button, `padding: 0px; line-height: <h>px; text-align: center`.
 
-## 7. Custom title bar (`standard/1/TitleBar.os`)
+## 7. Custom title bar (`UI.TitleBar`, `standard/1/Ui/Controls/TitleBar.os`; mobile: `bar.setMobile(true)`, `bar.height()`)
 ```omniscript
-module TB = import "standard/1/TitleBar.os";
 let TB_H: int = 36;
 let win = app.createWindow("App", 800, 620 + TB_H);        // keep the content area the same size
-let bar: TB.TitleBar;
+let bar: UI.TitleBar;
 bar.init(&ui, win, root, "App");                            // first child of root; removes the OS frame
 let tools: UI.Node* = bar.content.row();                    // your controls live in bar.content
 // loop:  ui.frame();  bar.update();

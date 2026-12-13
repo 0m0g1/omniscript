@@ -34,3 +34,4 @@ include "standard/1/Ui/Events.os";
 include "standard/1/Ui/Backend/Gui.os";
 include "standard/1/Ui/Backend/Tui.os";
 include "standard/1/Ui/Root.os";
+include "standard/1/Ui/Controls/TitleBar.os";       // after Root.os: needs the complete Ui struct (addCss, hovered)

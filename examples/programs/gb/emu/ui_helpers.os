@@ -158,6 +158,8 @@ function applyTheme(ui: UI.Ui*, root: UI.Node*, light: bool) => void {
     ui.addCss(".tbp { background-color: #5B7CFA; color: #ffffff; border-color: #7f9bff; font-weight: bold; }");
     ui.addCss(".tbp:hover { background-color: #6f8cff; }");
     ui.addCss(".tbicon { padding: 0px; }");
+    ui.addCss(".padover .padb { background-color: rgba(43,43,68,0.72); }");
+    ui.addCss(".padover .abtn { background-color: rgba(142,59,107,0.78); }");
 }
 
 // ---------- profile cards ----------
@@ -181,4 +183,36 @@ function initialOf(name: char*) => char* {
     INITB[0] = c as u8;
     INITB[1] = 0 as u8;
     return INITB as char*;
+}
+
+
+// Places the on-screen pad. Every group is position:absolute inside padRow, so the same nodes serve both layouts:
+//   portrait  padRow is a panel of height padH under the picture: [L ... R] / [L2 ... R2 or C buttons] / [d-pad ... A B] / [Select Start]
+//   landscape padRow is a transparent overlay over the whole area below the title bar: d-pad left, A/B right, L/R top corners,
+//             Select/Start bottom centre. (The picture is centred and uses the full height.)
+// wH = height under the title bar, topY = title bar height + status bar pad (landscape overlay offset from the window top).
+function layoutPad(padRow: UI.Node*, dpad: UI.Node*, rbox: UI.Node*, mr1: UI.Node*, mr1b: UI.Node*, mr2: UI.Node*, mrC: UI.Node*,
+                   wW: int, wH: int, topY: int, padH: int, kind: int, land: bool) => void {
+    let sideW: int = wW - 20;
+    let cx: int = (wW - 230) / 2;
+    let y: int = 8;
+    let dY: int = 0; let abY: int = 0; let ssY: int = 0; let l2Y: int = 0;
+    if (land) {
+        padRow.setAttr("class", "padpanel padover");
+        padRow.setStyle(`position: absolute; left: 0px; top: ${topY}px; width: ${wW}px; height: ${wH}px; background-image: none; background-color: rgba(0,0,0,0);`);
+        dY = wH - 186; abY = wH - 184; ssY = wH - 60; l2Y = 56;
+    } else {
+        padRow.setAttr("class", "padpanel");
+        padRow.setStyle(`position: relative; height: ${padH}px;`);
+        if (kind >= 2) { y = y + 44; }
+        if (kind == 3 || kind == 4) { l2Y = y; y = y + 44; }
+        dY = y; abY = y; ssY = y + 164 + 6;
+    }
+    mr1.setStyle(`position: absolute; left: 10px; top: 8px; width: ${sideW}px; justify-content: space-between;`);
+    mr1b.setStyle(`position: absolute; left: 10px; top: ${l2Y}px; width: ${sideW}px; justify-content: space-between;`);
+    mrC.setStyle(`position: absolute; left: ${cx}px; top: ${l2Y}px;`);
+    dpad.setStyle(`position: absolute; left: 10px; top: ${dY}px;`);
+    rbox.setStyle(`position: absolute; left: ${wW - 200}px; top: ${abY}px;`);
+    mr2.setStyle(`position: absolute; left: ${cx}px; top: ${ssY}px;`);
+    padRow.dirty();
 }
