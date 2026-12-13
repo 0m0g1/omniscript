@@ -66,7 +66,7 @@ const std::unordered_set<std::string> Lexer::reservedWords_ = {
     "public", "private", "protected", "static", "virtual", "override",
     "final", "extern", "intrinsic", "volatile", "new", "delete",
     // "this", todo: handle this differently 
-    "super", "extends", "implements", "import", "export",
+    "super", "extends", "implements", "import",
     "module", "async", "await", "yield", "typeof", "instanceof"
 };
 
@@ -1042,7 +1042,7 @@ bool isReservedKeyword(const std::string& word) {
         "continue", "struct", "class", "enum", "namespace", "using",
         "public", "private", "protected", "static", "virtual", "override",
         "final", "extern", "intrinsic", "volatile", "new", "delete",
-        "this", "super", "extends", "implements", "import", "export",
+        "this", "super", "extends", "implements", "import",
         "module", "async", "await", "yield", "typeof", "instanceof"
     };
     return reserved.find(word) != reserved.end();

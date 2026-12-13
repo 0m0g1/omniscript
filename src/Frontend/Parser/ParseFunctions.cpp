@@ -341,11 +341,11 @@ std::shared_ptr<Statement> Parser::parseExternFunction() {
         function->libraryPaths = libraryPaths;
         function->externName = functionName;
         function->setPosition(startToken, currentToken);
-        function->setSpan(span);
 
         span.end.line = previousToken.getLine();
         span.end.col = previousToken.getColumn();
         span.end.filePath = previousToken.getFilePath();
+        function->setSpan(span);
 
         return function;
 

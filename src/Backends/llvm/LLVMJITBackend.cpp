@@ -307,8 +307,11 @@ void LLVMJITBackend::execute(const std::vector<std::shared_ptr<Statement>>& stat
         irGen = std::make_shared<IRGenerator>(config);
     }
 
-    setupJITEngine(config);
-    setupExternalResolvers(config);
+    // A dry run never executes anything, so checking code for another platform needs no JIT.
+    if (!(config.isDryRun() && config.isCrossCompilation())) {
+        setupJITEngine(config);
+        setupExternalResolvers(config);
+    }
 
     // if (config.modules.enableModules) {
     //     for (const auto& modPath : config.modules.modulePaths) {

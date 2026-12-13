@@ -45,3 +45,27 @@ sudo apt-get install -y libglfw3 libgl1 libvulkan1 libshaderc1 libwebp7
   are not ported.
 - Canvas was checked with the OpenGL backend under a virtual X display (software GL), not on real hardware,
   Wayland or the Vulkan backend.
+
+## 4. Make the download (tarball)
+
+After `tools/linux/build.sh`:
+
+```bash
+tools/linux/package.sh 0.0.1      # writes dist/omniscript-0.0.1-linux-x86_64.tar.gz
+```
+
+The tarball holds the engine, LLVM (`lib/`), `standard/`, `examples/` and the helper libraries, so the
+other machine needs neither LLVM nor the source. It does need:
+
+```bash
+sudo apt-get install -y libcurl4t64 libxml2 libglfw3 libgl1 libvulkan1 libshaderc1 libwebp7
+sudo apt-get install -y gcc g++    # only for `--make`
+```
+
+```bash
+tar -xzf omniscript-0.0.1-linux-x86_64.tar.gz
+cd omniscript-0.0.1-linux-x86_64
+./os examples/graphics/tasks.os
+```
+
+Build the tarball on the oldest Ubuntu you want to support (it needs that release's glibc or newer).

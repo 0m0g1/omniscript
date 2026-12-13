@@ -13,7 +13,7 @@ function QueryPerformanceCounter(out: i64*) => int {
     *out = ts[0] * 1000000000 + ts[1];
     return 1;
 }
-function QueryPerformanceFrequency(out: i64*) => int { *out = 1000000000; return 1; }
+function QueryPerformanceFrequency(out: i64*) => int { *out = 1000000000 as i64; return 1; }
 function GetTickCount64() => u64 {
     let ts: i64[2];
     clock_gettime(1, &ts[0]);

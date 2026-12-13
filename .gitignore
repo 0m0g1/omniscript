@@ -9,7 +9,6 @@ example.txt
 .VSCodeCounter
 .omniscript
 omniscript_errors.log
-Makefile
 Osengine.make
 zlib.make
 /dependencies/vk

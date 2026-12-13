@@ -24,7 +24,7 @@ llvm::Value* IRGenerator::createCall(
             "│                                                          │\n"
             "│ Solution: Remove this call to main() - your program      |\n"
             "│ entry point is already handled automatically.            │\n"
-            "└──────────────────────────────────────────────────────────┘\n", FileSpan{});
+            "└──────────────────────────────────────────────────────────┘\n", getSpan());
         return Builder->getInt32(0);  // Return dummy value instead of nullptr
     }
 
@@ -39,7 +39,7 @@ llvm::Value* IRGenerator::createCall(
     } else if (auto* value = activeScope->get(callee)) {
         funcValue = value;
     } else {
-        console.reportError(Console::SEMANTIC_ERROR, "Callable '" + callee + "' not found", FileSpan{});
+        console.reportError(Console::SEMANTIC_ERROR, "Callable '" + callee + "' not found", getSpan());
         return nullptr;
     }
 
@@ -61,18 +61,18 @@ llvm::Value* IRGenerator::createCall(
                         funcType = ft;
                     }
                     else {
-                        console.reportError(Console::TYPE_ERROR, "Type '" + functionTypeName + "' is not a function type", FileSpan{});
+                        console.reportError(Console::TYPE_ERROR, "Type '" + functionTypeName + "' is not a function type", getSpan());
                         return nullptr;
                     }
                 }
                 else {
-                    console.reportError(Console::TYPE_ERROR, "Unknown type '" + functionTypeName + "'", FileSpan{});
+                    console.reportError(Console::TYPE_ERROR, "Unknown type '" + functionTypeName + "'", getSpan());
                     return nullptr;
                 }
             }
             else {
                 // With opaque pointers, we can't get the pointee type, so we need explicit type info
-                console.reportError(Console::TYPE_ERROR, "Function pointer call requires explicit type for '" + callee + "'", FileSpan{});
+                console.reportError(Console::TYPE_ERROR, "Function pointer call requires explicit type for '" + callee + "'", getSpan());
                 return nullptr;
             }
         }
@@ -82,16 +82,16 @@ llvm::Value* IRGenerator::createCall(
             if (auto* ft = llvm::dyn_cast<llvm::FunctionType>(type)) {
                 funcType = ft;
             } else {
-                console.reportError(Console::TYPE_ERROR, "Type '" + functionTypeName + "' is not a function type", FileSpan{});
+                console.reportError(Console::TYPE_ERROR, "Type '" + functionTypeName + "' is not a function type", getSpan());
                 return nullptr;
             }
         } else {
-            console.reportError(Console::TYPE_ERROR, "Unknown type '" + functionTypeName + "'", FileSpan{});
+            console.reportError(Console::TYPE_ERROR, "Unknown type '" + functionTypeName + "'", getSpan());
             return nullptr;
         }
     }
     else {
-        console.reportError(Console::TYPE_ERROR, "Untyped function pointer call to '" + callee + "'", FileSpan{});
+        console.reportError(Console::TYPE_ERROR, "Untyped function pointer call to '" + callee + "'", getSpan());
         return nullptr;
     }
 
@@ -108,7 +108,7 @@ llvm::Value* IRGenerator::createCall(
     size_t fixedParams = funcType->getNumParams();
     
     if (!isVarArg && args.size() != fixedParams) {
-        console.reportError(Console::TYPE_ERROR, "Argument count mismatch for '" + callee + "'", FileSpan{});
+        console.reportError(Console::TYPE_ERROR, "Argument count mismatch for '" + callee + "'", getSpan());
         return nullptr;
     }
 
@@ -156,7 +156,7 @@ llvm::Value* IRGenerator::createCall(
                         "'" + st->getName().str() + "' has a destructor: passing it by value would copy it bit by bit "
                         "and destroy it twice. "
                         "Define a copy constructor (`constructor(o: " + st->getName().str() + "&)`) or pass a pointer.",
-                        FileSpan{});
+                        getSpan());
                     return nullptr;
                 }
             }
@@ -164,7 +164,7 @@ llvm::Value* IRGenerator::createCall(
         if (args[i]->getType() != funcType->getParamType(i)) {
             args[i] = generateCast(args[i], funcType->getParamType(i));
             if (!args[i]) {
-                console.reportError(Console::TYPE_ERROR, "Argument " + std::to_string(i) + " type mismatch", FileSpan{});
+                console.reportError(Console::TYPE_ERROR, "Argument " + std::to_string(i) + " type mismatch", getSpan());
                 return nullptr;
             }
         }

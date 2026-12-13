@@ -3,6 +3,20 @@
 
 namespace Omniscript {
 
+namespace {
+// POSIX libc functions that Linux, Android and macOS all export. The host's C library can't answer for a
+// cross target (msvcrt only has "_fdopen"), so these are declared directly and the target linker binds them.
+bool isPosixLibcFunction(const std::string& name) {
+    static const std::unordered_set<std::string> names = {
+        "fdopen", "fileno", "popen", "pclose", "getline", "strdup", "strcasecmp", "strncasecmp",
+        "open", "close", "read", "write", "lseek", "isatty", "unlink", "rmdir", "mkdir", "chdir", "getcwd",
+        "stat", "opendir", "readdir", "closedir", "realpath", "setenv", "unsetenv", "getpid",
+        "usleep", "nanosleep", "clock_gettime", "gettimeofday", "localtime_r", "gmtime_r", "sysconf"
+    };
+    return names.count(name) != 0;
+}
+} // namespace
+
 llvm::Function* IRGenerator::createExternFunction(
     std::shared_ptr<FunctionExpression> func,
     SymbolTableType scope
@@ -106,7 +120,7 @@ llvm::Function* IRGenerator::createExternFunction(
                 "Extern function '" + externName + "' lists only '" + *listed +
                 "'; no library was given for target " + targetOSDisplayName(targetOS) +
                 ". Add a library for this target to the extern, or import the platform module for it.",
-                FileSpan{});
+                func->getSpan());
             return nullptr;
         }
     }
@@ -129,7 +143,7 @@ llvm::Function* IRGenerator::createExternFunction(
             try {
                 addExternalResolver(libPath, resolverFactory());
             } catch (const std::exception& e) {
-                console.reportError(Console::SEMANTIC_ERROR, "Failed to add resolver for " + libPath + ": " + e.what(), FileSpan{});
+                console.reportError(Console::SEMANTIC_ERROR, "Failed to add resolver for " + libPath + ": " + e.what(), func->getSpan());
                 return nullptr;
             }
         }
@@ -239,7 +253,7 @@ llvm::Function* IRGenerator::createExternFunction(
         
         // Create output directory if it doesn't exist
         if (!createDirectoryRecursive(outputDir)) {
-            console.reportError(Console::IO_ERROR, "Failed to create output directory: " + outputDir, FileSpan{});
+            console.reportError(Console::IO_ERROR, "Failed to create output directory: " + outputDir, func->getSpan());
             return dllPath;
         }
         
@@ -259,13 +273,13 @@ llvm::Function* IRGenerator::createExternFunction(
         try {
             std::ifstream src(dllPath, std::ios::binary);
             if (!src.is_open()) {
-                console.reportError(Console::IO_ERROR, "Failed to open source DLL: " + dllPath, FileSpan{});
+                console.reportError(Console::IO_ERROR, "Failed to open source DLL: " + dllPath, func->getSpan());
                 return dllPath;
             }
             
             std::ofstream dest(destPath, std::ios::binary);
             if (!dest.is_open()) {
-                console.reportError(Console::IO_ERROR, "Failed to create destination DLL: " + destPath, FileSpan{});
+                console.reportError(Console::IO_ERROR, "Failed to create destination DLL: " + destPath, func->getSpan());
                 return dllPath;
             }
             
@@ -277,7 +291,7 @@ llvm::Function* IRGenerator::createExternFunction(
             return destPath;
             
         } catch (const std::exception& e) {
-            console.reportError(Console::IO_ERROR, "Failed to copy DLL " + dllPath + " to " + destPath + ": " + e.what(), FileSpan{});
+            console.reportError(Console::IO_ERROR, "Failed to copy DLL " + dllPath + " to " + destPath + ": " + e.what(), func->getSpan());
             return dllPath;
         }
     };
@@ -320,7 +334,7 @@ llvm::Function* IRGenerator::createExternFunction(
                 std::remove(destPath.c_str());
                 if (configs.diagnostics.verbose) console.info("Deleted unused DLL: " + destPath);
             } catch (const std::exception& e) {
-                console.reportError(Console::IO_ERROR, "Failed to delete unused DLL " + destPath + ": " + e.what(), FileSpan{});
+                console.reportError(Console::IO_ERROR, "Failed to delete unused DLL " + destPath + ": " + e.what(), func->getSpan());
             }
         }
     };
@@ -344,7 +358,7 @@ llvm::Function* IRGenerator::createExternFunction(
             if (reportedMissingLibs.insert(genericDynamic).second) {
                 console.reportError(Console::LINK_ERROR, "Dynamic library '" + genericDynamic +
                                      "' was not found (first needed by function '" + name + "').",
-                                     FileSpan{});
+                                     func->getSpan());
             }
             return nullptr;
         } else {
@@ -395,6 +409,14 @@ llvm::Function* IRGenerator::createExternFunction(
             }
         }
 
+        if (!function && !staticExists && !dynamicExists &&
+            genericStatic.empty() && genericDynamic.empty() &&
+            (targetOS == TargetOS::Linux || targetOS == TargetOS::Android || targetOS == TargetOS::MacOS) &&
+            isPosixLibcFunction(externName)) {
+            function = llvm::Function::Create(funcType, llvm::Function::ExternalLinkage,
+                                              externName, Module.get());
+        }
+
         if (!function && !staticExists && !dynamicExists) {
             // Try common system libraries as fallback - user should provide explicit paths
             if (CStdLibResolver::isCStdLibFunction(externName)) {
@@ -427,7 +449,7 @@ llvm::Function* IRGenerator::createExternFunction(
                                      WindowsAPIResolver::isWindowsSystemLibrary(genericStatic);
             if (!isWindowsSystemLib && !ExternalFunctionResolver::isSystemLibrary(genericStatic) && 
                 !symbolExistsInStaticLib(genericStatic, externName)) {
-                console.reportError(Console::LINK_ERROR, "Symbol '" + externName + "' not found in static library: " + genericStatic, FileSpan{});
+                console.reportError(Console::LINK_ERROR, "Symbol '" + externName + "' not found in static library: " + genericStatic, func->getSpan());
                 staticExists = false; // Mark as not usable
             } else {
                 auto resolver = tryAddResolver(genericStatic, [&]() -> std::unique_ptr<ExternalFunctionResolver> {
@@ -500,7 +522,7 @@ llvm::Function* IRGenerator::createExternFunction(
                 "'" + externName + "' is a Windows API function and does not exist on target " +
                 std::string(targetOSDisplayName(targetOS)) +
                 ". Use the platform module for this target instead of declaring it directly.",
-                FileSpan{});
+                func->getSpan());
             return nullptr;
         }
         console.reportError(Console::LINK_ERROR, "Failed to resolve external function: " + externName + 
@@ -510,7 +532,7 @@ llvm::Function* IRGenerator::createExternFunction(
                           ? std::string("; target is ") + targetOSDisplayName(targetOS) +
                             ", and the declaration may be Windows-only"
                           : std::string()),
-                     FileSpan{});
+                     func->getSpan());
         return nullptr;
     }
 

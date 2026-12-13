@@ -414,9 +414,65 @@ void IRGenerator::registerDtorLocal(llvm::Value* alloca, llvm::Type* type) {
 
 // The copy constructor is `T.constructor(this, o: T&)`. A reference is an opaque `ptr`, so it cannot be told
 // apart from `constructor(p: SomeType*)` by its LLVM signature: registerFunction marks it "os.copyctor".
+// A plain struct whose fields own memory (`struct Bag { xs: List<i32>; }`) declares neither a destructor nor a
+// copy constructor. Without them the field leaked, and `let b = a;` shared one buffer between two objects.
+// Both are generated together, on first use, and only when every owning field can also be copied: a destructor
+// without a copy would turn a by-value use into an error. A struct that declares either one is left alone, and so
+// are classes (their destructor already exists, so the check below skips them).
+void IRGenerator::ensureOwningMembers(const std::string& structName) {
+    llvm::Module* mod = currentModule ? &*currentModule : &*Module;
+    if (!mod || !Context) return;
+    llvm::StructType* st = llvm::StructType::getTypeByName(*Context, structName);
+    if (!st || st->isOpaque()) return;
+    for (llvm::Function& f : mod->functions()) {
+        const llvm::StringRef n = f.getName();
+        if (n.starts_with(structName + ".destructor")) return;
+        if (f.hasFnAttribute("os.copyctor") && n.starts_with(structName + ".constructor")) return;
+    }
+
+    struct Owned { unsigned index; llvm::Function* dtor; llvm::Function* copy; };
+    std::vector<Owned> owned;
+    for (unsigned i = 0; i < st->getNumElements(); ++i) {
+        auto* member = llvm::dyn_cast<llvm::StructType>(st->getElementType(i));
+        if (!member || !member->hasName()) continue;
+        llvm::Function* dtor = findDestructor(member->getName().str());
+        if (!dtor) continue;
+        llvm::Function* copy = findCopyConstructor(member->getName().str());
+        if (!copy) return;
+        owned.push_back({i, dtor, copy});
+    }
+    if (owned.empty()) return;
+
+    llvm::Type* ptrTy = llvm::PointerType::getUnqual(*Context);
+    llvm::Type* voidTy = llvm::Type::getVoidTy(*Context);
+    llvm::IRBuilder<> b(*Context);
+
+    auto* dtor = llvm::Function::Create(llvm::FunctionType::get(voidTy, {ptrTy}, false),
+                                        llvm::Function::InternalLinkage, structName + ".destructor", mod);
+    b.SetInsertPoint(llvm::BasicBlock::Create(*Context, "entry", dtor));
+    for (auto it = owned.rbegin(); it != owned.rend(); ++it)   // reverse declaration order
+        b.CreateCall(it->dtor, {b.CreateStructGEP(st, dtor->getArg(0), it->index)});
+    b.CreateRetVoid();
+
+    auto* copy = llvm::Function::Create(llvm::FunctionType::get(voidTy, {ptrTy, ptrTy}, false),
+                                        llvm::Function::InternalLinkage, structName + ".__autocopy", mod);
+    copy->addFnAttr("os.copyctor");
+    b.SetInsertPoint(llvm::BasicBlock::Create(*Context, "entry", copy));
+    // Every field first (plain data), then each owning field again from empty, through its own copy constructor.
+    b.CreateStore(b.CreateLoad(st, copy->getArg(1)), copy->getArg(0));
+    for (const Owned& o : owned) {
+        llvm::Value* to = b.CreateStructGEP(st, copy->getArg(0), o.index);
+        b.CreateStore(llvm::Constant::getNullValue(st->getElementType(o.index)), to);
+        b.CreateCall(o.copy, {to, b.CreateStructGEP(st, copy->getArg(1), o.index)});
+    }
+    b.CreateRetVoid();
+}
+
 llvm::Function* IRGenerator::findCopyConstructor(const std::string& structName) {
     llvm::Module* mod = currentModule ? &*currentModule : &*Module;
     if (!mod) return nullptr;
+    ensureOwningMembers(structName);
+    if (llvm::Function* f = mod->getFunction(structName + ".__autocopy")) return f;
     const std::string prefix = structName + ".constructor";
     for (llvm::Function& f : mod->functions())
         if (f.arg_size() == 2 && f.hasFnAttribute("os.copyctor") && f.getName().starts_with(prefix)) return &f;
@@ -482,6 +538,7 @@ llvm::Function* IRGenerator::findDestructor(const std::string& structName) {
     llvm::Module* mod = currentModule ? &*currentModule : &*Module;
     if (!mod) return nullptr;
     const std::string exact = structName + ".destructor";
+    ensureOwningMembers(structName);
     if (auto* f = mod->getFunction(exact); f && f->arg_size() == 1) return f;
     for (llvm::Function& f : mod->functions())
         if (f.arg_size() == 1 && f.getName().starts_with(exact)) return &f;

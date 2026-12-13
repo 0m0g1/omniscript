@@ -359,6 +359,16 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
 
     console.setKeepGoing(config.isDryRun());
 
+    // Checking a file from a std platform overlay (the editor does this when it is opened) checks it for
+    // that platform: standard/1/platform/linux/... is not Windows code, whatever the host is.
+    if (config.isDryRun() && config.targetOS == TargetOS::Auto) {
+        std::string path = config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile;
+        std::replace(path.begin(), path.end(), '\\', '/');
+        if      (path.find("/platform/linux/")   != std::string::npos) config.targetOS = TargetOS::Linux;
+        else if (path.find("/platform/android/") != std::string::npos) config.targetOS = TargetOS::Android;
+        else if (path.find("/platform/macos/")   != std::string::npos) config.targetOS = TargetOS::MacOS;
+    }
+
     resolveTargetConfiguration(config);
     if ((config.outputPath.empty() || config.outputPath == "a.out") && config.isAOTMode()) {
         setDefaultOutputPath(config);   // sphere.os -> sphere.exe (Windows), sphere (Linux), ...

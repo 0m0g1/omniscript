@@ -72,7 +72,7 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
             simpleStatement = !(w == "do" || w == "switch" || w == "match" || w == "defer" || w == "arena" || w == "try" ||
                                 (w == "move" && lexer.peekToken(1).getType() == TokenTypes::LeftParen &&
                                                 lexer.peekToken(4).getType() == TokenTypes::Function) ||
-                                w == "naked" || w == "interrupt" || w == "packed" ||
+                                w == "naked" || w == "interrupt" || w == "packed" || w == "export" ||
                                 (w == "interface" && lexer.peekToken(1).getType() == TokenTypes::Identifier &&
                                                      lexer.peekToken(2).getType() == TokenTypes::LeftBrace) ||
                                 (w == "safe" && (lexer.peekToken(1).getType() == TokenTypes::LeftBrace ||
@@ -173,6 +173,17 @@ std::shared_ptr<Statement> Parser::parseStatement(bool checkForTerminalChar) {
                         break;
                     }
                 }
+            }
+            // `export "C" function name(...)`: the definition is also visible under its plain C name, for code
+            // outside OmniScript that looks a symbol up by name (Android's ANativeActivity_onCreate, C hosts).
+            if (word == "export" && lexer.peekToken(1).getType() == TokenTypes::StringLiteral &&
+                lexer.peekToken(1).getValue() == "C" && lexer.peekToken(2).getType() == TokenTypes::Function) {
+                eat(TokenTypes::Identifier);      // export
+                eat(TokenTypes::StringLiteral);   // "C"
+                const std::string declaredName = lexer.peekToken(1).getValue();   // currentToken is `function`
+                statement = parseFunctionDeclaration("", {});
+                functionAttributeRegistry()[declaredName].insert("export");
+                break;
             }
             // `packed struct Name { ... }`: no padding between fields (hardware tables, wire formats). Contextual
             // keyword, only when `struct` follows. Recorded by name; IRGenerator::createStructType reads it.

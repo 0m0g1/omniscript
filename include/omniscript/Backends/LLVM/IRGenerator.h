@@ -377,6 +377,7 @@ public:
     size_t dtorBase_ = 0;                       // first dtor scope of the function being compiled
     void registerDtorLocal(llvm::Value* alloca, llvm::Type* type);
     llvm::Function* findDestructor(const std::string& structName);        // `<Struct>.destructor`, tolerant of mangled suffixes
+    void ensureOwningMembers(const std::string& structName);
     llvm::Function* findCopyConstructor(const std::string& structName);   // `<Struct>.constructor(this, o: <Struct>&)`
     // `let b = a;` / `b = a;`: copies a struct that has a destructor and a copy constructor, so each variable
     // owns its own resources. Temporaries are returned unchanged (they are moved).

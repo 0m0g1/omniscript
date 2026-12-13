@@ -77,7 +77,11 @@ llvm::GlobalVariable* IRGenerator::errorGlobal(const char* name, llvm::Type* typ
     // and payload. Thread-local storage is only emitted where it is known to work: native AOT builds. The ORC
     // JIT (no TLS platform set up in LLJITBuilder), freestanding UEFI (no TLS runtime) and wasm (no atomics/TLS
     // by default) keep plain globals, so `try` stays single-threaded there.
-    if (errorStateIsThreadLocal()) g->setThreadLocal(true);
+    if (errorStateIsThreadLocal()) {
+        g->setThreadLocal(true);
+        // ARM64 Bionic refuses to start an executable whose TLS segment is aligned to less than 64 bytes.
+        if (configs.targetOS == TargetOS::Android) g->setAlignment(llvm::Align(64));
+    }
     return g;
 }
 

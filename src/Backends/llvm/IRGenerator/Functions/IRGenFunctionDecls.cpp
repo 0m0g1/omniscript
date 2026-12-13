@@ -86,6 +86,18 @@ llvm::Function* IRGenerator::registerFunction(
 
     // Attributes written before `function` (see FunctionAttributes.h).
     if (const auto attrs = functionAttributesFor(name); !attrs.empty()) {
+        if (attrs.count("export")) {
+            // The mangled definition stays what OmniScript code calls; the alias is the name C code sees.
+            const std::string base = name.substr(0, name.find('('));
+            const std::string plain = base.substr(base.rfind('.') + 1);
+            if (currentModule->getNamedValue(plain)) {
+                console.reportError(Console::SEMANTIC_ERROR,
+                    "Cannot export '" + plain + "': that C name is already taken (exported functions cannot be overloaded)",
+                    getSpan());
+            } else {
+                llvm::GlobalAlias::create(llvm::GlobalValue::ExternalLinkage, plain, function);
+            }
+        }
         if (attrs.count("naked")) {
             // No prologue/epilogue: the body is only `asm("...")` and must end the function itself (ret, iretq, ...).
             function->addFnAttr(llvm::Attribute::Naked);
