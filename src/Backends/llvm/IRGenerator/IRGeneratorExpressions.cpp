@@ -1,4 +1,5 @@
-#include <omniscript/Backends/llvm/IRGenerator.h>
+#include <functional>
+#include <omniscript/Backends/LLVM/IRGenerator.h>
 
 namespace Omniscript {
 // Nullable<T> is lowered as an *unnamed* literal struct { i1 hasValue, T value } (see resolveLLVMType).
@@ -227,6 +228,41 @@ llvm::Value* IRGenerator::createBinaryExpression(llvm::Value* left, TokenTypes o
                 left = isUnsigned ? Builder->CreateUIToFP(left, rt, "i2f") : Builder->CreateSIToFP(left, rt, "i2f");
             }
         }
+    }
+
+    // == / != on structs with no `operator==`: field by field. One side may still be an address (`data[i] == v`).
+    // Without this the compare is invalid IR, and generic code such as List<T>.remove cannot be built for a struct T.
+    if ((op == TokenTypes::Equals || op == TokenTypes::NotEquals) &&
+        (left->getType()->isStructTy() || right->getType()->isStructTy())) {
+        const bool equal = op == TokenTypes::Equals;
+        llvm::Value* agg = left->getType()->isStructTy() ? left : right;
+        llvm::Value* other = agg == left ? right : left;
+        llvm::Type* type = agg->getType();
+        // `ptr == null`, where null was lowered as the zero value of the pointee.
+        if (other->getType()->isPointerTy() && llvm::isa<llvm::ConstantAggregateZero>(agg)) {
+            llvm::Value* none = llvm::Constant::getNullValue(other->getType());
+            return equal ? Builder->CreateICmpEQ(other, none, "isnull") : Builder->CreateICmpNE(other, none, "nonnull");
+        }
+        if (other->getType()->isPointerTy()) other = Builder->CreateLoad(type, other, "cmp.load");
+        if (other->getType() == type) {
+            std::function<llvm::Value*(llvm::Value*, llvm::Value*)> same = [&](llvm::Value* a, llvm::Value* b) -> llvm::Value* {
+                llvm::Type* t = a->getType();
+                if (t->isStructTy() || t->isArrayTy()) {
+                    const unsigned count = t->isStructTy() ? t->getStructNumElements()
+                                                           : static_cast<unsigned>(t->getArrayNumElements());
+                    llvm::Value* all = Builder->getTrue();
+                    for (unsigned i = 0; i < count; ++i)
+                        all = Builder->CreateAnd(all, same(Builder->CreateExtractValue(a, {i}), Builder->CreateExtractValue(b, {i})));
+                    return all;
+                }
+                if (t->isFloatingPointTy()) return Builder->CreateFCmpOEQ(a, b);
+                return Builder->CreateICmpEQ(a, b);
+            };
+            llvm::Value* result = same(agg, other);
+            return equal ? result : Builder->CreateNot(result, "struct_ne");
+        }
+        console.reportError(Console::TYPE_ERROR, "Cannot compare a struct with a value of another type using '=='.", FileSpan{});
+        return nullptr;
     }
 
     switch (op) {

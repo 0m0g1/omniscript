@@ -4,7 +4,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/Format.h>
 #include <chrono>
-#include <omniscript/Backends/llvm/LLVMJITBackend.h>
+#include <omniscript/Backends/LLVM/LLVMJITBackend.h>
 #include <omniscript/Diagnostics/CompilationErrors.h>
 #include <omniscript/Core/Core.h>
 #include <omniscript/omniscript_pch.h>

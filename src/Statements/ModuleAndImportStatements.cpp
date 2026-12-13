@@ -53,6 +53,16 @@ std::string resolveSourcePath(const std::string& path, const std::string& import
             candidates.emplace_back(dir / rest);
     } else if (path.rfind("standard/", 0) == 0 || path.rfind("standard\\", 0) == 0) {
         fs::path rest = path.substr(9);
+        // Platform overlay: "standard/1/c/x.os" is looked up in standard/1/platform/<folder>/c/x.os first
+        // (ahead of the cwd- and importer-relative candidates), the same overlay `import` uses.
+        const std::string ed = rest.begin()->string();
+        if (!ed.empty() && std::all_of(ed.begin(), ed.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            const fs::path inEdition = rest.lexically_relative(ed);
+            std::vector<fs::path> overlays;
+            for (const auto& dir : stdSearchDirs(tcRoot, ed))
+                if (dir != tcRoot / "standard" / ed) overlays.emplace_back(dir / inEdition);
+            candidates.insert(candidates.begin(), overlays.begin(), overlays.end());
+        }
         // "standard/1/c/x.os" already names its edition: resolve it as-is under the root.
         candidates.emplace_back(tcRoot / "standard" / rest);
         // "standard/c/x.os" is shorthand for the latest edition.

@@ -3,12 +3,12 @@
 #include <cctype>
 #include <algorithm>
 #include <cstdlib>
-#include <omniscript/Backends/llvm/LLVMAOTBackend.h>
+#include <omniscript/Backends/LLVM/LLVMAOTBackend.h>
 #include <omniscript/Diagnostics/CompilationErrors.h>
 #include <omniscript/Driver/BuildCache.h>
 #include <omniscript/Toolchain/Toolchain.h>
 #include <omniscript/Core/utils.h>
-#include <omniscript/Backends/llvm/LLVMJITBackend.h>
+#include <omniscript/Backends/LLVM/LLVMJITBackend.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Support/FileSystem.h>
@@ -1191,6 +1191,9 @@ void LLVMAOTBackend::linkExecutable(const std::string& objFile, const std::strin
         {"-luser32", "-lgdi32", "-lshell32", "-lkernel32", "-lntdll"};
     const std::vector<std::string> msvcDefaultLibs =
         {"user32.lib", "gdi32.lib", "shell32.lib", "kernel32.lib", "ntdll.lib"};
+#elif defined(__linux__)
+        // $ORIGIN: the program finds the .so files copied beside it, wherever the folder is moved.
+        {"-lm", "-ldl", "-lpthread", "-Wl,-rpath,'$ORIGIN'"};
 #else
         {"-lm", "-ldl", "-lpthread"};
 #endif

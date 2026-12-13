@@ -5,8 +5,8 @@
 #include <omniscript/Target/Target_config.h>
 #include <omniscript/Driver/EngineConfigs.h>
 #include <omniscript/omniscript_pch.h>
-#include <omniscript/Backends/llvm/LLVMJITBackend.h>
-#include <omniscript/Backends/llvm/LLVMAOTBackend.h>
+#include <omniscript/Backends/LLVM/LLVMJITBackend.h>
+#include <omniscript/Backends/LLVM/LLVMAOTBackend.h>
 #include <memory>
 #include <vector>
 #include <string>

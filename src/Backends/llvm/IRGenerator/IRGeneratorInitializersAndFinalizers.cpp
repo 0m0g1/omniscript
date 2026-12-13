@@ -266,6 +266,9 @@ void IRGenerator::setupExternalResolvers() {
     // Always add C standard library resolver
     addExternalResolver("C", std::make_unique<CStdLibResolver>());
     
+    // The libraries below are the copies bundled for Windows. Other targets take theirs from the extern
+    // declarations (libglfw.so.3, libGL.so.1, ...), so none of these are registered there.
+    if (targetOS == TargetOS::Windows) {
     // Graphics libraries - choose based on compilation mode
     if (configs.mode == CompileMode::JIT) {
         // JIT mode - prefer dynamic libraries
@@ -333,6 +336,8 @@ void IRGenerator::setupExternalResolvers() {
         addExternalResolver("sqlite3", std::make_unique<StaticLibraryResolver>("dependencies/sqlite/sqlite-lib-win-x64-3500000/sqlite3.lib"));
     }
     
+    }   // Windows bundled libraries
+
     // Zlib - choose based on compilation mode
     // if (configs.mode == CompileMode::JIT) {
     //     addExternalResolver("zlib", std::make_unique<DynamicLibraryResolver>("dependencies/zlib/bin/zlib1.dll"));
@@ -431,6 +436,9 @@ void IRGenerator::setupExternalResolvers() {
     if (targetRunsOnHost(targetOS)) {
         for (const auto& lib : configs.aot.libraries) {
             if (lib.empty()) continue;
+            // Part of the C runtime the engine already has loaded; there is no "m.so" to open.
+            if (targetOS != TargetOS::Windows &&
+                (lib == "c" || lib == "m" || lib == "pthread" || lib == "dl" || lib == "rt")) continue;
             addExternalResolver("dynamic_lib", 
                 std::make_unique<DynamicLibraryResolver>(lib));
         }

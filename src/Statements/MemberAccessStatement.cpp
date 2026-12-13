@@ -6,7 +6,7 @@
 #include <omniscript/Statements/AssignmentAndGetterStatements.h>
 #include <omniscript/Statements/ClassConstructorStatement.h>
 
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Expressions/ClassExpression.h>
 #include <omniscript/Expressions/FunctionExpression.h>
 #include <omniscript/Expressions/FunctionInputExpression.h>

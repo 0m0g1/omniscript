@@ -1,4 +1,4 @@
-#include <omniscript/Backends/llvm/IRGenerator.h>
+#include <omniscript/Backends/LLVM/IRGenerator.h>
 
 namespace Omniscript {
 llvm::Value* IRGenerator::createEnum(

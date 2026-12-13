@@ -1,5 +1,5 @@
 // src\Semantic\Genericinstantiator.cpp
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 
 #include <algorithm>
 #include <omniscript/Core/Core.h>

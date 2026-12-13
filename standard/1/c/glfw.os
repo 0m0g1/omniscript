@@ -1,5 +1,5 @@
 // standard/1/c/glfw.os  (windowing + input)
-extern "dependencies/glfw/glfw-3.4/bin/lib-mingw-w64/glfw3.dll" {
+extern "dependencies/glfw/glfw-3.4/bin/lib-mingw-w64/glfw3.dll", "libglfw.so.3" {
     fn glfwInit() => int;
     fn glfwTerminate() => void;
     fn glfwWindowHint(h: int, v: int) => void;

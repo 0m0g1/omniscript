@@ -17,7 +17,7 @@
 #include <omniscript/Types/Types.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Target/LibraryPaths.h>
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 
 #include <algorithm>
 #include <cctype>

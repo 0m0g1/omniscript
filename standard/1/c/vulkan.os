@@ -1,5 +1,5 @@
 // standard/1/c/vulkan.os  (loader: vulkan-1). Handles are void*/u64; structs passed as void*.
-extern "C:/Windows/System32/vulkan-1.dll" {
+extern "C:/Windows/System32/vulkan-1.dll", "libvulkan.so.1" {
     // instance / device
     fn vkCreateInstance(ci: void*, alloc: void*, inst: void**) => int;
     fn vkDestroyInstance(inst: void*, alloc: void*) => void;

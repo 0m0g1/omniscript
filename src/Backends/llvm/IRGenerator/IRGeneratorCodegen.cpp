@@ -7,7 +7,7 @@
 #include <llvm/IR/InlineAsm.h>
 #include <omniscript/Expressions/Expressions.h>
 #include <omniscript/Backends/LLVM/IRGenerator.h>
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Expressions/CastExpression.h>
 #include <omniscript/Expressions/BlockExpression.h>
 #include <omniscript/Expressions/TypeExpressions.h>
@@ -2086,7 +2086,8 @@ llvm::Value* IRGenerator::createStringTemplate(const std::shared_ptr<Expression>
     // which is what the extern "C" name "snprintf" is mapped to. An AOT executable has no such shim:
     // it links the real snprintf from the MinGW runtime (libmingwex), like the snprintf externs do.
     llvm::FunctionCallee snprintfFn = mod->getOrInsertFunction(
-        configs.mode == CompileMode::JIT ? "os_snprintf" : "snprintf",
+        // The shim only exists in a Windows engine; other C libraries export snprintf themselves.
+        configs.mode == CompileMode::JIT && configs.resolveTargetOS() == TargetOS::Windows ? "os_snprintf" : "snprintf",
         llvm::FunctionType::get(i32Ty, { ptrTy, i64Ty, ptrTy }, /*isVarArg=*/true));
 
     // Stored result (`let s = ...`, `return ...`): measure first, then build the text in a heap block of exactly

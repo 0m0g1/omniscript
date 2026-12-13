@@ -11,7 +11,7 @@
 
 #include <map>
 #include <omniscript/Core/Core.h>
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Core/utils.h>
 #include <omniscript/Types/Types.h>
 #include <omniscript/omniscript_pch.h>

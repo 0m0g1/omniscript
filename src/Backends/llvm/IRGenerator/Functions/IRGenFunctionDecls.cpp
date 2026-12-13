@@ -119,7 +119,10 @@ llvm::Function* IRGenerator::registerFunction(
         const size_t ctorPos = name.find(".constructor");
         if (ctorPos != std::string::npos) {
             auto referent = std::dynamic_pointer_cast<UserDefinedType>(params[1]->getType()->getReferencedType());
-            if (referent && canonicalTypeName(referent->name) == canonicalTypeName(name.substr(0, ctorPos))) {
+            // A generic instance from a module is `L.List_i32`, while its own `o: List<T>&` says `List_i32`.
+            const std::string owner = canonicalTypeName(name.substr(0, ctorPos));
+            const std::string other = referent ? canonicalTypeName(referent->name) : std::string();
+            if (referent && (other == owner || owner.ends_with("." + other))) {
                 function->addFnAttr("os.copyctor");
             }
         }

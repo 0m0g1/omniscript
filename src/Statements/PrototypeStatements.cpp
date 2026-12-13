@@ -15,7 +15,7 @@
 
 #include <omniscript/Core/Core.h>
 #include <omniscript/Frontend/Parser.h>   // interfaceRegistry(), typeInterfaces()
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 #include <omniscript/Core/utils.h>
 #include <omniscript/omniscript_pch.h>
 #include <omniscript/Statements/Statement.h>

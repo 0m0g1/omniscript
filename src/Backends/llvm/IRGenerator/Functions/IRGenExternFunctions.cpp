@@ -226,7 +226,9 @@ llvm::Function* IRGenerator::createExternFunction(
         // Remove filename from outputPath if it contains one
         size_t lastDot = outputDir.find_last_of(".");
         size_t lastSlashInOutput = outputDir.find_last_of("/\\");
-        if (lastDot != std::string::npos && (lastSlashInOutput == std::string::npos || lastDot > lastSlashInOutput)) {
+        std::error_code dirError;
+        const bool namesFile = !std::filesystem::is_directory(outputDir, dirError);   // `-o app` has no extension
+        if (namesFile && (!configs.outputPath.empty() || lastDot != std::string::npos)) {
             // outputPath contains a filename, extract directory
             if (lastSlashInOutput != std::string::npos) {
                 outputDir = outputDir.substr(0, lastSlashInOutput);

@@ -1,4 +1,4 @@
-#include <omniscript/Backends/llvm/IRGenerator.h>
+#include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/Diagnostics/CompilationErrors.h>
 #include <omniscript/Backends/LLVM/ExternalFunctionResolvers/CLLVMResolver.h>
 

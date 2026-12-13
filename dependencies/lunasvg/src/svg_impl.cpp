@@ -1,7 +1,13 @@
 #include <lunasvg.h>
 #include <cstring>
 
+#include <cstdio>
+
+#if defined(_WIN32)
 #define EXP extern "C" __declspec(dllexport)
+#else
+#define EXP extern "C" __attribute__((visibility("default")))
+#endif
 
 // Intrinsic size of the SVG. Returns 1 on success.
 EXP int svg_size(const char* data, int len, float* w, float* h) {

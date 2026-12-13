@@ -1,7 +1,7 @@
 #pragma once
 
 #include <omniscript/Backends/AOTBackend.h>
-#include <omniscript/Backends/llvm/IRGenerator.h>
+#include <omniscript/Backends/LLVM/IRGenerator.h>
 #include <omniscript/omniscript_pch.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Support/TargetSelect.h>

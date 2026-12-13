@@ -1,5 +1,5 @@
 #include <omniscript/Backends/LLVM/IRGenerator.h>
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 
 namespace Omniscript { std::string instanceAliasTarget(const std::string& name); std::string canonicalTypeName(const std::string& name); }
 

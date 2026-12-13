@@ -1,0 +1,22 @@
+// standard/1/platform/linux/c/os.os
+// Linux overlay of standard/1/c/os.os: same names, implemented with POSIX.
+
+extern "C" fn getenv(name: char*) => char*;
+extern "C" fn setenv(name: char*, value: char*, overwrite: int) => int;
+extern "C" fn exit(code: int) => void;
+extern "C" fn abort() => void;
+extern "C" fn system(cmd: char*) => int;
+extern "C" fn getcwd(buf: char*, size: u64) => char*;
+extern "C" fn chdir(path: char*) => int;
+extern "C" fn mkdir(path: char*, mode: uint) => int;
+extern "C" fn rmdir(path: char*) => int;
+extern "C" fn access(path: char*, mode: int) => int;
+extern "C" fn sysconf(name: int) => i64;
+
+function _putenv_s(name: char*, value: char*) => int { return setenv(name, value, 1); }
+function _getcwd(buf: char*, size: int) => char* { return getcwd(buf, size as u64); }
+function _chdir(path: char*) => int { return chdir(path); }
+function _mkdir(path: char*) => int { return mkdir(path, 493); }              // 0755
+function _rmdir(path: char*) => int { return rmdir(path); }
+function _access(path: char*, mode: int) => int { return access(path, mode); }
+function GetActiveProcessorCount(group: uint) => uint { return sysconf(84) as uint; }   // _SC_NPROCESSORS_ONLN

@@ -2,7 +2,7 @@
 // Shared includes and file-local helpers for the CallStatement.cpp split.
 // Private to these files: include it only from the .cpp files next to it.
 #pragma once
-#include <omniscript/Semantic/GenericInstantiator.h>
+#include <omniscript/Semantic/Genericinstantiator.h>
 // CallStatement.cpp
 #include <cstdio>
 #include <algorithm>
