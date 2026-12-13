@@ -99,7 +99,7 @@ function hasExt2(path: char*, a: int, b: int) => bool {
 
 // True when some core lists the file type (PlayStation files are also checked by content in scanAccepts).
 function isRomName(path: char*) => bool {
-    return coreOf(path) != 0;
+    return coreOf(path) != 0 || isZipPath(path);
 }
 
 function lc(c: int) => int {

@@ -1196,7 +1196,7 @@ function main(argc: int, argv: char**) => int {
                         brLoad(bfull.cstr());
                         brDirty = true;
                     } else if (isZipPath(bfull.cstr()) && zipPlat(bfull.cstr()) < 0) {
-                        brMsg.setText("No .gb, .gbc or .gba file in this zip.");
+                        brMsg.setText("No GB, GBA or N64 game in this zip.");
                     } else {
                         launchSlot = libAdd(bfull.cstr());
                         libSave();

@@ -51,4 +51,5 @@ function coreFilter(out: Str.String*) => void {
     filterAdd(GBA.gbaExtensions(), out);
     filterAdd(PS1.ps1Extensions(), out);
     filterAdd(N64.n64Extensions(), out);
+    out.append(";*.zip");                      // ROMs inside zips (archive.os)
 }
