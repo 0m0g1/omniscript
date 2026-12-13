@@ -159,6 +159,7 @@ Engine::ArgumentParser::argHandlers = {
             // Android builds are 64-bit ARM shared libraries loaded by the app, not executables.
             if (config.targetArch == TargetArch::Auto) config.targetArch = TargetArch::ARM64;
             config.aot.outputFormat = OutputFormat::SharedLib;
+            config.androidApk = true;   // dropped again in parseArgs when -o names a .so or --emit-sharedlib is given
         }
         config.mode = CompileMode::AOT;
         args = args.subspan(1);

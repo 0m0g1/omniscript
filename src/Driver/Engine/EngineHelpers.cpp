@@ -211,7 +211,10 @@ void Engine::printUsage() noexcept {
     console.log("  --optimization-level, -O <n> Optimization level: 0-3");
     console.log("  --target <os>            Build for windows, linux, android, macos, ios or wasm");
     console.log("  --target uefi            Build a UEFI application (esp/EFI/BOOT/BOOTX64.EFI, entry efi_main; needs lld-link)");
-    console.log("  --run                    With --target uefi: boot the result in QEMU (options go BEFORE the .os file)");
+    console.log("  --target android         Build a signed debug APK (build/android/<name>.apk); needs the Android tools, see --setup android");
+    console.log("  --run                    With --target uefi: boot in QEMU. With --target android: install on the phone and start it (options go BEFORE the .os file)");
+    console.log("  --package <id>           Android: application id (default com.omniscript.<file name>)");
+    console.log("  --app-name <label>       Android: name shown under the app icon (default: the file name)");
     console.log("  --qemu <exe>             With --run: path of qemu-system-x86_64 (default: auto-detect)");
     console.log("  --ovmf <file.fd>         With --run: UEFI firmware file (default: auto-detect)");
     console.log("  --toolchain <dir>        Toolchain folder (for --target android: the NDK root; or set ANDROID_NDK_HOME)");

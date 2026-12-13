@@ -38,6 +38,8 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <thread>
+#include <chrono>
 #include <algorithm>
 #include <thread>
 #include <atomic>
@@ -618,6 +620,111 @@ std::string runUefiInQemu(const Config& config) {
 #endif
     const int rc = std::system(shellCmd.c_str());
     if (rc != 0) return "QEMU exited with code " + std::to_string(rc) + ". Check --qemu / --ovmf, or run the command from --debug by hand.";
+    return "";
+}
+
+// --target android: wraps the compiled library (config.androidLib) into a signed debug APK at config.outputPath.
+// With --run it also installs the APK on the connected phone, starts it and prints the log.
+// Returns "" on success, otherwise an error message.
+std::string packageAndroidApk(const Config& config) {
+    std::error_code ec;
+    Toolchain::Locations loc;
+    loc.explicitNdk = config.toolchainPath;
+    if (loc.explicitNdk.empty()) {
+        if (const char* v = std::getenv("ANDROID_NDK"); v && *v) loc.explicitNdk = v;
+    }
+    static int anchor = 0;
+    const fs::path exeDir = fs::path(llvm::sys::fs::getMainExecutable(nullptr, &anchor)).parent_path();
+    loc.bundledDir = Toolchain::defaultBundledDir(toolchainRoot(), exeDir);
+    const Toolchain::AndroidToolchain tc = Toolchain::locateAndroid(loc);
+    if (!tc.ready()) {
+        std::string msg = "The Android tools are incomplete. Missing:";
+        for (const auto& m : tc.missing()) msg += " " + m + ";";
+        msg += " Run 'osengine --setup android' to install them.";
+        return msg;
+    }
+
+#ifdef _WIN32
+    const char* exe = ".exe";
+#else
+    const char* exe = "";
+#endif
+    auto run = [&](const std::vector<std::string>& parts, const char* what) -> std::string {
+        std::string cmd;
+        for (const auto& p : parts) cmd += (cmd.empty() ? "" : " ") + std::string("\"") + p + "\"";
+        DEBUG_LOG(std::string(what) + ": " + cmd);
+#ifdef _WIN32
+        cmd = "\"" + cmd + "\"";
+#endif
+        if (std::system(cmd.c_str()) != 0) return std::string(what) + " failed.";
+        return "";
+    };
+
+    const fs::path apk = fs::absolute(fs::path(config.outputPath), ec);
+    const fs::path outDir = apk.parent_path();
+    const fs::path lib = fs::absolute(fs::path(config.androidLib), ec);
+    const fs::path stagingDir = lib.parent_path().parent_path().parent_path();   // <out>/staging
+    if (!fs::is_regular_file(lib, ec)) return "The compiled library was not found: " + lib.string();
+
+    const fs::path manifest = outDir / "AndroidManifest.xml";
+    const fs::path unaligned = outDir / "unaligned.apk";
+    // minSdkVersion 29: the engine uses native thread-local storage in the shared library.
+    const int minSdk = std::max(Toolchain::androidPins().minApi, 29);
+    {
+        std::ofstream m(manifest, std::ios::binary);
+        if (!m) return "Could not write " + manifest.string();
+        m << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+             "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"" << config.androidPackage << "\"\n"
+             "    android:versionCode=\"1\" android:versionName=\"1.0\">\n"
+             "    <uses-sdk android:minSdkVersion=\"" << minSdk << "\" android:targetSdkVersion=\"" << Toolchain::androidPins().targetApi << "\" />\n"
+             "    <application android:label=\"" << config.androidAppName << "\" android:hasCode=\"false\"\n"
+             "        android:debuggable=\"true\" android:extractNativeLibs=\"true\">\n"
+             "        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\">\n"
+             "            <meta-data android:name=\"android.app.lib_name\" android:value=\"main\" />\n"
+             "            <intent-filter>\n"
+             "                <action android:name=\"android.intent.action.MAIN\" />\n"
+             "                <category android:name=\"android.intent.category.LAUNCHER\" />\n"
+             "            </intent-filter>\n"
+             "        </activity>\n"
+             "    </application>\n"
+             "</manifest>\n";
+    }
+
+    fs::remove(unaligned, ec);
+    fs::remove(apk, ec);
+    if (auto e = run({tc.aapt2().string(), "link", "--manifest", manifest.string(), "-I", tc.platform.path.string(), "-o", unaligned.string()}, "aapt2"); !e.empty()) return e;
+    const fs::path jar = tc.java.path.parent_path() / (std::string("jar") + exe);
+    if (auto e = run({jar.string(), "-uMf", unaligned.string(), "-C", stagingDir.string(), "lib"}, "Adding the library to the APK"); !e.empty()) return e;
+    const fs::path zipalign = tc.buildTools.path / (std::string("zipalign") + exe);
+    if (auto e = run({zipalign.string(), "-f", "4", unaligned.string(), apk.string()}, "zipalign"); !e.empty()) return e;
+
+    // Debug keystore: the one Android Studio uses, created when missing.
+    const char* home = std::getenv("USERPROFILE");
+    if (!home || !*home) home = std::getenv("HOME");
+    if (!home || !*home) return "Cannot find the home folder for the debug keystore.";
+    const fs::path key = fs::path(home) / ".android" / "debug.keystore";
+    if (!fs::is_regular_file(key, ec)) {
+        fs::create_directories(key.parent_path(), ec);
+        if (auto e = run({tc.keytool().string(), "-genkeypair", "-keystore", key.string(), "-storepass", "android", "-keypass", "android",
+                          "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+                          "-dname", "CN=Android Debug,O=Android,C=US"}, "keytool"); !e.empty()) return e;
+    }
+    if (auto e = run({tc.java.path.string(), "-jar", tc.apksignerJar().string(), "sign", "--ks", key.string(),
+                      "--ks-pass", "pass:android", "--key-pass", "pass:android", apk.string()}, "apksigner"); !e.empty()) return e;
+
+    fs::remove(unaligned, ec);
+    fs::remove(manifest, ec);
+    fs::remove(fs::path(apk).concat(".idsig"), ec);
+    console.log("APK: " + apk.string());
+
+    if (!config.runAfterBuild) return "";
+    if (!tc.platformTools.found()) return "adb was not found, so the APK was not installed. Run 'osengine --setup android' or install the SDK platform-tools.";
+    const std::string adb = tc.platformTools.path.string();
+    if (auto e = run({adb, "install", "-r", apk.string()}, "adb install"); !e.empty()) return e + " Is the phone connected with USB debugging on?";
+    run({adb, "logcat", "-c"}, "adb logcat -c");
+    if (auto e = run({adb, "shell", "am", "start", "-n", config.androidPackage + "/android.app.NativeActivity"}, "Starting the app"); !e.empty()) return e;
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    run({adb, "logcat", "-d", "-s", "omniscript", "AndroidRuntime", "DEBUG"}, "adb logcat");
     return "";
 }
 } // namespace

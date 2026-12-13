@@ -156,7 +156,7 @@ Engine::runImpl(const Config& config) noexcept {
 
     // On unless --no-cache. JIT: run the saved object. AOT: keep the existing output.
     const bool aotCache = config.mode == CompileMode::AOT && config.multiTargets.empty() &&
-        !config.diagnostics.logAsm;
+        !config.diagnostics.logAsm && !config.androidApk;   // an APK is packaged and installed on every run
     const bool useCache = !g_noCache && (aotCache || (config.isJITMode() && !config.isAOTMode())) &&
         !config.isHybridMode() && !config.diagnostics.logFinalCode &&
         !config.hotReload.enabled && !config.hotReload.child &&   // the watcher needs the imports re-read
@@ -196,6 +196,7 @@ Engine::runImpl(const Config& config) noexcept {
     resetInterfaceRegistries();   // process-wide parser registries: start every program from empty (once, not per source file)
     const auto parseStart = std::chrono::steady_clock::now();
     std::vector<std::shared_ptr<Statement>> statements;
+    bool androidGlueImported = false;
     {   // scope so parseTimer is destroyed exactly once, at the closing brace
     perf::ScopedTimer parseTimer(currentStats_.parseTime);
     for (const auto& source : config.sourcePaths.empty() ? std::vector<std::string>{config.filePath} : config.sourcePaths) {
@@ -206,6 +207,7 @@ Engine::runImpl(const Config& config) noexcept {
             return std::unexpected("Failed to read source: " + sourceResult.error());
         }
         cache.record(source);
+        if (sourceResult->find("standard/1/App.os") != std::string::npos) androidGlueImported = true;
         Lexer lexer(*sourceResult, source);
         Parser parser(lexer);
         parser.setDebugMode(config.diagnostics.debugMode);
@@ -227,6 +229,15 @@ Engine::runImpl(const Config& config) noexcept {
         // for (const auto& err : parser.getErrors()) {
         //     error::globalErrorCollector.addError(error::Severity::Error, err.message, err.context);
         // }
+    }
+    // Android apps need the NativeActivity glue (it exports ANativeActivity_onCreate), so an APK build imports it
+    // by itself and the program does not need its own `import "standard/1/App.os"` line.
+    if (config.androidApk && !androidGlueImported) {
+        const std::string glueSource = "module AndroidGlue = import \"standard/1/App.os\";\n";
+        Lexer glueLexer(glueSource, "<android-glue>");
+        Parser glueParser(glueLexer);
+        auto glue = glueParser.parse();
+        statements.insert(statements.begin(), glue.begin(), glue.end());
     }
     }   // parseTimer destroyed here
     if (std::getenv("OMNISCRIPT_TIMINGS")) {
@@ -256,9 +267,11 @@ Engine::runImpl(const Config& config) noexcept {
     // A dry run goes through the JIT front end, which stops before running anything.
     if (!config.isDryRun() && (config.isAOTMode() || config.isHybridMode())) {
         Compiler compiler;
+        Config buildConfig = config;
+        if (config.androidApk) buildConfig.outputPath = config.androidLib;   // the .so; packageAndroidApk() makes the APK
         auto compileResult = config.parallelJobs > 1 ? 
-            compiler.compileParallel(statements, config, config.parallelJobs) :
-            compiler.compile(statements, config, 
+            compiler.compileParallel(statements, buildConfig, config.parallelJobs) :
+            compiler.compile(statements, buildConfig, 
                 [](const std::string& phase, double progress) {
                     if (console.isDebugging()) {
                         DEBUG_LOG("Compilation progress: " + phase + " (" + 
@@ -281,7 +294,12 @@ Engine::runImpl(const Config& config) noexcept {
             if (!hash.empty()) cache.store({hash, "aot"});
         }
         DEBUG_LOG("Compilation progress: Done (100%)");
-        if (config.runAfterBuild) {
+        if (config.androidApk) {
+            if (const std::string apkError = packageAndroidApk(config); !apkError.empty()) {
+                currentStats_.result = ParseResult::ConfigurationError;
+                return std::unexpected(apkError);
+            }
+        } else if (config.runAfterBuild) {
             if (const std::string runError = runUefiInQemu(config); !runError.empty()) {
                 currentStats_.result = ParseResult::ConfigurationError;
                 return std::unexpected(runError);

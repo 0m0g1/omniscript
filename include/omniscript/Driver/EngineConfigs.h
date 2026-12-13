@@ -237,6 +237,10 @@ struct Config {
     bool runAfterBuild = false;   // --run: boot the built UEFI app in QEMU
     std::string qemuPath;         // --qemu <exe>: overrides QEMU discovery
     std::string ovmfPath;         // --ovmf <file.fd>: overrides firmware discovery
+    bool androidApk = false;      // --target android: package, sign and (with --run) install a debug APK
+    std::string androidPackage;   // --package <id>: application id (default com.omniscript.<file name>)
+    std::string androidAppName;   // --app-name <label>: launcher label (default: the file name)
+    std::string androidLib;       // internal: where the .so goes before it is packaged
     CompileMode mode = CompileMode::JIT;
     std::vector<std::pair<TargetArch, TargetOS>> multiTargets;
     std::string targetTriple;

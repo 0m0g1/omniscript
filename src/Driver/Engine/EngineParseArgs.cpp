@@ -265,6 +265,12 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             config.outputPath = argv[++i];
         } else if (arg == "--run") {
             config.runAfterBuild = true;
+        } else if (arg == "--package") {
+            if (i + 1 >= argc) return std::unexpected("--package needs an application id, e.g. com.example.app.");
+            config.androidPackage = argv[++i];
+        } else if (arg == "--app-name") {
+            if (i + 1 >= argc) return std::unexpected("--app-name needs the label to show under the app icon.");
+            config.androidAppName = argv[++i];
         } else if (arg == "--qemu") {
             if (i + 1 >= argc) return std::unexpected("--qemu needs the path of qemu-system-x86_64.");
             config.qemuPath = argv[++i];
@@ -291,7 +297,7 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
             static const char* const otherOptions[] = {
                 "--verbose", "--diag-json", "--execute", "--make", "--dry", "--safety-check", "--safety-warnings", "--no-bounds-warnings", "--fix", "--native", "--version", "--help", "--list-targets", "--setup", "--show-host-info",
                 "--doc", "--doc-all", "--doc-search", "--doc-list", "--doc-show", "--all", "--entry", "--output", "--keep-obj", "--log-asm",
-                "--run", "--qemu", "--ovmf",
+                "--run", "--qemu", "--ovmf", "--package", "--app-name",
                 "--log-final-code", "--show-metadata", "--no-cache", "--clear-cache", "--enable-parallel-gc", "--enable-concurrent-gc"};
             std::vector<std::string> known;
             for (const auto& entry : ArgumentParser::argHandlers) known.emplace_back(entry.first);
@@ -334,8 +340,32 @@ Engine::parseArguments(int argc, char* argv[]) noexcept {
     // Open the --debug log now, before the target/config detection below starts writing debug lines.
     startDebugLog(config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile);
 
-    if (config.runAfterBuild && !config.uefi) {
-        return std::unexpected("--run currently works with --target uefi only. Example: osengine --target uefi --run file.os");
+    // Android: one command builds the APK. An explicit shared-library request keeps the old behaviour.
+    if (config.androidApk) {
+        const std::string out = config.outputPath;
+        const bool wantsLib = hasFlag(argc, argv, "--emit-sharedlib") || out.ends_with(".so");
+        if (wantsLib) config.androidApk = false;
+    }
+    if (config.androidApk) {
+        const std::string src = config.mainSourceFile.empty() ? config.filePath : config.mainSourceFile;
+        const fs::path srcPath = (src.empty() || src == "-") ? fs::path("main.os") : fs::path(src);
+        const fs::path base = srcPath.parent_path();
+        std::string stem = srcPath.stem().string();
+        if (stem.empty()) stem = "app";
+        if (config.androidAppName.empty()) config.androidAppName = stem;
+        if (config.androidPackage.empty()) {
+            std::string id;
+            for (char c : stem) id += (std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_');
+            if (id.empty() || std::isdigit(static_cast<unsigned char>(id[0]))) id = "app" + id;
+            config.androidPackage = "com.omniscript." + id;
+        }
+        if (config.outputPath.empty() || config.outputPath == "a.out")
+            config.outputPath = (base / "build" / "android" / (stem + ".apk")).generic_string();
+        // The compiler writes the library here; packageAndroidApk() wraps it into the APK at outputPath.
+        config.androidLib = (fs::path(config.outputPath).parent_path() / "staging" / "lib" / "arm64-v8a" / "libmain.so").generic_string();
+    }
+    if (config.runAfterBuild && !config.uefi && !config.androidApk) {
+        return std::unexpected("--run works with --target uefi (boots in QEMU) and --target android (installs on a connected phone). Example: osengine --target android --run main.os");
     }
     if (config.uefi) {
         if (config.entry.empty()) config.entry = "efi_main";
