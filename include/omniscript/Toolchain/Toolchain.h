@@ -25,7 +25,7 @@ std::string hostNdkTag();
 // The versions `--setup android` installs. Changing a pin here is the only edit needed to move
 // the whole toolchain forward; anything newer that is already installed is still accepted.
 struct AndroidPins {
-    int minApi = 24;                 // android:minSdkVersion of generated apps (Android 7.0)
+    int minApi = 29;                 // NDK API level and android:minSdkVersion (AAudio needs 26, native TLS 29)
     int targetApi = 35;              // android:targetSdkVersion
     std::string ndk = "27.3.13750724";        // NDK r27d (LTS)
     std::string buildTools = "35.0.0";

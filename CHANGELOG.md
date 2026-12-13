@@ -2,6 +2,12 @@
 
 Newest first. Extracted unchanged from the v0 syntax guide; probe ids (T01, C25b, ...) refer to `tests/probes`.
 
+**Changed 2026-12-13, later**
+- Android: apps are now compiled for API 29 (was 24), fixing `unable to find library -laaudio`.
+- `standard/1/Test.os`: removed a stray copy of the Text base64 helpers that failed with `Callable 'isSpace' not found`.
+- Omni Emu: each core lists its file types; the Open ROM dialog now offers N64 files, folder scans accept PlayStation disc images, and N64 games are labelled N64.
+- Docs: the syntax guide covers Android API level and screen behaviour, the debug log options and reserved words. Not run.
+
 **Changed 2026-12-13** (documentation, tooling and repository fixes; no compiler behaviour changed)
 - Version is now 0.0.1 everywhere (`Engine::VERSION`, the installer scripts, README). It was 1.0.0 in the engine and 0.1.0 in the README and installer.
 - Fixed: `tools/installer/build-installer.ps1` passed ISCC a path that does not exist (the installer script path with an extra `tools` folder in front). A bad search-and-replace had put that extra `tools` folder in front of the words "scripts", "installer" and "resources" in 27 files (docs, comments, strings in `examples/graphics/osbrowser`); `tools/scripts/fix-mangled-paths.py` repairs them.

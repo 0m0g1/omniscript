@@ -19,3 +19,6 @@ include "ps1/ps1_cpu.os";
 include "ps1/ps1_loader.os";
 include "ps1/ps1_main.os";
 include "ps1/ps1_state.os";
+
+// File types this core opens (";" separated, lower case). The front end finds games with this list (emu/cores.os).
+function ps1Extensions() => char* { return ".psexe;.psx;.exe;.bin;.iso"; }

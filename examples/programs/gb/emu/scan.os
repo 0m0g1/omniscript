@@ -17,15 +17,35 @@ function hasPsxHeader(path: char*) => bool {
     return ok;
 }
 
-// What a folder scan accepts: a ROM extension, and for PlayStation names also the right header.
-function scanAccepts(full: char*) => bool {
-    let ok: bool = isRomName(full);
-    if (ok && isPs1Path(full)) { ok = hasPsxHeader(full); }
-    if (ok && isZipPath(full)) { ok = zipPlat(full) >= 0; }
+// True for a PlayStation disc image: a raw .bin whose first sector starts 00 FF FF .. (the CD sync pattern), or a .iso.
+function isPs1Disc(path: char*) => bool {
+    let ok: bool = false;
+    let iso: bool = hasExt(path, 105, 115, 111);
+    if (iso || hasExt(path, 98, 105, 110)) {
+        let f: IO.File;
+        if (f.open(path, IO.MODE_READ)) {
+            let sz: i64 = f.size();
+            if (sz > 1048576) {
+                if (iso) {
+                    ok = (sz % 2048) == 0;
+                } else if (f.readBytes(IDBUF as void*, 12 as u64) == (12 as u64)) {
+                    ok = (IDBUF[0] as int) == 0 && (IDBUF[1] as int) == 255 && (IDBUF[10] as int) == 255 && (IDBUF[11] as int) == 0;
+                }
+            }
+            f.close();
+        }
+    }
     return ok;
 }
 
-// Adds every .gba/.gbc/.gb and PlayStation program under a folder (up to 8 levels deep). Returns how many were new.
+// What a folder scan accepts: a listed file type, and for PlayStation a program header or a disc image.
+function scanAccepts(full: char*) => bool {
+    let ok: bool = isRomName(full);
+    if (ok && isPs1Path(full)) { ok = hasPsxHeader(full) || isPs1Disc(full); }
+    return ok;
+}
+
+// Adds every game some core can open under a folder (up to 8 levels deep). Returns how many were new.
 function scanFolder(path: char*, depth: int) => int {
     let added: int = 0;
     let es: L.List<Fs.Entry>;

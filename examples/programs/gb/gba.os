@@ -3829,3 +3829,6 @@ struct GameBoyAdvance {
         }
     }
 }
+
+// File types this core opens (";" separated, lower case). The front end finds games with this list (emu/cores.os).
+function gbaExtensions() => char* { return ".gba"; }

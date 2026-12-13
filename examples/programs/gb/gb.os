@@ -2401,3 +2401,6 @@ struct GameBoy {
         out.append("\n");
     }
 }
+
+// File types this core opens (";" separated, lower case). The front end finds games with this list (emu/cores.os).
+function gbExtensions() => char* { return ".gb;.gbc"; }

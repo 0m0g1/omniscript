@@ -31,3 +31,6 @@ include "n64/n64_cpu.os";
 include "n64/n64_loader.os";
 include "n64/n64_state.os";
 include "n64/n64_main.os";
+
+// File types this core opens (";" separated, lower case). The front end finds games with this list (emu/cores.os).
+function n64Extensions() => char* { return ".z64;.n64;.v64"; }

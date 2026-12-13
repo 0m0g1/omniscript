@@ -1,10 +1,10 @@
 // examples/programs/gb/emu.os
 // Omni Emu: emulator front end (library, profiles, on-screen pad, save states, themes). Cores today: Game Boy, Game Boy Color,
-// Game Boy Advance and PlayStation (experimental). Picked by extension: ".gba" = gba.os; ".exe" / ".psexe" / ".psx" / ".bin"
-// (a 512 KB BIOS) = ps1.os; anything else = gb.os.
+// Game Boy Advance, PlayStation and Nintendo 64 (experimental). Each core lists its file types (gbExtensions() etc. in the
+// core file); emu/cores.os picks the core from them. A path no core lists is tried as a Game Boy ROM.
 // PS1: no disc games or save states yet; basic SPU sound (no reverb). A BIOS at PS1_BIOS is used if present. Keys: Z = cross, X = circle,
 // W = triangle, D = square, A / S = L1 / R1, Q / E = L2 / R2. F10 saves a screenshot; debug mode logs speed and PC.
-// Adding a core: import it, give it a platform id (setPlat / LPLAT), a ROM loader in loadGame(), a runFrame + video/audio
+// Adding a core: import it, give it an <name>Extensions() list (add it to emu/cores.os), give it a platform id (setPlat / LPLAT), a ROM loader in loadGame(), a runFrame + video/audio
 // branch in the game screen and a saveState/loadState pair (see saveStateFile / loadStateFile). Sound goes through audio_al.os.
 //
 // Run:    .\bin\Release-windows-x86_64\Osengine.exe examples/programs/gb/emu.os
@@ -61,6 +61,7 @@ include "examples/programs/gb/emu/settings.os";
 include "examples/programs/gb/emu/palettes.os";
 include "examples/programs/gb/emu/rom_io.os";
 include "examples/programs/gb/emu/data_dir.os";
+include "examples/programs/gb/emu/cores.os";
 include "examples/programs/gb/emu/core_gb.os";      // new
 include "examples/programs/gb/emu/core_gba.os";     // new
 include "examples/programs/gb/emu/core_ps1.os";     // new
@@ -852,7 +853,9 @@ function main(argc: int, argv: char**) => int {
                     brDirty = true;
                 }
                 if (addB.clicked && !droid) {
-                    let pick: char* = D.openFile("Open ROM", "Games", "*.gb;*.gbc;*.gba;*.zip;*.exe;*.psexe;*.psx;*.bin");
+                    let flt: Str.String;
+                    coreFilter(&flt);
+                    let pick: char* = D.openFile("Open ROM", "Games", flt.cstr());
                     let pc: int = pick[0];
                     if (pc != 0) {
                         launchSlot = libAdd(pick);
@@ -983,10 +986,14 @@ function main(argc: int, argv: char**) => int {
                                 let cls: char* = "gcard pgb";
                                 if (plat == 1) { cls = "gcard pgbc"; }
                                 if (plat == 2) { cls = "gcard pgba"; }
+                                if (plat == 3) { cls = "gcard pps1"; }
+                                if (plat == 4) { cls = "gcard pn64"; }
                                 if (idx == sel) {
                                     if (plat == 0) { cls = "gcard pgb sel"; }
                                     if (plat == 1) { cls = "gcard pgbc sel"; }
                                     if (plat == 2) { cls = "gcard pgba sel"; }
+                                    if (plat == 3) { cls = "gcard pps1 sel"; }
+                                    if (plat == 4) { cls = "gcard pn64 sel"; }
                                 }
                                 r.setAttr("class", cls);
                                 let fb: UI.Node* = favB[j];
@@ -999,6 +1006,7 @@ function main(argc: int, argv: char**) => int {
                                 if (plat == 1) { pn = "GBC"; cs = "background-color: #8E5BD8; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
                                 if (plat == 2) { pn = "GBA"; cs = "background-color: #2F7BD9; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
                                 if (plat == 3) { pn = "PS1"; cs = "background-color: #5A5F6E; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
+                                if (plat == 4) { pn = "N64"; cs = "background-color: #2E8B57; color: #ffffff; padding: 4px 10px; border-radius: 8px;"; }
                                 chip.setText(pn);
                                 chip.setStyle(cs);
                                 sub.clear();

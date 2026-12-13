@@ -3,10 +3,6 @@
 // ROMs: .z64 / .n64 / .v64. The core reports its picture like the PS1 one, so it is copied into PSSHOW and drawn the same way.
 let N64SAVE: u8[165892];       // battery save blob: type + EEPROM + SRAM + FlashRAM, one file per game (saves/<id>.sav)
 
-function isN64Path(path: char*) => bool {
-    return hasExt(path, 122, 54, 52) || hasExt(path, 110, 54, 52) || hasExt(path, 118, 54, 52);
-}
-
 // Copies the core's picture for the window thread. Call from the thread that holds ctx.em (and ctx.fm).
 // Unrolled 16 bytes per loop turn (the copy runs every frame, 307200 bytes at 320x240).
 function n64Grab() => void {

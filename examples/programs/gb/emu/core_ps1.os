@@ -1,22 +1,5 @@
 // [emu] examples/programs/gb/emu/core_ps1.os: PlayStation: program start, screenshot, memory cards. Included by emu.os (textual paste, order matters).
 // ---------- PlayStation helpers ----------
-// ".psexe" (five letters, any case)
-function isPsexeName(path: char*) => bool {
-    let n: int = 0;
-    while (path[n] != 0 as char) { n = n + 1; }
-    let r: bool = false;
-    if (n >= 6) {
-        let c0: int = path[n - 6];
-        let c1: int = path[n - 5];
-        let c2: int = path[n - 4];
-        let c3: int = path[n - 3];
-        let c4: int = path[n - 2];
-        let c5: int = path[n - 1];
-        r = (c0 == 46 && (c1 | 32) == 112 && (c2 | 32) == 115 && (c3 | 32) == 101 && (c4 | 32) == 120 && (c5 | 32) == 101);
-    }
-    return r;
-}
-
 // Copies the core's picture for the window thread. Call from the thread that holds ctx.em (and ctx.fm).
 function psGrab() => void {
     PSW = PS1.ps1Width();
@@ -78,7 +61,7 @@ function fileSizeOf(path: char*) => i64 {
 // anything else is a PS-X EXE.
 function psStart(path: char*) => bool {
     let ok: bool = false;
-    if (hasExt(path, 98, 105, 110)) {
+    if (hasExt(path, 98, 105, 110) || hasExt(path, 105, 115, 111)) {   // .bin / .iso
         let sz: i64 = fileSizeOf(path);
         if (sz > 1048576) {
             ok = PS1.ps1Init(PS1_BIOS);
@@ -102,7 +85,7 @@ function psStart(path: char*) => bool {
 }
 
 function isPs1Path(path: char*) => bool {
-    return isPsexeName(path) || hasExt(path, 101, 120, 101) || hasExt(path, 112, 115, 120) || hasExt(path, 98, 105, 110);
+    return coreOf(path) == 3;
 }
 
 

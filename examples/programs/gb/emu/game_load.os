@@ -2,39 +2,18 @@
 // Loads a ROM into the matching core. Returns 0 = failed, 1 = GB, 2 = GBA, 3 = PS1, 4 = N64. The caller sets savePath first (gameFile()).
 function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePath: Str.String*) => int {
     let kind: int = 0;
-    if (isPs1Path(path)) {
+    let core: int = coreOf(path);
+    if (core == 3) {
         if (psStart(path)) {
             kind = 3;
             loadPs1Card(savePath.cstr());
         }
-    } else if (isN64Path(path)) {
+    } else if (core == 4) {
         if (n64Start(path)) {
             kind = 4;
             loadN64Save(savePath.cstr());
         }
-    } else if (isZipPath(path)) {
-        let zn: u64 = 0;
-        let plat: int = -1;
-        let rom: u8* = zipRom(path, &zn, &plat);
-        if (rom != nullptr) {
-            if (plat == 2) {
-                CMem.memcpy(adv.romPtr() as void*, rom as void*, zn);
-                if (adv.romReady(zn as int)) {
-                    loadGbaSave(adv, savePath.cstr());
-                    kind = 2;
-                }
-            } else if (zn <= (2097152 as u64)) {
-                CMem.memcpy(RBUF as void*, rom as void*, zn);
-                if (gb.loadRom(RBUF, zn as int)) {
-                    let p: u8* = gb.ramPtr();
-                    for (let i: int = 0; i < gb.ramBytes; i = i + 1) { p[i] = 0 as u8; }
-                    loadSave(gb, savePath.cstr());
-                    kind = 1;
-                }
-            }
-            CMem.free(rom as void*);
-        }
-    } else if (isGbaPath(path)) {
+    } else if (core == 2) {
         let n: int = loadGbaFile(adv, path);
         if (n > 0) {
             if (adv.romReady(n)) {

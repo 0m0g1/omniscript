@@ -97,11 +97,9 @@ function hasExt2(path: char*, a: int, b: int) => bool {
     return r;
 }
 
-// True for what a folder scan adds: .gb, .gbc, .gba, .psexe, .psx, .exe (PlayStation programs; checked on load).
+// True when some core lists the file type (PlayStation files are also checked by content in scanAccepts).
 function isRomName(path: char*) => bool {
-    return hasExt2(path, 103, 98) || hasExt(path, 103, 98, 99) || hasExt(path, 103, 98, 97)
-        || isPsexeName(path) || hasExt(path, 112, 115, 120) || hasExt(path, 101, 120, 101) || isN64Path(path)
-        || isZipPath(path);
+    return coreOf(path) != 0;
 }
 
 function lc(c: int) => int {
@@ -113,9 +111,8 @@ function lc(c: int) => int {
 function setPlat(slot: int) => void {
     let p: char* = pathAt(slot);
     let v: int = 0;
-    if (isPs1Path(p)) { v = 3; }
-    else if (isN64Path(p)) { v = 4; }
-    else if (hasExt(p, 103, 98, 97)) { v = 2; }
+    let core: int = coreOf(p);
+    if (core >= 2) { v = core; }
     else if (hasExt(p, 103, 98, 99)) { v = 1; }
     else if (isZipPath(p)) { let z: int = zipPlat(p); if (z > 0) { v = z; } }
     LPLAT[slot] = v;

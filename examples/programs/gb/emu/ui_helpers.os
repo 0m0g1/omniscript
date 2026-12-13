@@ -118,6 +118,8 @@ function applyTheme(ui: UI.Ui*, root: UI.Node*, light: bool) => void {
     ui.addCss(".pgb { border-color: #4a6a2a; }");
     ui.addCss(".pgbc { border-color: #5a3d8a; }");
     ui.addCss(".pgba { border-color: #2a5a9a; }");
+    ui.addCss(".pps1 { border-color: #5a5f6e; }");
+    ui.addCss(".pn64 { border-color: #2e8b57; }");
     css2(ui, light, ".sel { border-color: #8FA8FF; background-color: #22223a; }", ".sel { border-color: #5B7CFA; background-color: #e6ecff; }");
     css2(ui, light, ".sel:hover { background-color: #22223a; }", ".sel:hover { background-color: #e6ecff; }");
     css2(ui, light, ".chip { background-color: #1f1f2e; color: #b8b8cc; border-radius: 16px; border: 1px solid #34344c; padding: 6px 16px; text-align: center; cursor: pointer; }", ".chip { background-color: #e4e7f2; color: #4a4d68; border-radius: 16px; border: 1px solid #cfd3e6; padding: 6px 16px; text-align: center; cursor: pointer; }");
