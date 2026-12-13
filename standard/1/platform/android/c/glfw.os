@@ -73,6 +73,29 @@ function glfwWindowHint(h: int, v: int) => void {
 // ---- EGL ----
 module Dbg = import "standard/1/c/console.os";
 extern "C" fn eglGetError() => int;
+extern "C" fn eglQuerySurface(d: void*, s: void*, attr: int, value: int*) => int;
+extern "C" fn glGetError() => u32;
+extern "C" fn glGetIntegerv(name: u32, v: int*) => void;
+
+// ---- debug logging (tag "omniscript", lines start "dbg:") ----
+let swaps: int = 0;
+let wasDown: int = 0;
+function logSizes(where: char*) => void {
+    let sw: int = 0; let sh: int = 0;
+    if (dpy != nullptr && surf != nullptr) {
+        eglQuerySurface(dpy, surf, 0x3057, &sw);          // EGL_WIDTH
+        eglQuerySurface(dpy, surf, 0x3056, &sh);          // EGL_HEIGHT
+    }
+    let vp: int[4];
+    let glErr: int = 0;
+    if (isCur) {
+        glGetIntegerv(0x0BA2 as u32, &vp[0]);             // GL_VIEWPORT
+        glErr = glGetError() as int;
+    } else { vp[2] = 0; vp[3] = 0; }
+    let line: [220]char;
+    Dbg.snprintf(&line as char*, 220, "dbg: %s: window %dx%d, egl surface %dx%d, viewport %dx%d, glError 0x%x", where, H.sW(), H.sH(), sw, sh, vp[2], vp[3], glErr);
+    Dbg.logWrite(4, "omniscript", &line as char*);
+}
 function dbg(step: char*) => void {
     let line: [160]char;
     Dbg.snprintf(&line as char*, 160, "egl: %s (error 0x%x)", step, eglGetError());
@@ -112,7 +135,10 @@ function bindSurface() => void {
     if (w != nullptr) {
         let fmt: int = 0;
         eglGetConfigAttrib(dpy, cfg, 0x302E, &fmt);      // EGL_NATIVE_VISUAL_ID
-        ANativeWindow_setBuffersGeometry(w, 0, 0, fmt);
+        let geo: int = ANativeWindow_setBuffersGeometry(w, H.bufferW(), H.bufferH(), fmt);   // smaller than the screen = bigger UI
+        let gl: [160]char;
+        Dbg.snprintf(&gl as char*, 160, "dbg: setBuffersGeometry asked %dx%d, returned %d", H.bufferW(), H.bufferH(), geo);
+        Dbg.logWrite(4, "omniscript", &gl as char*);
         let info: [160]char;
         Dbg.snprintf(&info as char*, 160, "egl: window %p, size %d x %d, format %d", w, H.sW(), H.sH(), fmt);
         Dbg.logWrite(4, "omniscript", &info as char*);
@@ -122,6 +148,7 @@ function bindSurface() => void {
             isCur = true;
             eglSwapInterval(dpy, swapInt);
             dbg("surface ok");
+            logSizes("after bind");
         } else dbg("create surface failed");
     }
     H.ack(g);                                            // the system is waiting for the old surface to go away
@@ -165,7 +192,17 @@ function glfwMakeContextCurrent(w: void*) => void {
 }
 
 function glfwSwapBuffers(w: void*) => void {
-    if (surf != nullptr) { eglSwapBuffers(dpy, surf); }
+    if (surf != nullptr) {
+        swaps = swaps + 1;
+        let say: bool = swaps <= 5 || swaps % 120 == 0;
+        if (say) logSizes("before swap");                  // viewport and errors left by this frame's drawing
+        let ok: int = eglSwapBuffers(dpy, surf);
+        if (say) {
+            let line: [160]char;
+            Dbg.snprintf(&line as char*, 160, "dbg: swap %d ok=%d (egl 0x%x)", swaps, ok, eglGetError());
+            Dbg.logWrite(4, "omniscript", &line as char*);
+        }
+    }
     else { usleep(16000); }                              // no window: do not spin
 }
 
@@ -176,6 +213,14 @@ function glfwSwapInterval(n: int) => void {
 
 function glfwPollEvents() => void {
     H.snapshot();
+    if (H.sDown() != wasDown) {
+        wasDown = H.sDown();
+        if (wasDown != 0) {
+            let line: [160]char;
+            Dbg.snprintf(&line as char*, 160, "dbg: touch at %d,%d in a %dx%d window", H.sX() as int, H.sY() as int, H.sW(), H.sH());
+            Dbg.logWrite(4, "omniscript", &line as char*);
+        }
+    }
     if (created) {
         if (clientApi == GLFW_OPENGL_API_VALUE) { if (H.sGen() != boundGen) bindSurface(); }
         else { H.ack(H.sGen()); }

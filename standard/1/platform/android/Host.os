@@ -41,6 +41,16 @@ let resumedFlag: int = 0;
 let finishing: int = 0;           // the activity is being destroyed for good
 let running: int = 0;             // the program thread is alive
 
+// ---- UI scale ----
+// The window is drawn at (screen size / RENDER_SCALE) and Android stretches it to the screen, so every widget, font
+// and image is that many times bigger. 1 = native pixels. Touch positions are divided to match (see snapshot).
+let RENDER_SCALE: int = 2;
+let nativeW: int = 0;             // screen size of the window, read before the buffers are shrunk
+let nativeH: int = 0;
+// Buffer size for the current window. 0 (before a window exists) means "native size" to Android.
+function bufferW() => int { return nativeW / RENDER_SCALE; }
+function bufferH() => int { return nativeH / RENDER_SCALE; }
+
 // ---- program thread only (filled by snapshot) ----
 let snapWin: void* = nullptr;
 let snapGen: int = 0;
@@ -66,6 +76,8 @@ function unlock() => void { atomic_store_i64(&lockWord, 0 as i64); }
 // UI thread side (called from App.os)
 // ---------------------------------------------------------------------------------------------
 function windowCreated(w: void*) => void {
+    nativeW = ANativeWindow_getWidth(w);
+    nativeH = ANativeWindow_getHeight(w);
     lock(); curWin = w; gen = gen + 1; unlock();
 }
 
@@ -167,11 +179,6 @@ function handleInput(e: void*) => int {
 // ---------------------------------------------------------------------------------------------
 // program thread side (called from c/glfw.os)
 // ---------------------------------------------------------------------------------------------
-// The window is drawn at (screen size / RENDER_SCALE) and Android stretches it to the screen, so every widget, font
-// and image is that many times bigger. 1 = native pixels. Touch positions are divided to match (see snapshot).
-let RENDER_SCALE: int = 2;
-function renderScale() => int { return RENDER_SCALE; }
-
 function generation() => int { lock(); let g: int = gen; unlock(); return g; }
 
 function ack(g: int) => void { lock(); if (g > ackedGen) ackedGen = g; unlock(); }
@@ -203,7 +210,7 @@ function snapshot() => void {
         if (kLatch[k] != 0) { snapKeys[k] = 1 as u8; kLatch[k] = 0 as u8; }
         k = k + 1;
     }
-    if (curWin != nullptr) { snapW = ANativeWindow_getWidth(curWin); snapH = ANativeWindow_getHeight(curWin); }
+    if (curWin != nullptr) { snapW = bufferW(); snapH = bufferH(); }   // not ANativeWindow_getWidth: it still reports the screen size
     else { snapW = 0; snapH = 0; }
     unlock();
 }

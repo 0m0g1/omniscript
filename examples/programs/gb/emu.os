@@ -560,6 +560,7 @@ function main(argc: int, argv: char**) => int {
     if (mute) { muteB.setText("Unmute"); }
     if (padOn) { padB.setText("Pad: on"); }
 
+    let dbgFrame: int = 0;
     let wasHidden: bool = false;              // Android: the app is in the background
     while (app.frame()) {
         if (win.isOpen) {
@@ -574,6 +575,21 @@ function main(argc: int, argv: char**) => int {
             let wW: int = win.width();
             let winH: int = win.height();       // full window height (pen.* coordinates)
             let wH: int = winH - TB_H - TOP_PAD;   // height below the title bar (all layout maths)
+            dbgFrame = dbgFrame + 1;
+            if (dbgFrame <= 5 || dbgFrame % 120 == 0) {
+                let dm: Str.String;
+                dm.set("dbg: frame ");
+                dm.appendInt(dbgFrame);
+                dm.append(": canvas ");
+                dm.appendInt(wW);
+                dm.append("x");
+                dm.appendInt(winH);
+                dm.append(", top pad ");
+                dm.appendInt(TOP_PAD);
+                dm.append(", screen ");
+                dm.appendInt(screen);
+                Console.println(dm.cstr());
+            }
             let goLib: bool = false;
 
             if (win.keyPressed(298) || dbgB.clicked) {
