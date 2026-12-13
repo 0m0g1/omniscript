@@ -312,7 +312,7 @@ function layerPresent(name: char*) => bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// tools/tools\resources
+// resources
 // ---------------------------------------------------------------------------------------------
 struct Buffer { buf: u64 = 0; mem: u64 = 0; size: u64 = 0; }
 struct Texture { image: u64 = 0; mem: u64 = 0; view: u64 = 0; set: u64 = 0; width: int = 0; height: int = 0; }

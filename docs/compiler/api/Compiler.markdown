@@ -1,7 +1,7 @@
 # Compiler
 
 ## Purpose
-The `Compiler` class in the OmniScript++ (OS) compiler is the core component responsible for orchestrating the compilation process. It integrates parsing, code generation, and linking for Just-In-Time (JIT), Ahead-Of-Time (AOT), and hybrid compilation modes, leveraging the `Parser`, `LLVMJITBackend`, and `LLVMAOTBackend` components. It supports parallel compilation, incremental builds, and progress tracking via callbacks, while collecting compilation statistics (e.g., timing, memory usage). The class ensures thread-safety and cancellation support, making it suitable for compiling tools/tools\scripts like `starfield.os` or `types.os` across various target architectures and operating systems.
+The `Compiler` class in the OmniScript++ (OS) compiler is the core component responsible for orchestrating the compilation process. It integrates parsing, code generation, and linking for Just-In-Time (JIT), Ahead-Of-Time (AOT), and hybrid compilation modes, leveraging the `Parser`, `LLVMJITBackend`, and `LLVMAOTBackend` components. It supports parallel compilation, incremental builds, and progress tracking via callbacks, while collecting compilation statistics (e.g., timing, memory usage). The class ensures thread-safety and cancellation support, making it suitable for compiling scripts like `starfield.os` or `types.os` across various target architectures and operating systems.
 
 ## Declarations
 Below is the header file for `Compiler`, with `<omniscript/omniscript_pch.h>` replaced by the necessary standard library includes.
@@ -463,7 +463,7 @@ Compiler::compileParallel(const std::vector<std::shared_ptr<Statement>>& stateme
 ### Explanation
 - **Constructor/Destructor**:
   - `Compiler()`: Initializes backends and reserves space for `validationCache_`.
-  - `~Compiler()`: Cleans up tools/tools\resources via `cleanupResources`.
+  - `~Compiler()`: Cleans up resources via `cleanupResources`.
 - **Compilation**:
   - `compile`: Orchestrates parsing, code generation, and linking, using `Parser` for source files and `LLVMJITBackend` or `LLVMAOTBackend` based on the config mode. Tracks timing and memory usage, supports cancellation, and handles incremental compilation.
   - `compileParallel`: A stub that falls back to single-threaded compilation (TODO for parallel implementation).
@@ -480,7 +480,7 @@ Compiler::compileParallel(const std::vector<std::shared_ptr<Statement>>& stateme
 - **Error Handling**: Uses `std::expected` for robust error reporting, integrating with `error::globalErrorCollector`.
 
 ## Usage in OS Compiler
-The `Compiler` class is the main entry point for compiling OmniScript++ tools/tools\scripts like `starfield.os` or `types.os`. Examples include:
+The `Compiler` class is the main entry point for compiling OmniScript++ scripts like `starfield.os` or `types.os`. Examples include:
 
 - **Basic Compilation**:
   ```cpp
@@ -520,7 +520,7 @@ The `Compiler` class is the main entry point for compiling OmniScript++ tools/to
   auto result = compiler.compile({}, config);
   ```
 
-These examples demonstrate how `Compiler` processes tools/tools\scripts, applies configurations, and reports progress or errors.
+These examples demonstrate how `Compiler` processes scripts, applies configurations, and reports progress or errors.
 
 ## Development Notes
 The `Compiler` class was designed as the central hub for the OS compiler, integrating parsing, code generation, and linking. Key design decisions include:

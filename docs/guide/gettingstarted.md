@@ -9,7 +9,7 @@ This guide takes you from a fresh clone to running and compiling your first prog
 | Requirement | Notes |
 |---|---|
 | Windows 10+ (x86_64) | Primary platform. Linux/macOS are untested. |
-| Build tools | `make.exe` and `premake5.exe` ship in the repo's `tools/tools\scripts/` folder. Nothing to install. |
+| Build tools | `make.exe` and `premake5.exe` ship in the repo's `tools/scripts/` folder. Nothing to install. |
 | LLVM | Headers and libraries live in `dependencies/llvm/include` and `dependencies/llvm/lib`. |
 | C++ compiler | Needed to build the compiler itself (see [Build Instructions](buildinstructions.md)). |
 
@@ -25,7 +25,7 @@ cd omniscript
 ## 2. Build the compiler
 
 ```bash
-./tools/tools\scripts/premake/premake5.exe gmake2
+./tools/scripts/premake/premake5.exe gmake2
 make config=release
 ```
 
@@ -121,8 +121,8 @@ You get syntax highlighting, completion, and error detection.
 
 | Symptom | Fix |
 |---|---|
-| `premake5.exe` not found | Run from the repo root and check `tools/tools\scripts/premake/premake5.exe` exists. |
-| `make` not recognized | Use the bundled `make.exe` from `tools/tools\scripts/`, or install MinGW-w64. |
+| `premake5.exe` not found | Run from the repo root and check `tools/scripts/premake/premake5.exe` exists. |
+| `make` not recognized | Use the bundled `make.exe` from `tools/scripts/`, or install MinGW-w64. |
 | Engine exits immediately or DLL errors | Make sure the LLVM DLLs were copied next to `Osengine.exe`. Re-run the build. |
 | LLVM headers not found | Check `dependencies/llvm/include` and `dependencies/llvm/lib` are populated. |
 | Library not found at JIT time | In JIT mode, `extern` library paths are used to verify symbols. Fix the path or put the DLL beside the working directory. |

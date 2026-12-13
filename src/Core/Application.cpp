@@ -50,7 +50,7 @@ int Application::run() noexcept {
         return 1;
     }
 
-    // Keep stdout clean for tools/tools\scripts (grep | findstr, etc.): the banner is only shown with --verbose or in watch mode.
+    // Keep stdout clean for scripts (grep | findstr, etc.): the banner is only shown with --verbose or in watch mode.
     if (config_->diagnostics.verbose || config_->hotReload.enabled) {
         console.info("Starting Omniscript engine execution...");
     }

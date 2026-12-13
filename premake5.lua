@@ -101,7 +101,7 @@ local function sync_llvm()
 end
 
 -- Copies shaderc_shared.dll (GLSL -> SPIR-V compiler used by Vulkan.os) from the installed
--- Vulkan SDK into dependencies/vk, but only if it is missing. The SDK tools/tools\installer sets the
+-- Vulkan SDK into dependencies/vk, but only if it is missing. The SDK installer sets the
 -- VULKAN_SDK env var (e.g. C:\VulkanSDK\1.4.xxx.x); override the lookup with it if needed.
 local function sync_vulkan()
     if os.host() ~= "windows" then return end

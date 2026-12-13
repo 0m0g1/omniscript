@@ -15,7 +15,7 @@
 //   reset()                      new page: drop listeners, timers and script state
 //   setViewport(w, h)            page area in px (window.innerWidth/innerHeight); a change fires "resize"
 //   setScroll(y)                 page scroll offset (window.pageYOffset); a change fires "scroll"
-//   run(root, src)               run the page's tools/tools\scripts, then fire DOMContentLoaded and load
+//   run(root, src)               run the page's scripts, then fire DOMContentLoaded and load
 //   pumpClicks(ms)               after ui.frame() when a click was seen
 //   tick(ms)                     every frame: timers, then requestAnimationFrame callbacks
 module U = import "util.os";

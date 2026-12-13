@@ -6,7 +6,7 @@
 #   .\check-build-size.ps1 -Zip                  # also builds a temp .zip and reports its size
 #   .\check-build-size.ps1 -Path bin\Debug-windows-x86_64 -Top 20
 #
-# With -Zip, the 7-Zip estimate (LZMA2, close to what an tools/tools\installer would give) is added
+# With -Zip, the 7-Zip estimate (LZMA2, close to what an installer would give) is added
 # when 7z.exe is on PATH or in C:\Program Files\7-Zip.
 
 param(

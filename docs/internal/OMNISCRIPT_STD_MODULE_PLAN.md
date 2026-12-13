@@ -1,6 +1,6 @@
 <!-- # OmniScript Standard Library: Module Plan -->
 
-A list of the modules OmniScript needs so that users are not blocked building anything: command-line tools, servers, games, desktop apps, data processing, tools/tools\scripts and systems code. Every API below is a **target**, not something that exists yet. Names are proposals.
+A list of the modules OmniScript needs so that users are not blocked building anything: command-line tools, servers, games, desktop apps, data processing, scripts and systems code. Every API below is a **target**, not something that exists yet. Names are proposals.
 
 This plan lists what each module contains, not which module imports which. The one rule is that a module may only import modules in the same or an earlier tier, and never forms a cycle.
 
@@ -153,7 +153,7 @@ All depend on generics **[needs generics]**.
 
 ## The prelude (`std/std`)
 
-What `include "std/std.os"` brings in, so beginners can write tools/tools\scripts without a list of imports at the top:
+What `include "std/std.os"` brings in, so beginners can write scripts without a list of imports at the top:
 
 `core`, `console`, `string`, `math`, `collections`, `io`, `path`, `sys`, `time`, `random`.
 

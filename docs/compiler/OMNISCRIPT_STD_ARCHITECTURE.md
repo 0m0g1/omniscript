@@ -15,7 +15,7 @@ A beginner never needs to go past `std/console`. A systems programmer reaches fo
 OmniScript is free for anyone to use however they like, so nothing in the library is hidden: every friendly module is built on a public module underneath it, and users can drop down, mix the two, or write their own wrapper.
 
 **Legend**
-- **[works today]**: syntax seen in the working example tools/tools\scripts, including the Vulkan and OpenGL showcases (see section 5.1).
+- **[works today]**: syntax seen in the working example scripts, including the Vulkan and OpenGL showcases (see section 5.1).
 - **[needs compiler support]**: assumed by this design but not yet verified in the compiler.
 
 ---

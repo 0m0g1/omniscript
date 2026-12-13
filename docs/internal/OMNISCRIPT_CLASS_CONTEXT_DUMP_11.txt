@@ -53,7 +53,7 @@ IRGenAssignmentsAndGetters.cpp, IRGeneratorCodegen.cpp. The user must copy them 
 
 ## OPEN, IN ORDER
 1. Nothing required for classes. Optional: check P3 (`let q: P* = new P();` -> one located error, no trailing runtime error); it is cosmetic.
-2. Next, outside class work: exit code for tools/tools\scripts WITHOUT main (AOT not probed), `let o: int? = null;` typed as Int32 (safety bug 3),
+2. Next, outside class work: exit code for scripts WITHOUT main (AOT not probed), `let o: int? = null;` typed as Int32 (safety bug 3),
    trait bug fixes + redesign, untyped lambda params, smart pointer types, showcase projects. Safety design continues in the safety chat.
 
 ## KNOWN CLASS GAPS (optional, parked)

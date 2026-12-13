@@ -8,7 +8,7 @@ How to build the OmniScript compiler (`Osengine`) from source, and a reference f
 
 - Windows 10+, x86_64 (primary platform)
 - ~4 GB RAM and ~500 MB disk for a full build
-- `make.exe` and `premake5.exe` (bundled in `tools/tools\scripts/`)
+- `make.exe` and `premake5.exe` (bundled in `tools/scripts/`)
 - LLVM headers and libraries in `dependencies/llvm/include` and `dependencies/llvm/lib` (bundled)
 
 > **TODO (maintainer):** document the LLVM version and the C++ compiler used to build.
@@ -18,7 +18,7 @@ How to build the OmniScript compiler (`Osengine`) from source, and a reference f
 ### 1. Generate makefiles
 
 ```bash
-./tools/tools\scripts/premake/premake5.exe gmake2
+./tools/scripts/premake/premake5.exe gmake2
 ```
 
 Re-run whenever `premake5.lua` changes or a C++ source file is added.
@@ -179,7 +179,7 @@ For `--make`, the compiler generates linker arguments from the library paths in 
 ## Development workflow
 
 ```bash
-./tools/tools\scripts/premake/premake5.exe gmake2     # when project structure changed
+./tools/scripts/premake/premake5.exe gmake2     # when project structure changed
 make config=debug
 ./bin/Debug-windows-x86_64/Osengine.exe examples/types.os --execute --debug
 make config=release                        # when ready
@@ -189,7 +189,7 @@ Full CI-style build:
 
 ```bash
 make clean
-./tools/tools\scripts/premake/premake5.exe gmake2
+./tools/scripts/premake/premake5.exe gmake2
 make config=debug
 make config=release
 ```

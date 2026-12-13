@@ -128,7 +128,7 @@ This example shows how OS can link to SDL2's dynamic (`.dll`) and static (`.a`) 
 
 OS is designed to be flexible and lightweight, offering developers three execution models and versatile compilation options:
 
-1. **Top-Down Execution**: Code runs sequentially from the top of the file, ideal for quick tools/tools\scripts or prototyping. This model is intuitive for developers familiar with Python or JavaScript.
+1. **Top-Down Execution**: Code runs sequentially from the top of the file, ideal for quick scripts or prototyping. This model is intuitive for developers familiar with Python or JavaScript.
 2. **Main Function Execution**: If a `main` function is defined, it becomes the program's entry point, and any top-level code is executed at the start of `main`. This model aligns with C/C++ conventions and is suited for structured systems programming.
 3. **Custom Entry Point Execution**: If a custom entry point with any name and return type is defined and specified with the `--entry=functionName` compiler argument, it will be executed. This provides maximum flexibility for defining program entry points, accommodating diverse use cases.
 
@@ -150,7 +150,7 @@ OS is designed to be flexible and lightweight, offering developers three executi
 - **StandardLibrary**: OS will have a large standard library but it can leverages the FFI to access system and third-party libraries, since its still in early development.
 
 ### Why Choose OS?
-OS is designed for developers who need low-level control without the verbosity of C++. Its clean syntax, combined with LLVM's optimizations, a robust FFI, and flexible execution models, makes it an excellent choice for systems programming, graphics, and cross-platform development. The ability to use almost any C-based library, run programs via JIT, or create standalone executables ensures OS can handle a wide range of use cases, from quick tools/tools\scripts to complex applications.
+OS is designed for developers who need low-level control without the verbosity of C++. Its clean syntax, combined with LLVM's optimizations, a robust FFI, and flexible execution models, makes it an excellent choice for systems programming, graphics, and cross-platform development. The ability to use almost any C-based library, run programs via JIT, or create standalone executables ensures OS can handle a wide range of use cases, from quick scripts to complex applications.
 
 ## Next Steps
 

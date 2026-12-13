@@ -26,7 +26,7 @@ struct Closure {
     props: OBJ.Obj* = nullptr;     // static properties (F.name = ...)
 }
 
-let STEP_LIMIT: int = 400000;     // loop iterations + calls per entry from the host: protects the UI thread from runaway tools/tools\scripts
+let STEP_LIMIT: int = 400000;     // loop iterations + calls per entry from the host: protects the UI thread from runaway scripts
 let DEPTH_LIMIT: int = 120;
 
 let ctl: int = 0;                 // 0 normal, 1 break, 2 continue, 3 return, 4 error (unwinds to the host entry point)

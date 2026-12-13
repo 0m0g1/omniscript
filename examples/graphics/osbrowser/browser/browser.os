@@ -22,8 +22,8 @@ module Img = import "standard/1/Image.os";      // decoder: Image.load_memory(by
 module Th = import "standard/1/Thread.os";      // Mutex, Atomic
 module Ch = import "standard/1/Channel.os";     // ThreadPool
 
-let JS_REMOTE: bool = true;     // run tools/tools\scripts on http(s) pages? real-world JS is far beyond this engine; off by default
-let JS_MAX: int = 150000;        // skip tools/tools\scripts bigger than this many bytes
+let JS_REMOTE: bool = true;     // run scripts on http(s) pages? real-world JS is far beyond this engine; off by default
+let JS_MAX: int = 150000;        // skip scripts bigger than this many bytes
 
 let S_IDLE: int = 0;
 let S_FETCH: int = 1;
@@ -733,7 +733,7 @@ struct Browser {
             this.queueCss(this.doc.css, this.url);
             this.stageI = 0;
             if (this.doc.cssN > 0) this.finishStage("inline css", S_CSS_LINK, "Fetching stylesheet 1");
-            else { this.jsAcc = U.dup(""); this.publishCss(); this.finishStage("inline css", S_JS_LINK, "Loading tools/tools\scripts"); }
+            else { this.jsAcc = U.dup(""); this.publishCss(); this.finishStage("inline css", S_JS_LINK, "Loading scripts"); }
         }
         else if (st == S_CSS_LINK) {
             let sheet: char* = Net.load(Net.resolve(this.url, this.doc.cssLinks[this.stageI]));
@@ -747,29 +747,29 @@ struct Browser {
             else Dbg.log(U.cat("stylesheet failed: ", cssUrl));
             this.stageI = this.stageI + 1;
             if (this.stageI < this.doc.cssN) this.finishStage("stylesheet", S_CSS_LINK, U.cat("Fetching stylesheet ", U.fromInt(this.stageI + 1)));
-            else { this.stageI = 0; this.jsAcc = U.dup(""); this.publishCss(); this.finishStage("stylesheet", S_JS_LINK, "Loading tools/tools\scripts"); }
+            else { this.stageI = 0; this.jsAcc = U.dup(""); this.publishCss(); this.finishStage("stylesheet", S_JS_LINK, "Loading scripts"); }
         }
         else if (st == S_JS_LINK) {
             let remote: bool = Net.isHttp(this.url);
             if (remote && !JS_REMOTE) {
-                if (this.doc.jsN > 0 || U.slen(this.doc.js) > 0) Dbg.log("tools/tools\scripts skipped on remote page (JS_REMOTE = false)");
-                this.finishStage("tools/tools\scripts", S_ATTACH, "Styling & layout");
+                if (this.doc.jsN > 0 || U.slen(this.doc.js) > 0) Dbg.log("scripts skipped on remote page (JS_REMOTE = false)");
+                this.finishStage("scripts", S_ATTACH, "Styling & layout");
             }
             else if (this.stageI < this.doc.jsN) {
                 let jsUrl: char* = Net.resolve(this.url, this.doc.jsLinks[this.stageI]);
                 let code: char* = Net.load(jsUrl);
                 if (code != nullptr) this.jsAcc = U.cat(this.jsAcc, U.cat("\n/*@@", U.cat(jsUrl, U.cat("*/\n", U.cat(code, "\n")))));   // marker: error positions name the script
                 this.stageI = this.stageI + 1;
-                this.finishStage("script fetch", S_JS_LINK, "Loading tools/tools\scripts");
+                this.finishStage("script fetch", S_JS_LINK, "Loading scripts");
             }
-            else { this.finishStage("tools/tools\scripts", S_JS_RUN, "Running tools/tools\scripts"); }
+            else { this.finishStage("scripts", S_JS_RUN, "Running scripts"); }
         }
         else if (st == S_JS_RUN) {
             let js: char* = U.cat("/*@@inline <script>*/\n", U.cat(this.doc.js, U.cat("\n", this.jsAcc)));
-            if (U.slen(js) > JS_MAX) Dbg.log("tools/tools\scripts skipped: larger than JS_MAX");
+            if (U.slen(js) > JS_MAX) Dbg.log("scripts skipped: larger than JS_MAX");
             else if (U.slen(this.doc.js) + U.slen(this.jsAcc) > 0) {
                 JS.setViewport(this.page.box.w as double, this.page.box.h as double);   // window.innerWidth / innerHeight
-                JS.run(this.doc.root, js);                       // runs the tools/tools\scripts, then fires DOMContentLoaded + load
+                JS.run(this.doc.root, js);                       // runs the scripts, then fires DOMContentLoaded + load
             }
             this.finishStage("run js", S_ATTACH, "Styling & layout");
         }

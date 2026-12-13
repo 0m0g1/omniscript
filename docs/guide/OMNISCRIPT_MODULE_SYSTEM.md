@@ -145,7 +145,7 @@ Three layers, kept separate:
 
 - **No versions in import statements.** `import std.json` is the same in every file.
 - Types from different versions are distinct types.
-- Single-file tools/tools\scripts with no manifest use edition `"1"`.
+- Single-file scripts with no manifest use edition `"1"`.
 
 ### Lockfile, `omni.lock.json` (Planned)
 

@@ -1,4 +1,4 @@
-# Omniscript: how to run tools/tools\scripts
+# Omniscript: how to run scripts
 
 Run everything from the repo root (`C:\dev\omniscript\omniscript`) in PowerShell.
 

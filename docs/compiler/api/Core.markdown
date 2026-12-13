@@ -321,7 +321,7 @@ The `Core` utilities are used across the OS compiler to optimize and debug compi
   if (globalErrorCollector.hasFatalErrors()) std::exit(1);
   ```
 
-These utilities enhance the compiler’s efficiency and diagnostic capabilities, critical for handling complex OS tools/tools\scripts like the `starfield` example.
+These utilities enhance the compiler’s efficiency and diagnostic capabilities, critical for handling complex OS scripts like the `starfield` example.
 
 ## Development Notes
 The `Core` component was developed early to provide foundational tools for the OS compiler. Key design decisions include:

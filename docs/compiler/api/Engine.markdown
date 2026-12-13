@@ -1,7 +1,7 @@
 # Engine
 
 ## Purpose
-The `Engine` class in the OmniScript++ (OS) compiler serves as the primary entry point for the compiler’s command-line interface and execution flow. It parses command-line arguments, configures the compilation process, and orchestrates the compilation of OmniScript++ source files (e.g., `starfield.os`, `types.os`) using the `Compiler`, `Lexer`, and `Parser` components. It supports Just-In-Time (JIT), Ahead-Of-Time (AOT), and hybrid compilation modes, handles target configuration, and provides utilities for reading source code, managing tools/tools\resources, and reporting errors. The `Engine` ensures robust argument parsing, target resolution, and execution statistics collection, making it the central hub for initiating compilation.
+The `Engine` class in the OmniScript++ (OS) compiler serves as the primary entry point for the compiler’s command-line interface and execution flow. It parses command-line arguments, configures the compilation process, and orchestrates the compilation of OmniScript++ source files (e.g., `starfield.os`, `types.os`) using the `Compiler`, `Lexer`, and `Parser` components. It supports Just-In-Time (JIT), Ahead-Of-Time (AOT), and hybrid compilation modes, handles target configuration, and provides utilities for reading source code, managing resources, and reporting errors. The `Engine` ensures robust argument parsing, target resolution, and execution statistics collection, making it the central hub for initiating compilation.
 
 ## Declarations
 Below is the header file for `Engine`, with `<omniscript/omniscript_pch.h>` replaced by the necessary standard library includes.
@@ -1020,7 +1020,7 @@ The `Engine` class is the main entry point for running the OS compiler from the 
   }
   ```
 
-These examples show how `Engine` processes command-line arguments and compiles tools/tools\scripts like `starfield.os` or `types.os`.
+These examples show how `Engine` processes command-line arguments and compiles scripts like `starfield.os` or `types.os`.
 
 ## Development Notes
 The `Engine` class was designed to be the user-facing interface for the OS compiler, handling command-line input and orchestrating the compilation pipeline. Key design decisions include:

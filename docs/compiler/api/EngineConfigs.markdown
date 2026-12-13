@@ -786,7 +786,7 @@ std::string Config::profilerTypeToString(ProfilerType type) {
   - `profilerTypeToString`: Converts `ProfilerType` to string for display.
 
 ## Usage in OS Compiler
-The `EngineConfigs` component is used to configure the compiler’s behavior for tools/tools\scripts like `starfield.os` or `types.os`. Examples include:
+The `EngineConfigs` component is used to configure the compiler’s behavior for scripts like `starfield.os` or `types.os`. Examples include:
 
 - **Loading Configuration**:
   ```cpp

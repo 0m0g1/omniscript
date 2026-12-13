@@ -17,7 +17,7 @@
 | `src/Modules/PackageManifest.cpp` | `omni.json` (JSONC) reader |
 | `src/Modules/Lockfile.cpp` | `omni.lock.json` read/write |
 | `src/Parser/ParseModulesAndImports.cpp` | import syntax |
-| `premake5.lua`, `tools/tools\scripts/get_zlib.ps1` | zlib static lib in `dependencies/zlib`; libcurl DLL from `dependencies/libcurl/lib/dll-release-x64` |
+| `premake5.lua`, `tools/scripts/get_zlib.ps1` | zlib static lib in `dependencies/zlib`; libcurl DLL from `dependencies/libcurl/lib/dll-release-x64` |
 | `src/Parser/ParseFunctions.cpp` | `extern` parsing; `resolvePackagePath` |
 | `tests/probes/pkg/` | probes pk01-pk15 (`run_probes.ps1 -Path .\pkg -ShowOutput`) |
 
