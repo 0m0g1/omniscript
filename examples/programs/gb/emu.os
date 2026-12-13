@@ -99,6 +99,13 @@ function main(argc: int, argv: char**) => int {
     initDataDir(argc, argv);
     migrateLegacy();
     profilesLoad();
+    // Android has no file dialog (Dialogs.os returns ""): scan <app files>/roms at startup instead. App.os already chdirs
+    // to the app's files folder, so "roms" is relative to it. Put ROMs there with adb.
+    let plat0: int = Sys.platform()[0];
+    if (plat0 == 97) {                          // 'a' = "android"
+        SKIPPED = 0;
+        if (scanFolder("roms", 0) > 0) { libSave(); }
+    }
     let startScreen: int = 0;
     startScreen = 2;
     let startPath: char* = ROM_PATH;

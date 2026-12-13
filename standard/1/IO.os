@@ -22,6 +22,8 @@
 //   - `f.field` and `out.field` work through a struct pointer (as `props[i].queueFlags` does).
 
 module Str = import "standard/1/String.os";
+module CS = import "standard/1/c/seek64.os";       // _fseeki64 / _ftelli64 (fseeko / ftello on Android)
+module CCon = import "standard/1/c/console.os";    // stdin() / stdout() / stderr() FILE* (fdopen on Android)
 
 extern "C" fn fopen(path: char*, mode: char*) => void*;
 extern "C" fn fclose(f: void*) => int;
@@ -34,9 +36,6 @@ extern "C" fn ferror(f: void*) => int;
 extern "C" fn remove(path: char*) => int;
 extern "C" fn rename(src: char*, to: char*) => int;
 extern "C" fn strlen(s: char*) => u64;
-extern "C" fn _fseeki64(f: void*, offset: i64, origin: int) => int;
-extern "C" fn _ftelli64(f: void*) => i64;
-extern "C" fn __acrt_iob_func(index: uint) => void*;   // Windows UCRT: 0 stdin, 1 stdout, 2 stderr
 
 // fopen mode strings. Always binary, so Windows never rewrites newlines.
 
@@ -72,7 +71,9 @@ struct File {
 
     /// Attaches a process stream: 0 is stdin, 1 is stdout, 2 is stderr. Do not `close()` these.
     attach(which: uint) => void {
-        this.handle = __acrt_iob_func(which);
+        if (which == (0 as uint)) this.handle = CCon.stdin();
+        else if (which == (1 as uint)) this.handle = CCon.stdout();
+        else this.handle = CCon.stderr();
         this.isOpen = true;
     }
 
@@ -96,18 +97,18 @@ struct File {
     hasError() => bool { return ferror(this.handle) != 0; }
 
     /// Returns the current position, in bytes from the start.
-    tell() => i64 { return _ftelli64(this.handle); }
+    tell() => i64 { return CS._ftelli64(this.handle); }
 
     /// Moves to `offset` bytes from `origin` (`SEEK_SET`, `SEEK_CUR` or `SEEK_END`).
     /// Returns `false` on failure.
-    seek(offset: i64, origin: int) => bool { return _fseeki64(this.handle, offset, origin) == 0; }
+    seek(offset: i64, origin: int) => bool { return CS._fseeki64(this.handle, offset, origin) == 0; }
 
     /// Returns the file size in bytes. The current position is left unchanged.
     size() => i64 {
-        let here: i64 = _ftelli64(this.handle);
-        _fseeki64(this.handle, 0, SEEK_END);
-        let end: i64 = _ftelli64(this.handle);
-        _fseeki64(this.handle, here, SEEK_SET);
+        let here: i64 = CS._ftelli64(this.handle);
+        CS._fseeki64(this.handle, 0, SEEK_END);
+        let end: i64 = CS._ftelli64(this.handle);
+        CS._fseeki64(this.handle, here, SEEK_SET);
         return end;
     }
 
