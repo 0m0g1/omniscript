@@ -107,6 +107,14 @@ std::shared_ptr<Expression> StringLiteral::express(SymbolTableType scope) {
             type = rootType;
             std::string utf8_value = utf32_to_utf8(value);
             result = std::make_shared<StringExpression<std::string>>(utf8_value);
+            // `let p: char* = "..."`: the expression itself is typed `* Utf8`, whose element is wider than one
+            // byte, and a local takes that type, so `p[i]` read 4 bytes (BUG: head[0] gave "#ver"). Give the
+            // result the requested `char*` type, as the u8*/i8* branch above does.
+            if (pointeeType->isChar(8)) {
+                auto bytes = std::make_shared<CastExpression>(result, type);
+                bytes->setSpan(this->getSpan());
+                result = bytes;
+            }
         }
         else if (pointeeType->isString(16) || pointeeType->isChar(16)) {
             DEBUG_LOG("Creating UTF-16 string");

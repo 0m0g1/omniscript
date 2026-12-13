@@ -469,7 +469,17 @@ std::shared_ptr<Expression> GetVariable::express(SymbolTableType scope) {
     if (!expr) {
         auto overloads = scope->getOverloads(name);
         if (!overloads.empty()) {
-            expr = overloads[0];
+            // An import also registers its functions under their bare names in the importing scope, so a bare
+            // `hit` can hold `L.hit` ahead of the importer's own `hit`. Used as a value (`hit as void*`) there is
+            // no argument list to choose by, so prefer the overload declared under exactly this name.
+            size_t pick = 0;
+            if (overloads.size() > 1) {
+                for (size_t i = 0; i < overloads.size(); ++i) {
+                    auto candidate = std::dynamic_pointer_cast<FunctionExpression>(overloads[i]);
+                    if (candidate && candidate->mangledName.rfind(name + "(", 0) == 0) { pick = i; break; }
+                }
+            }
+            expr = overloads[pick];
             auto func = std::dynamic_pointer_cast<FunctionExpression>(expr);
             resolvedName = func->mangledName;
             if (SafeRegions::checkEverything()) SafeRanges::noteEscape(func->mangledName);   // used as a value

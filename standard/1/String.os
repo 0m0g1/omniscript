@@ -186,6 +186,10 @@ struct String {
     /// `s == "text"`: `true` if the string equals the C string. (`!=` follows automatically.)
     can == (other: char*) => bool { return strcmp(this.cstr(), other) == 0; }
 
+    /// `a == b` for two Strings (also what `List<String>` uses in `remove`, `-` and `-=`).
+    can == (other: String) => bool { return strcmp(this.cstr(), other.cstr()) == 0; }
+    can == (other: String*) => bool { return this.equals(other); }
+
     /// `s[i]`: the byte at `i`, or 0 when `i` is past the end.
     can [] (i: u64) => char {
         if (i >= this.len) return 0 as char;
