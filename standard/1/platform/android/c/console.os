@@ -17,7 +17,11 @@ const ANDROID_LOG_INFO: int = 4;
 const ANDROID_LOG_WARN: int = 5;
 const ANDROID_LOG_ERROR: int = 6;
 
+let logOnFlag: bool = true;
+function logEnable(on: bool) => void { logOnFlag = on; }
+
 function logWrite(prio: int, tag: char*, text: char*) => int {
+    if (!logOnFlag) return 0;
     return __android_log_write(prio, tag, text);
 }
 

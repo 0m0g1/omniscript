@@ -37,6 +37,9 @@ function sinkWrite(level: int, s: char*) => void {
     }
 }
 
+/// Console.setLogging(): also silences the runtime's own logcat lines (window, EGL), which do not go through Console.
+function sinkEnable(on: bool) => void { C.logEnable(on); }
+
 function sinkFlush() => void { if (lineLen > 0) emit(1); }
 
 /// No console input on Android: always end of file.

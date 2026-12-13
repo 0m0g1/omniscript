@@ -70,6 +70,7 @@ include "examples/programs/gb/emu/thumbs.os";
 include "examples/programs/gb/emu/states.os";
 include "examples/programs/gb/emu/input_map.os";
 include "examples/programs/gb/emu/scan.os";
+include "examples/programs/gb/emu/browser.os";     // in-app file / folder browser (Android has no system dialog)
 include "examples/programs/gb/emu/profiles.os";
 include "examples/programs/gb/emu/ui_helpers.os";
 include "examples/programs/gb/emu/controls.os";    // data-driven on-screen controls (per-core layouts)
@@ -88,6 +89,7 @@ function hexApp(s: Str.String*, v: i64) => void {
 }
 
 function main(argc: int, argv: char**) => int {
+    Console.setLogging(false);                // a normal app prints nothing: --debug or the Debug button turns logging on
     initPalettes();
     let gb: GB.GameBoy;
     let adv: GBA.GameBoyAdvance;
@@ -109,6 +111,7 @@ function main(argc: int, argv: char**) => int {
     }
     let dbgFromCli: bool = dbg;               // --debug given: show the Debug button in the title bar
     adv.setDebug(dbg);
+    if (dbg) { Console.setLogging(true); Console.setCapture(true); }
     if (dbg) { Console.println("emu.os debug mode: F9 toggle, D = OAM dump, K = state dump, I = missing SWI info"); }
     let launchSlot: int = -1;
     let startPending: bool = false;
@@ -152,6 +155,8 @@ function main(argc: int, argv: char**) => int {
     let addB: UI.Node* = tbBtn(lTools, "Add game");
     let scanB: UI.Node* = tbBtn(lTools, "Scan folder");
     let ctrlB: UI.Node* = tbBtn(lTools, "Controls");
+    let logB: UI.Node* = tbBtn(lTools, "Log");            // debug log screen; only shown while Debug is on
+    logB.setAttr("hidden", "hidden");
     addB.setAttr("class", "tbb tbp");
 
     // ---------- library screen ----------
@@ -321,6 +326,65 @@ function main(argc: int, argv: char**) => int {
         }
     }
 
+    // ---------- file / folder browser (screen 5; used on Android instead of the Windows dialogs) ----------
+    let brScr: UI.Node* = root.box();
+    let brHead: UI.Node* = brScr.row();
+    brHead.gap = 10.0;
+    brHead.padding = 10.0;
+    let brBack: UI.Node* = mkBtn(brHead, "Cancel");
+    let brUpB: UI.Node* = mkBtn(brHead, "Up");
+    let brUse: UI.Node* = mkBtn(brHead, "Use this folder");
+    brUse.setAttr("class", "btn tbp");
+    let brTitle: UI.Node* = brHead.label("Choose a game");
+    brTitle.setStyle("font-size: 22px; font-weight: bold; padding: 6px 12px;");
+    brTitle.setAttr("class", "tx");
+    let brQuick: UI.Node* = brScr.row();
+    brQuick.gap = 8.0;
+    brQuick.padding = 6.0;
+    let brAppB: UI.Node* = mkBtn(brQuick, "App folder");
+    let brDlB: UI.Node* = mkBtn(brQuick, "Downloads");
+    let brRootB: UI.Node* = mkBtn(brQuick, "Phone storage");
+    let brPathL: UI.Node* = brScr.label("");
+    brPathL.setStyle("padding: 4px 16px;");
+    brPathL.setAttr("class", "tx");
+    let brMsg: UI.Node* = brScr.label("");
+    brMsg.setStyle("padding: 2px 16px 8px 16px;");
+    brMsg.setAttr("class", "dim");
+    let brRowB: UI.Node*[10];
+    for (let br: int = 0; br < 10; br = br + 1) {
+        let bb: UI.Node* = mkBtn(brScr, "");
+        bb.height = 52.0;
+        brRowB[br] = bb;
+    }
+    let brPager: UI.Node* = brScr.row();
+    brPager.gap = 10.0;
+    brPager.padding = 8.0;
+    let brPrev: UI.Node* = mkBtn(brPager, "< Prev");
+    let brPageL: UI.Node* = brPager.label("");
+    brPageL.setStyle("padding: 8px 12px;");
+    brPageL.setAttr("class", "dim");
+    let brNext: UI.Node* = mkBtn(brPager, "Next >");
+
+    // ---------- debug log screen (screen 6) ----------
+    let lgScr: UI.Node* = root.box();
+    let lgHead: UI.Node* = lgScr.row();
+    lgHead.gap = 10.0;
+    lgHead.padding = 10.0;
+    let lgBack: UI.Node* = mkBtn(lgHead, "< Library");
+    let lgClear: UI.Node* = mkBtn(lgHead, "Clear");
+    let lgOlder: UI.Node* = mkBtn(lgHead, "Older");
+    let lgNewer: UI.Node* = mkBtn(lgHead, "Newer");
+    let lgTitle: UI.Node* = lgHead.label("Debug log");
+    lgTitle.setStyle("font-size: 22px; font-weight: bold; padding: 6px 12px;");
+    lgTitle.setAttr("class", "tx");
+    let lgRowL: UI.Node*[40];
+    for (let lr: int = 0; lr < 40; lr = lr + 1) {
+        let ll: UI.Node* = lgScr.label("");
+        ll.setStyle("font-size: 14px; padding: 1px 12px;");
+        ll.setAttr("class", "dim");
+        lgRowL[lr] = ll;
+    }
+
     // ---------- save states screen ----------
     let stScr: UI.Node* = root.box();
     let stHead: UI.Node* = stScr.row();
@@ -438,6 +502,8 @@ function main(argc: int, argv: char**) => int {
     gameScr.setAttr("hidden", "hidden");
     padRow.setAttr("hidden", "hidden");
     ctrlScr.setAttr("hidden", "hidden");
+    brScr.setAttr("hidden", "hidden");
+    lgScr.setAttr("hidden", "hidden");
     stScr.setAttr("hidden", "hidden");
     if (startScreen == 2) { libScr.setAttr("hidden", "hidden"); lTools.setAttr("hidden", "hidden"); } else { profScr.setAttr("hidden", "hidden"); gSpc.setAttr("hidden", "hidden"); }
 
@@ -457,6 +523,15 @@ function main(argc: int, argv: char**) => int {
     let wth: Thr.Thread;
     let wOk: bool = Thr.spawnThread(asWriter, (&ctx) as void*, &wth);
     AS_OK = wOk;
+    let droid: bool = false;                 // Android: no system file dialog, use the in-app browser
+    let dp0: int = Sys.platform()[0];
+    if (dp0 == 97) { droid = true; }
+    let brDirty: bool = false;
+    let logShown: bool = false;              // Log button visible (Debug on)
+    let lgDirty: bool = false;
+    let lgOff: int = 0;                      // how many lines up from the newest the log view starts
+    let lgSerial: int = -1;
+    let brLastRows: int = 0;
     let screen: int = startScreen;           // 0 library, 1 game, 2 profiles
     let kind: int = 0;             // 0 none, 1 GB/GBC, 2 GBA
     let curSlot: int = -1;
@@ -534,11 +609,13 @@ function main(argc: int, argv: char**) => int {
                 dbg = !dbg;
                 if (dbg) { dbgB.setText("Debug: ON"); } else { dbgB.setText("Debug: off"); }
                 adv.setDebug(dbg);
+                Console.setLogging(dbg);                // off = nothing printed anywhere
+                Console.setCapture(dbg);                // on = kept for the Log screen
                 ctx.em.lock();
                 PS1.ps1SetDebug(dbg);
                 N64.n64SetDebug(dbg);
                 ctx.em.unlock();
-                if (dbg) { toastTxt = "Debug mode ON (logs go to the console)"; } else { toastTxt = "Debug mode off"; }
+                if (dbg) { toastTxt = "Debug mode ON (see Log in the library)"; } else { toastTxt = "Debug mode off"; }
                 toastT = 2.0;
             }
             if (moreB.clicked) {
@@ -716,6 +793,20 @@ function main(argc: int, argv: char**) => int {
                     gSpc.removeAttr("hidden");
                     profScr.removeAttr("hidden");
                 }
+                if (dbg != logShown) {
+                    logShown = dbg;
+                    if (dbg) { logB.removeAttr("hidden"); } else { logB.setAttr("hidden", "hidden"); }
+                }
+                if (logB.clicked) {
+                    libSave();
+                    screen = 6;
+                    lgOff = 0;
+                    lgDirty = true;
+                    libScr.setAttr("hidden", "hidden");
+                    lTools.setAttr("hidden", "hidden");
+                    gSpc.removeAttr("hidden");
+                    lgScr.removeAttr("hidden");
+                }
                 if (ctrlB.clicked) {
                     libSave();
                     screen = 3;
@@ -736,7 +827,21 @@ function main(argc: int, argv: char**) => int {
                 if (sortB.clicked) { G_SORT = (G_SORT + 1) % 3; viewDirty = true; }
                 if (searchIn.changed) { viewDirty = true; }
 
-                if (addB.clicked) {
+                if ((addB.clicked || scanB.clicked) && droid) {
+                    if (addB.clicked) { BR_MODE = 0; brTitle.setText("Choose a game"); brUse.setAttr("hidden", "hidden"); }
+                    else { BR_MODE = 1; brTitle.setText("Choose your ROM folder"); brUse.removeAttr("hidden"); }
+                    libSave();
+                    screen = 5;
+                    libScr.setAttr("hidden", "hidden");
+                    lTools.setAttr("hidden", "hidden");
+                    gSpc.removeAttr("hidden");
+                    brScr.removeAttr("hidden");
+                    let bc0: int = BR_PATH[0] as int;
+                    if (bc0 == 0) { brSetPath("/sdcard"); }
+                    brLoad(brPathC());
+                    brDirty = true;
+                }
+                if (addB.clicked && !droid) {
                     let pick: char* = D.openFile("Open ROM", "Games", "*.gb;*.gbc;*.gba;*.exe;*.psexe;*.psx;*.bin");
                     let pc: int = pick[0];
                     if (pc != 0) {
@@ -745,7 +850,7 @@ function main(argc: int, argv: char**) => int {
                         if (launchSlot < 0) { toastTxt = "Library is full (400 games)"; toastT = 3.0; }
                     }
                 }
-                if (scanB.clicked) {
+                if (scanB.clicked && !droid) {
                     let fold: char* = D.pickFolder("Choose your ROM folder");
                     let fc: int = fold[0];
                     if (fc != 0) {
@@ -1028,6 +1133,146 @@ function main(argc: int, argv: char**) => int {
                     screen = 0;
                     rebind = true;
                     lastSel = -1;
+                }
+            } else if (screen == 5) {
+                // ================= FILE BROWSER (Android) =================
+                let brLeave: bool = false;
+                if (win.keyPressed(256) || brBack.clicked) { brLeave = true; }
+                if (brUpB.clicked) { brGoUp(); brLoad(brPathC()); brDirty = true; }
+                if (brAppB.clicked) { brLoad("/sdcard/Android/data/com.omniscript.emu/files"); brDirty = true; }
+                if (brDlB.clicked) { brLoad("/sdcard/Download"); brDirty = true; }
+                if (brRootB.clicked) { brLoad("/sdcard"); brDirty = true; }
+                let brRows: int = (wH - 330) / 60;
+                if (brRows > 10) { brRows = 10; }
+                if (brRows < 3) { brRows = 3; }
+                if (brRows != brLastRows) { brLastRows = brRows; brDirty = true; }
+                let brPages: int = (BR_N + brRows - 1) / brRows;
+                if (brPages < 1) { brPages = 1; }
+                if (BR_PAGE > brPages - 1) { BR_PAGE = brPages - 1; brDirty = true; }
+                let bwy: float = win.wheelY();
+                if ((bwy > 0.0 || brPrev.clicked) && BR_PAGE > 0) { BR_PAGE = BR_PAGE - 1; brDirty = true; }
+                if ((bwy < 0.0 || brNext.clicked) && BR_PAGE < brPages - 1) { BR_PAGE = BR_PAGE + 1; brDirty = true; }
+                let brClick: int = -1;
+                for (let bi: int = 0; bi < 10; bi = bi + 1) {
+                    let bn: UI.Node* = brRowB[bi];
+                    if (bn.clicked && bi < brRows && BR_PAGE * brRows + bi < BR_N) { brClick = BR_PAGE * brRows + bi; }
+                }
+                if (brClick >= 0) {
+                    let bord: int = BR_ORD[brClick];
+                    let bfull: Str.String;
+                    bfull.set(brPathC());
+                    let blen: int = bfull.len as int;
+                    if (blen > 0 && (BR_PATH[blen - 1] as int) != 47) { bfull.append("/"); }
+                    bfull.append(brNameC(bord));
+                    if ((BR_ISDIR[bord] as int) != 0) {
+                        brLoad(bfull.cstr());
+                        brDirty = true;
+                    } else {
+                        launchSlot = libAdd(bfull.cstr());
+                        libSave();
+                        if (launchSlot < 0) { toastTxt = "Library is full (400 games)"; toastT = 3.0; }
+                        brLeave = true;
+                    }
+                }
+                if (brUse.clicked && BR_MODE == 1) {
+                    SKIPPED = 0;
+                    let bcnt: int = scanFolder(brPathC(), 0);
+                    libSave();
+                    toastTxt = `Added ${bcnt} games`;
+                    if (SKIPPED > 0) { toastTxt = `Added ${bcnt} games, skipped ${SKIPPED} (library full)`; }
+                    toastT = 3.0;
+                    brLeave = true;
+                }
+                if (brDirty && !brLeave) {
+                    brPathL.setText(brPathC());
+                    if (!BR_OK) {
+                        brMsg.setText("Can't open this folder. For /sdcard turn on All files access for this app in Android Settings.");
+                    } else if (BR_N == 0 && BR_MODE == 0) {
+                        brMsg.setText("No games or folders here.");
+                    } else if (BR_N == 0) {
+                        brMsg.setText("No folders here. Tap Use this folder to scan this one.");
+                    } else if (BR_MODE == 0) {
+                        brMsg.setText("Tap a folder to open it, or a game to add and play it.");
+                    } else {
+                        brMsg.setText("Open the folder that holds your games, then tap Use this folder.");
+                    }
+                    let bpg: Str.String;
+                    bpg.set("Page ");
+                    bpg.appendInt(BR_PAGE + 1);
+                    bpg.append(" of ");
+                    bpg.appendInt(brPages);
+                    brPageL.setText(bpg.cstr());
+                    for (let bi: int = 0; bi < 10; bi = bi + 1) {
+                        let bn: UI.Node* = brRowB[bi];
+                        let bidx: int = BR_PAGE * brRows + bi;
+                        if (bi < brRows && bidx < BR_N) {
+                            let bo: int = BR_ORD[bidx];
+                            let lab: Str.String;
+                            if ((BR_ISDIR[bo] as int) != 0) { lab.set("[ ] "); } else { lab.set(""); }
+                            lab.append(brNameC(bo));
+                            bn.setText(lab.cstr());
+                            bn.width = (wW - 40) as float;
+                            bn.removeAttr("hidden");
+                        } else {
+                            bn.setAttr("hidden", "hidden");
+                        }
+                    }
+                    brDirty = false;
+                }
+                if (brLeave) {
+                    brScr.setAttr("hidden", "hidden");
+                    libScr.removeAttr("hidden");
+                    lTools.removeAttr("hidden");
+                    gSpc.setAttr("hidden", "hidden");
+                    screen = 0;
+                    rebind = true;
+                    lastSel = -1;
+                    viewDirty = true;
+                    brDirty = false;
+                }
+            } else if (screen == 6) {
+                // ================= DEBUG LOG =================
+                let lgLeave: bool = false;
+                if (win.keyPressed(256) || lgBack.clicked) { lgLeave = true; }
+                if (lgClear.clicked) { Console.logClear(); lgOff = 0; lgDirty = true; }
+                let lgRows: int = (wH - 150) / 24;
+                if (lgRows > 40) { lgRows = 40; }
+                if (lgRows < 5) { lgRows = 5; }
+                let lgTotal: int = Console.logCount();
+                let lgMaxOff: int = lgTotal - lgRows;
+                if (lgMaxOff < 0) { lgMaxOff = 0; }
+                let lgWy: float = win.wheelY();
+                if (lgOlder.clicked || lgWy > 0.0) { lgOff = lgOff + lgRows / 2; lgDirty = true; }
+                if (lgNewer.clicked || lgWy < 0.0) { lgOff = lgOff - lgRows / 2; lgDirty = true; }
+                if (lgOff > lgMaxOff) { lgOff = lgMaxOff; }
+                if (lgOff < 0) { lgOff = 0; }
+                if (Console.logSerial() != lgSerial) { lgDirty = true; }
+                if (lgDirty && !lgLeave) {
+                    lgSerial = Console.logSerial();
+                    let lgEnd: int = lgTotal - lgOff;
+                    let lgFirst: int = lgEnd - lgRows;
+                    if (lgFirst < 0) { lgFirst = 0; }
+                    for (let lr: int = 0; lr < 40; lr = lr + 1) {
+                        let ln: UI.Node* = lgRowL[lr];
+                        let li: int = lgFirst + lr;
+                        if (lr < lgRows && li < lgEnd) {
+                            ln.setText(Console.logLine(li));
+                            ln.removeAttr("hidden");
+                        } else {
+                            ln.setAttr("hidden", "hidden");
+                        }
+                    }
+                    lgDirty = false;
+                }
+                if (lgLeave) {
+                    lgScr.setAttr("hidden", "hidden");
+                    libScr.removeAttr("hidden");
+                    lTools.removeAttr("hidden");
+                    gSpc.setAttr("hidden", "hidden");
+                    screen = 0;
+                    rebind = true;
+                    lastSel = -1;
+                    viewDirty = true;
                 }
             } else if (screen == 4) {
                 // ================= SAVE STATES =================

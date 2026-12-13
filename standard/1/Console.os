@@ -64,6 +64,76 @@ module Sink = import "standard/1/c/sink.os";
 
 extern "C" fn snprintf(buf: char*, size: u64, fmt: char*, ...) => int;
 
+// ---- output switch and capture ----
+// A normal app prints nothing. setLogging(false) silences every print / println / info / warn / error (and, on Android,
+// the runtime's own logcat lines). setCapture(true) also keeps the last 256 lines in memory (160 bytes each) so a program can
+// show them in its own debug screen: logCount, logLine, logSerial, logClear. Capture is off by default and costs nothing then.
+let logOn: bool = true;
+let logKeep: bool = false;
+let logBuf: u8[40960];          // 256 lines x 160 bytes, a ring
+let logCur: u8[160];            // the line being built (print can send half a line)
+let logCurLen: int = 0;
+let logHead: int = 0;           // ring slot the next finished line goes to
+let logTotal: int = 0;          // lines finished since the last logClear (counts past 256)
+
+function setLogging(on: bool) => void { logOn = on; Sink.sinkEnable(on); }
+function isLogging() => bool { return logOn; }
+function setCapture(on: bool) => void { logKeep = on; }
+
+/// Lines currently kept (at most 256).
+function logCount() => int {
+    if (logTotal > 256) return 256;
+    return logTotal;
+}
+
+/// Goes up by one for every finished line: a cheap way to ask "did the log change?".
+function logSerial() => int { return logTotal; }
+
+/// Kept line `i`, 0 = the oldest kept line, logCount() - 1 = the newest.
+function logLine(i: int) => char* {
+    let first: int = 0;
+    if (logTotal > 256) first = logTotal - 256;
+    let slot: int = (first + i) % 256;
+    return (&logBuf[slot * 160]) as char*;
+}
+
+function logClear() => void {
+    logTotal = 0;
+    logHead = 0;
+    logCurLen = 0;
+}
+
+function logCapture(s: char*) => void {
+    let i: int = 0;
+    let c: int = s[i] as int;
+    while (c != 0) {
+        if (c == 10) {
+            let off: int = logHead * 160;
+            let k: int = 0;
+            while (k < logCurLen) {
+                logBuf[off + k] = logCur[k];
+                k = k + 1;
+            }
+            logBuf[off + k] = 0 as u8;
+            logHead = (logHead + 1) % 256;
+            logTotal = logTotal + 1;
+            logCurLen = 0;
+        } else if (c != 13 && c != 27 && logCurLen < 159) {
+            logCur[logCurLen] = c as u8;
+            logCurLen = logCurLen + 1;
+        }
+        i = i + 1;
+        c = s[i] as int;
+    }
+}
+
+function emit(level: int, s: char*) => void {
+    if (logOn) {
+        if (logKeep) { logCapture(s); }
+        Sink.sinkWrite(level, s);
+    }
+}
+
 // Bounds of `int` (i32), used by `readInt`.
 const MAX_INT: i64 = 2147483647;
 const MIN_INT: i64 = -2147483647 - 1;
@@ -90,17 +160,17 @@ function err() => void* { return C.stderr(); }
 // ---- char* ----
 
 /// Writes `s` to stdout without a trailing newline.
-function print(s: char*) => void { Sink.sinkWrite(0, s); }
+function print(s: char*) => void { emit(0, s); }
 
 /// Writes `s` to stdout, followed by a newline.
 ///
 /// ```
 /// Console.println("hello");   // hello
 /// ```
-function println(s: char*) => void { Sink.sinkWrite(0, s); Sink.sinkWrite(0, "\n"); }
+function println(s: char*) => void { emit(0, s); emit(0, "\n"); }
 
 /// Prints an empty line.
-function println() => void { Sink.sinkWrite(0, "\n"); }
+function println() => void { emit(0, "\n"); }
 
 /// Prints an integer followed by a newline.
 function println(v: i64) => void {
@@ -225,25 +295,25 @@ function log(v: f32) => void { println(v as f64); }
 /// Writes `s` as an informational line, starting with an `[info]` tag.
 /// The tag is colored cyan when color is on (see `setColor`).
 function info(s: char*) => void {
-    if (wantColor()) Sink.sinkWrite(1, "\x1b[36m[info]\x1b[0m "); else Sink.sinkWrite(1, "[info] ");
-    Sink.sinkWrite(1, s);
-    Sink.sinkWrite(1, "\n");
+    if (wantColor()) emit(1, "\x1b[36m[info]\x1b[0m "); else emit(1, "[info] ");
+    emit(1, s);
+    emit(1, "\n");
 }
 
 /// Writes `s` to **stderr**, starting with a `[warn]` tag (yellow when color is on).
 /// stdout is flushed first, so output from `println` and `warn` appears in the right order.
 function warn(s: char*) => void {
-    if (wantColor()) Sink.sinkWrite(2, "\x1b[33m[warn]\x1b[0m "); else Sink.sinkWrite(2, "[warn] ");
-    Sink.sinkWrite(2, s);
-    Sink.sinkWrite(2, "\n");
+    if (wantColor()) emit(2, "\x1b[33m[warn]\x1b[0m "); else emit(2, "[warn] ");
+    emit(2, s);
+    emit(2, "\n");
 }
 
 /// Writes `s` to **stderr**, starting with an `[error]` tag (red when color is on).
 /// stdout is flushed first, so output from `println` and `error` appears in the right order.
 function error(s: char*) => void {
-    if (wantColor()) Sink.sinkWrite(3, "\x1b[31m[error]\x1b[0m "); else Sink.sinkWrite(3, "[error] ");
-    Sink.sinkWrite(3, s);
-    Sink.sinkWrite(3, "\n");
+    if (wantColor()) emit(3, "\x1b[31m[error]\x1b[0m "); else emit(3, "[error] ");
+    emit(3, s);
+    emit(3, "\n");
 }
 
 // ---- String* ----
@@ -465,4 +535,4 @@ function pause() => void {
 
 /// Clears the terminal and moves the cursor to the top-left corner.
 /// Uses ANSI escape codes, so Windows 10 or later needs virtual terminal mode enabled.
-function clear() => void { Sink.sinkWrite(0, "\x1b[2J\x1b[H"); }
+function clear() => void { emit(0, "\x1b[2J\x1b[H"); }

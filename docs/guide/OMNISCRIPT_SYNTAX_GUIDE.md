@@ -74,6 +74,10 @@ os pkg <command> | os i github:user/repo[@tag]   // package manager, see §19 (`
 - Parse errors stop everything ("nothing was compiled or executed"). Misspelled options get a "Did you mean" hint.
 - `os --help` also lists `--target-os <os>`, `--target-arch <arch>` and `--target-triple <triple>` [test: seen in `--help`]. Use `--target`; whether `--target-os` behaves identically is P3.
 - JIT needs host OS = target OS; AOT can cross-compile but may fail on platform-specific symbols (e.g. `CreateThread` on Linux) [old-doc].
+- **Android** [code: `--help` text and `src/Driver/Engine`; the install-and-start output is [test]]. `os --target android --run file.os` builds an arm64 shared library, packs a signed debug APK at `<folder of file.os>/build/android/<name>.apk`, installs it with adb and starts it. Options go before the file: `--package <id>` (default `com.omniscript.<file name>`), `--app-name <label>`, `--toolchain <NDK root>` (or set `ANDROID_NDK_HOME`). `os --setup android [--status] [--accept-licenses] [--android-sdk <dir>]` finds or installs the SDK and NDK pieces. Only arm64 is verified [author]; 32-bit ABIs are untested.
+  - The APK is a `NativeActivity` with `hasCode="false"` (no Java) and `debuggable="true"`, so `adb shell run-as <package>` works. The manifest requests `MANAGE_EXTERNAL_STORAGE` (plus the legacy read/write storage permissions up to API 32 / 29). That permission is not granted at install time: turn on "All files access" for the app in Android Settings, or for testing run `adb shell appops set <package> MANAGE_EXTERNAL_STORAGE allow`.
+  - There is no stdout. `Console` output goes to logcat under the tag `omniscript` (`adb logcat -s omniscript`); `Console.setLogging(false)` silences it (§10). The window, input and thread code are the Android overlays in `standard/1/platform/android/` (§3). `Dialogs.os` has no Android picker: it returns `""`, so a program needs its own file browser (the Game Boy emulator in `examples/programs/gb/` has one).
+  - A linkage-only `extern "C"` declaration is **not** checked against the host when the target is linux, android or macos [code: `IRGenExternFunctions.cpp`]. The symbol is declared as written and the target's linker either binds it or fails with `undefined symbol: <name>`. Library-qualified externs for NDK libraries still work, e.g. `extern "liblog.so" fn __android_log_write(...)`.
 - The compiler keeps a global file-hash cache that skips recompiling unchanged files by default [author]. `--no-cache` always recompiles, `--clear-cache` deletes cached builds (with or without a source file), `--cache-dir <dir>` sets the folder [code, from `--help`].
 - Other options in `--help` [code, not run]: `--max-errors <n>`, `--error-log <file>`, `-g` / `--debug-info` (§17), `--native` (AOT: tune for this CPU), `--setup <android|linux>`, `--incremental`, `--parallel-jobs <n>`, `--emit-object`, `--emit-bitcode`, `--emit-wasm`. The lint and quick-fix options (`--safety-check`, `--safety-warnings`, `--no-bounds-warnings`, `--fix`, `--diag-json`) are in §18.
 - **Accepted but currently without effect** [code: no consumer found in `src/`]: `--gc`, `--heap-size`, `--stack-size`, `--enable-lto`, `--enable-pgo`, `--enable-inlining`, `--enable-tail-calls`, `--enable-ubsan`, `--enable-msan`, `--enable-tsan`, `--enable-parallel-gc`, `--enable-concurrent-gc`. `--safety <level>` is only recorded as a constant in the generated IR. Memory is manual (see `defer`, `arena`), so do not rely on `--gc`. Options with a backend consumer: `--enable-asan` (AOT), `--enable-stack-protection`, `--enable-cfi`, `--enable-vectorization` (-O2 and up), `--fast-math`, `-O`, `--parallel-jobs`.
@@ -93,6 +97,8 @@ function main() => int { return 0; }               // optional; runs automatical
 - Comments `//` and nestable `/* /* */ */`. `///` is a doc comment shown by the `--doc*` tools (leading `///` lines at file top describe the module). Bare `{ }` is a scope block (§5).
 - Relative `import` and `include` paths: see Imports below.
 - Module aliases for clashing names: `HC` = Http (client), `HS` = HttpServer (both define `Response`).
+- **Platform overlays** [code: `stdSearchDirs` in `ModuleResolver.cpp`; the files themselves are in the repository]. For a standard-library import the resolver looks in `standard/<edition>/platform/<folder>/` for each folder of the active target first, then in `standard/<edition>/`. So `standard/1/platform/android/c/fs.os` replaces `standard/1/c/fs.os` when you build for Android. An overlay replaces the whole file, it is not merged: it must define every name the original does, with the same signatures, or importers fail to compile. Pattern used for ports: keep the shared module (`IO.os`) free of platform symbols and put each platform-specific C call behind a small `c/<name>.os` that each platform provides (`c/seek64.os` has `_fseeki64` on Windows and `fseeko` wrappers on Android). Which folders a target uses is set by the engine (`setStdPlatforms`); the Android one is `android`.
+  - File names are case-sensitive on Linux and Android hosts and case-insensitive on Windows. The standard library currently imports `standard/1/Fs.os` while the file is `fs.os`, and `Vulkan.os` while the file is `vulkan.os` [code]; this only works on a case-insensitive host. Match the real name in new code.
 
 **Imports**
 ```
@@ -378,6 +384,10 @@ Console.flush()  Console.clear()  Console.pause()  Console.out() / err() => void
 let name = Console.input("Name: ");      // prompt + one line, returns a Str.String [test]; print with name.cstr() or &name
 Console.readLine() => Str.String         Console.readLine(&s) / Console.input(prompt, &s) => bool     // false = end of input
 Console.readInt(p) / readInt(p, lo, hi) / readLong(p) / readDouble(p) / readChar(p) / readYesNo(p)   // [author] re-ask until valid; 0/false at end of input
+Console.setLogging(false)                // [code] silence print/println/info/warn/error; default on. On Android it also silences the runtime's own logcat lines
+Console.isLogging()                      // [code]
+Console.setCapture(true)                 // [code] keep the last 256 lines (160 bytes each) in memory for an in-app log screen; off by default, no cost when off
+Console.logCount() / logLine(i) / logSerial() / logClear()   // [code] kept lines, i = 0 is the oldest; logSerial() rises by one per finished line
 ```
 No printf-style formatting: use `println(v, n)`, a backtick template or `Str.String`.
 
@@ -411,6 +421,7 @@ extern "dependencies/glad/gl/bin/glad_gl.dll", "dependencies/glad/gl/bin/libglad
 // after glfwMakeContextCurrent(window): gladLoadGL(GetProcAddress) must succeed before glad_glClear is usable
 ```
 - **Types must match the C signature exactly** (hand-written form only). A wrong declaration crashes at run time, not compile time.
+- **Android (bionic) notes** [code]: C functions that exist only in the Windows runtime (`_fseeki64`, `_ftelli64`, `__acrt_iob_func`, `_getcwd`, `_putenv_s`) have no Android symbol and fail at link time with `undefined symbol`. Wrap them in a platform overlay (§3). On arm64 `long` and `off_t` are 64 bits, so declare them `i64`; `struct stat` offsets used by `platform/android/c/fs.os` (`st_mode` at 16, `st_size` at 48, `st_mtime` at 88) and the `dirent` layout (`d_type` at 18, `d_name` at 19) are arm64 values. Streams are not globals: use `fdopen(fd, mode)`.
 
 **AOT linking** [old-doc; check against current engine]
 - Linker flags come from the library paths (`libcurl.a` gives `-lcurl`, or `libcurl.lib` for MSVC). Defaults: `-lm -ldl -lpthread` on non-Windows; `user32 gdi32 shell32 kernel32 ntdll` `.lib` on Windows.

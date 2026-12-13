@@ -16,6 +16,9 @@ function sinkWrite(level: int, s: char*) => void {
     }
 }
 
+/// Console.setLogging(): the desktop sink has nothing extra to switch (Console already stops sending text).
+function sinkEnable(on: bool) => void { }
+
 function sinkFlush() => void { C.fflush(C.stdout()); }
 
 /// One byte from stdin, or -1 at end of file.

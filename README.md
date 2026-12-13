@@ -36,6 +36,8 @@ To build the engine from source instead, follow [`docs/compiler/buildinstruction
 
 Check it works with `os --version`.
 
+**Android (arm64).** `os --target android --run file.os` builds a debug APK, installs it with adb and starts it; `os --setup android` finds or installs the SDK and NDK pieces. The standard library has Android overlays for windows, input, threads, files, audio and OpenGL ES, and `examples/programs/gb/emu.os` (the Game Boy emulator) starts on a phone and shows its game library; playing games on a phone is still being tested. Only arm64 has been tried, on a single device. Details: [syntax guide, section 2](docs/guide/OMNISCRIPT_SYNTAX_GUIDE.md).
+
 **Linux and macOS.** Not usable yet. The engine builds on Linux with LLVM 23, but the standard library's console module is Windows-only today, so even hello world fails. See [Known issues](#known-issues).
 
 ## Quick tour
@@ -112,7 +114,7 @@ Honest list, so nothing surprises you:
 - **Ownership gaps:** copying a struct that holds a `List` shares the list (double free), overwriting an owning field leaks the old value, and `List<T>` does not destroy or deep-copy its elements.
 - **Not built yet:** traits, interface inheritance and generics, smart pointer library types, untyped lambda parameters.
 - **Packages:** no solver across packages, no registry beyond GitHub tags, `devDependencies` are read but not resolved.
-- **Platforms:** JIT needs host OS = target OS. Windows is the only platform verified to work today. On Linux the console module fails, so hello world does not run yet; macOS support has not been verified.
+- **Platforms:** JIT needs host OS = target OS. Windows is the only desktop platform verified to work today; Android (arm64, one phone) works for the programs above. On Linux the console module fails, so hello world does not run yet; macOS support has not been verified.
 
 Full lists: `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`, `OMNISCRIPT_GAPS_AND_FIXES.md` and section 16 of the syntax guide.
 
