@@ -167,6 +167,11 @@ function handleInput(e: void*) => int {
 // ---------------------------------------------------------------------------------------------
 // program thread side (called from c/glfw.os)
 // ---------------------------------------------------------------------------------------------
+// The window is drawn at (screen size / RENDER_SCALE) and Android stretches it to the screen, so every widget, font
+// and image is that many times bigger. 1 = native pixels. Touch positions are divided to match (see snapshot).
+let RENDER_SCALE: int = 2;
+function renderScale() => int { return RENDER_SCALE; }
+
 function generation() => int { lock(); let g: int = gen; unlock(); return g; }
 
 function ack(g: int) => void { lock(); if (g > ackedGen) ackedGen = g; unlock(); }
@@ -186,7 +191,7 @@ function waitForWindow(ms: int) => bool {
 function snapshot() => void {
     lock();
     snapWin = curWin; snapGen = gen;
-    snapX = touchX; snapY = touchY; snapCount = touchCount;
+    snapX = touchX / (RENDER_SCALE as float); snapY = touchY / (RENDER_SCALE as float); snapCount = touchCount;
     snapDown = touchDown;
     if (touchLatch != 0) snapDown = 1;
     touchLatch = 0;

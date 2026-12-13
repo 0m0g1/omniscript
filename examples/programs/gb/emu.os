@@ -560,6 +560,7 @@ function main(argc: int, argv: char**) => int {
     if (mute) { muteB.setText("Unmute"); }
     if (padOn) { padB.setText("Pad: on"); }
 
+    let wasHidden: bool = false;              // Android: the app is in the background
     while (app.frame()) {
         if (win.isOpen) {
             ui.frame();
@@ -1514,7 +1515,17 @@ function main(argc: int, argv: char**) => int {
                 }
             }
 
-            if (screen == 1 && kind != 0) { ctx.run.store(1); } else { ctx.run.store(0); }
+            // Android takes the window away (size 0 x 0) when you leave the app: stop emulating, so it is silent there,
+            // and write the battery save in case the system closes the app while it is in the background.
+            let plat1: int = Sys.platform()[0];
+            let hidden: bool = plat1 == 97 && (wW <= 0 || winH <= 0);       // 'a' = "android"
+            if (screen == 1 && kind != 0 && !hidden) { ctx.run.store(1); } else { ctx.run.store(0); }
+            if (hidden && !wasHidden && kind != 0) {
+                ctx.em.lock();
+                flushSave(&gb, &adv, kind, savePath.cstr(), true);
+                ctx.em.unlock();
+            }
+            wasHidden = hidden;
 
             if (toastT > 0.0) {
                 toastT = toastT - dt;
