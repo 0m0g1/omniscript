@@ -142,12 +142,19 @@ function deriveName(slot: int) => void {
     LNAME[no + m] = 0 as u8;
 }
 
+// True when the two paths have the same characters (== on two char* only compares addresses).
+function samePath(a: char*, b: char*) => bool {
+    let i: int = 0;
+    while (a[i] != 0 as char && a[i] == b[i]) { i = i + 1; }
+    return a[i] == b[i];
+}
+
 // Adds a ROM path to the library (or finds it). Returns its slot, -1 when the library is full.
 function libAdd(path: char*) => int {
     let found: int = -1;
     for (let i: int = 0; i < LCOUNT; i = i + 1) {
         let cur: char* = pathAt(i);
-        if (found < 0 && cur == path) { found = i; }
+        if (found < 0 && samePath(cur, path)) { found = i; }
     }
     if (found < 0 && LCOUNT < 400) {
         let off: int = LCOUNT * 260;

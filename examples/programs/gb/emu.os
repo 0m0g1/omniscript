@@ -76,22 +76,6 @@ include "examples/programs/gb/emu/ui_helpers.os";
 include "examples/programs/gb/emu/audio_debug.os";
 include "examples/programs/gb/emu/emu_thread.os";
 
-function logScan(path: char*) => void {
-    let m: Str.String;
-    m.set("scan ");
-    m.append(path);
-    if (Fs.isDirectory(path)) { m.append(": dir ok"); } else { m.append(": NOT a directory"); }
-    let es: L.List<Fs.Entry>;
-    if (Fs.scan(path, &es)) {
-        m.append(", entries=");
-        m.appendInt(es.len as int);
-        Fs.freeEntries(&es);
-    } else {
-        m.append(", Fs.scan failed");
-    }
-    Console.println(m.cstr());
-}
-
 function argIs(a: char*, b: char*) => bool {
     let i: int = 0;
     while (a[i] != 0 as char && a[i] == b[i]) { i = i + 1; }
@@ -115,24 +99,6 @@ function main(argc: int, argv: char**) => int {
     initDataDir(argc, argv);
     migrateLegacy();
     profilesLoad();
-    // Android has no file dialog (Dialogs.os returns ""): scan <app files>/roms at startup instead. App.os already chdirs
-    // to the app's files folder, so "roms" is relative to it. Put ROMs there with adb.
-    let plat0: int = Sys.platform()[0];
-    if (plat0 == 97) {                          // 'a' = "android"
-        logScan("roms");
-        logScan("/sdcard/Android/data/com.omniscript.emu/files/roms");
-        logScan("/storage/emulated/0/Android/data/com.omniscript.emu/files/roms");
-        SKIPPED = 0;
-        // app-private <files>/roms (adb run-as) and the app-specific external folder, which plain `adb push` can write
-        let found: int = scanFolder("roms", 0);
-        found = found + scanFolder("/sdcard/Android/data/com.omniscript.emu/files/roms", 0);
-        if (found > 0) { libSave(); }
-                let lm: Str.String;
-        lm.set("library after scan: ");
-        lm.appendInt(LCOUNT);
-        lm.append(" games");
-        Console.println(lm.cstr());
-    }
     let startScreen: int = 0;
     startScreen = 2;
     let startPath: char* = ROM_PATH;
@@ -277,12 +243,12 @@ function main(argc: int, argv: char**) => int {
     prC.width = 440.0;
     let prR: UI.Node* = prRow.box();
     prR.grow = 1.0;
-    prC.width = 580.0;
+    prC.width = 520.0;
     let prTitle: UI.Node* = prC.label("Who is playing?");
-    prTitle.setStyle("display: block; width: 580px; text-align: center; font-size: 32px; font-weight: bold; padding: 40px 0px 6px 0px;");
+    prTitle.setStyle("display: block; width: 520px; text-align: center; font-size: 32px; font-weight: bold; padding: 40px 0px 6px 0px;");
     prTitle.setAttr("class", "tx");
     let prSub: UI.Node* = prC.label("Pick a profile to open its games, settings and saves.");
-    prSub.setStyle("display: block; width: 580px; text-align: center; font-size: 15px; padding: 0px 0px 30px 0px;");
+    prSub.setStyle("display: block; width: 520px; text-align: center; font-size: 15px; padding: 0px 0px 30px 0px;");
     prSub.setAttr("class", "dim");
     let profBN: UI.Node*[6];
     let profAvN: UI.Node*[6];
@@ -323,7 +289,7 @@ function main(argc: int, argv: char**) => int {
     addPB.width = 150.0;
     addPB.setAttr("class", "btn primary");
     let prHint: UI.Node* = prC.label("A new profile starts with the same games, empty stats and its own saves. Up to 6 profiles.");
-    prHint.setStyle("display: block; width: 580px; text-align: center; font-size: 13px; padding: 14px 0px;");
+    prHint.setStyle("display: block; width: 520px; text-align: center; font-size: 13px; padding: 14px 0px;");
     prHint.setAttr("class", "dim");
 
     // ---------- controls screen (key bindings of the active profile) ----------

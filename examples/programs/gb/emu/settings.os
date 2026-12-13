@@ -9,7 +9,7 @@ let PS1_BIOS: char* = "examples/programs/gb/ps1/bios.bin";
 let PAD_H: int = 190;         // height of the on-screen pad panel
 // Space above the title bar for the Android status bar / camera cutout (the app draws edge to edge). Set by applyTheme() on
 // Android from ANDROID_TOP_PAD; 0 elsewhere. Tune ANDROID_TOP_PAD if the bar still overlaps (or leaves a gap) on your phone.
-let ANDROID_TOP_PAD: int = 88;
+let ANDROID_TOP_PAD: int = 52;
 let TOP_PAD: int = 0;
 let TB_H: int = 36;           // height of the custom title bar (TitleBar.os); pen.* coordinates are window-absolute, so add it to y
 let ROW_H: int = 106;          // height of one library row

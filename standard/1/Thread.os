@@ -23,9 +23,10 @@ struct Thread {
 function sleepMs(ms: u32) => void { CT.Sleep(ms); }
 function currentId() => u32 { return CT.GetCurrentThreadId(); }
 
-// CRITICAL_SECTION is 40 bytes on x64
+// CRITICAL_SECTION is 40 bytes on x64. Declared as u64s so it is 8-byte aligned: a [40]u8 has alignment 1, and ARM64
+// faults (SIGBUS) on a misaligned mutex when the struct holding it puts it at an odd offset.
 struct Mutex {
-    cs: [40]u8;
+    cs: [5]u64;
     init() => void { CT.InitializeCriticalSection(&this.cs as void*); }
     lock() => void { CT.EnterCriticalSection(&this.cs as void*); }
     tryLock() => bool { return CT.TryEnterCriticalSection(&this.cs as void*) != 0; }
@@ -34,7 +35,7 @@ struct Mutex {
 }
 
 struct Cond {
-    cv: [8]u8;   // CONDITION_VARIABLE is pointer-sized
+    cv: [1]u64;  // CONDITION_VARIABLE is pointer-sized (u64 keeps it aligned)
     init() => void { CT.InitializeConditionVariable(&this.cv as void*); }
     wait(m: Mutex*) => void { CT.SleepConditionVariableCS(&this.cv as void*, &m.cs as void*, 0xFFFFFFFF); }
     waitMs(m: Mutex*, ms: u32) => bool { return CT.SleepConditionVariableCS(&this.cv as void*, &m.cs as void*, ms) != 0; }

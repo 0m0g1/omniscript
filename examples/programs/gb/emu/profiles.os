@@ -184,4 +184,17 @@ function openProfile(p: int) => void {
         }
         libSave();
     }
+    // Android has no file dialog, so pick up ROMs from <app files>/roms here. This has to run after the profile's
+    // library is loaded: loading replaces the whole list, and LIB_FILE is only set from this point on.
+    let plat0: int = Sys.platform()[0];
+    if (plat0 == 97) {                          // 'a' = "android"
+        SKIPPED = 0;
+        let found: int = scanFolder("roms", 0);
+        if (found > 0) { libSave(); }
+        let lm: Str.String;
+        lm.set("library after scan: ");
+        lm.appendInt(LCOUNT);
+        lm.append(" games");
+        Console.println(lm.cstr());
+    }
 }
