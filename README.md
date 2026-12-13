@@ -9,9 +9,9 @@ One language, one toolchain, from a script to bare metal.
 - **Bare metal:** freestanding UEFI apps, inline `asm`, `interrupt`/`naked` functions, `packed`, `align`, `volatile`.
 - **Packages:** `os i github:user/repo` adds a library. GitHub tags are the registry.
 
-The syntax is close to TypeScript with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
+The syntax is close to C++ and JavaScript, with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
 
-> **Status: 0.1.0 preview.** The syntax is frozen (new features and fixes only, no breaking changes), but the compiler is in beta. Windows is the primary tested platform. See [Known issues](#known-issues) before depending on it.
+> **Status: 0.0.1 preview.** The syntax is frozen (new features and fixes only, no breaking changes), but the compiler is in beta. Windows is the primary tested platform. See [Known issues](#known-issues) before depending on it.
 
 ## Hello world
 
@@ -30,8 +30,13 @@ os hello.os
 
 ## Install
 
-TODO: download link or build steps, and how to put `os` on your PATH.
+**Windows (x64).** Build the installer with `tools/installer/build-installer.ps1` (needs Inno Setup 6). Its "Add OmniScript to PATH" option makes the `os` command available in any terminal. A prebuilt download is planned with the v0.0.1 release.
+
+To build the engine from source instead, follow [`docs/compiler/buildinstructions.md`](docs/compiler/buildinstructions.md). LLVM is not in the repository (`dependencies/llvm` is git-ignored), so you have to supply it. The engine is built as `Osengine.exe`; the docs call it `os`. Put `tools/installer/os.cmd` next to it and add that folder to your PATH.
+
 Check it works with `os --version`.
+
+**Linux and macOS.** Not usable yet. The engine builds on Linux with LLVM 23, but the standard library's console module is Windows-only today, so even hello world fails. See [Known issues](#known-issues).
 
 ## Quick tour
 
@@ -63,7 +68,7 @@ module Json = import "json";
 
 ## Documentation
 
-All guides live in [`docs/`](docs/) (TODO: confirm paths).
+All guides live in [`docs/`](docs/).
 
 | If you want to... | Read |
 |---|---|
@@ -71,8 +76,9 @@ All guides live in [`docs/`](docs/) (TODO: confirm paths).
 | Use or publish packages | [`PACKAGES.md`](docs/guide/PACKAGES.md) |
 | Draw, build GUIs or terminal UIs | [`OMNISCRIPT_UI_CANVAS_GUIDE.md`](docs/guide/OMNISCRIPT_UI_CANVAS_GUIDE.md) |
 | Use interfaces and `can as` | [`OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md`](docs/guide/OMNISCRIPT_INTERFACES_AND_CAN_AS_GUIDE.md) |
+| Build the engine from source | [`buildinstructions.md`](docs/compiler/buildinstructions.md) |
 | See known bugs and limits | [`OMNISCRIPT_BUGS_AND_LIMITATIONS.md`](docs/OMNISCRIPT_BUGS_AND_LIMITATIONS.md) |
-| See what is unverified | [`OMNISCRIPT_OPEN_PROBES.md`](docs/OMNISCRIPT_OPEN_PROBES.md) |
+| See what is left to fix | [`OMNISCRIPT_GAPS_AND_FIXES.md`](docs/internal/OMNISCRIPT_GAPS_AND_FIXES.md) |
 | See what changed | [`CHANGELOG.md`](CHANGELOG.md) |
 
 Looking up the standard library: you don't need to memorise it. Ask the engine:
@@ -98,25 +104,30 @@ Runnable examples are in [`examples/`](examples/), including a Game Boy core and
 
 Honest list, so nothing surprises you:
 
-- **`safe` blocks are partial.** Only some static checks exist. Do not treat `safe` code as memory-safe.
+- **`safe` blocks are partial.** Only some static checks exist. Do not treat `safe` code as memory-safe. There are no runtime bounds, null or overflow checks; `--safety-check` is a compile-time lint that finds some of these mistakes.
 - **`try`/`catch` is experimental.**
-- **Narrowing warns but wraps:** out-of-range literals and implicit narrowing produce a warning and still wrap.
+- **Narrowing warns but wraps:** out-of-range literals and implicit narrowing produce a warning and still wrap (they are errors inside `safe`, at the sites it covers).
 - **`.value` on an empty `T?` returns 0 silently.**
-- **Not built yet:** traits, interface inheritance and generics, smart pointer library types, untyped lambda parameters, runtime bounds/null/overflow checks.
+- **Text templates:** a backtick template used inline lives in one of 8 rotating 512-byte buffers, so it can be cut off or overwritten; print it at once or store it with `let`. A stored one is never freed.
+- **Ownership gaps:** copying a struct that holds a `List` shares the list (double free), overwriting an owning field leaks the old value, and `List<T>` does not destroy or deep-copy its elements.
+- **Not built yet:** traits, interface inheritance and generics, smart pointer library types, untyped lambda parameters.
 - **Packages:** no solver across packages, no registry beyond GitHub tags, `devDependencies` are read but not resolved.
-- **Platforms:** JIT needs host OS = target OS. Windows is the primary tested platform; Linux and macOS are less tested (TODO: update once verified).
+- **Platforms:** JIT needs host OS = target OS. Windows is the only platform verified to work today. On Linux the console module fails, so hello world does not run yet; macOS support has not been verified.
 
-Full lists: `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` and section 16 of the syntax guide.
+Full lists: `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`, `OMNISCRIPT_GAPS_AND_FIXES.md` and section 16 of the syntax guide.
 
 ## Performance
 
-TODO: add the benchmark setup (machine, OS, compiler versions, flags) next to any figure, and link `benchmarks/` so people can reproduce it. Without the setup, don't quote numbers.
+The benchmark suite is in [`benchmarks/`](benchmarks/) (fib, sieve, nbody, spectral, fannkuch, trees). `benchmarks/run_bench.ps1` runs OmniScript (JIT and AOT) against a C reference built with gcc or clang at `-O3 -march=native`, and against whichever of Python, JavaScript, Go, Rust, C# and Java are installed.
+
+Results depend on the machine, OS and compiler versions, so no figures are quoted here. Run it on yours. Any published figure will list its setup next to it.
 
 ## Contributing
 
-Bug reports are welcome. When reporting a compiler bug, please include a minimal repro, the exact command you ran, and the full engine output. TODO: add the issue tracker link.
+Bug reports and suggestions are welcome: [open an issue](https://github.com/0m0g1/omniscript/issues/new/choose) (there are templates for bugs, feedback and suggestions). When reporting a compiler bug, please include a minimal repro, the exact command you ran, and the full engine output.
 
 ## License
 
-OmniScript is free and open source: you may use, modify, copy and redistribute it, with attribution appreciated but not required.
-TODO: add a `LICENSE` file (MIT-0 or Unlicense match this) and a `THIRD_PARTY.md` listing the bundled dependencies and their licenses.
+OmniScript is released under MIT-0 (MIT No Attribution): you may use, modify, copy and redistribute it, with attribution appreciated but not required. See [`LICENSE`](LICENSE).
+
+The repository and its releases also bundle or link third-party components that keep their own licenses. They are listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).

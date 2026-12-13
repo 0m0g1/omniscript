@@ -1,7 +1,9 @@
 <!-- OMNISCRIPT_SYNTAX_GUIDE.md -->
 # OmniScript syntax guide (v0, compact; syntax frozen, compiler in beta)
 
-Status (2026-12-09): compiler patches 1-23 verified; interfaces and `can as` (v1) verified on the 77 `conv` probes (JIT and AOT); everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected before the class work (§7); the author reported it OK on 2026-12-09 after the interface work (count not recorded).
+Status (2026-12-13; audited against the source on this date, engine not rebuilt or run): compiler patches 1-23 verified; interfaces and `can as` (v1) verified on the 77 `conv` probes (JIT and AOT); everything here needs an engine rebuilt with the latest patches. The `safe` feature is partly built (§18). History is in `CHANGELOG.md`; bugs with repros are in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md` (BUG-/LIM- ids). Regression suite `run_regressions.ps1` last recorded 47 of 47 probes behaving as expected before the class work (§7); the author reported it OK on 2026-12-09 after the interface work (count not recorded).
+
+Version: 0.0.1 (README, `Engine::VERSION` and the installer scripts agree as of 2026-12-13). Missing files [code]: `OMNISCRIPT_OPEN_PROBES.md` and `run_regressions.ps1` are cited in this guide but are not in the repository, so `P<n>` ids cannot currently be looked up.
 
 Packages: the package manager (`os pkg`, §19) is described from the author's `PACKAGES.md` and tagged `[author]`; none of it has a probe result yet (P26).
 
@@ -16,10 +18,10 @@ One language, one toolchain, from a script to bare metal:
 - **Native**: `os file.os --make -o out.exe` builds AOT through LLVM (`-O 0..3`). Targets: windows, linux, macos, android, ios, wasm, uefi.
 - **C interop**: import a C or C++ header and call the library directly (libclang-based, §11). The standard library is built this way over sqlite, libcurl, Vulkan, OpenGL, GLFW, OpenAL, OpenSSL, ffmpeg and others.
 - **Bare metal**: freestanding UEFI apps, inline `asm`, `interrupt`/`naked` functions, `packed`, `align`, `volatile` (§14).
-- **Single language**: tools, tests, build steps and helper tools/tools\scripts are plain `.os` files run by the JIT. No `.py`, `.ps1` or Makefile layer.
+- **Single language**: tools, tests, build steps and helper scripts are plain `.os` files run by the JIT. No `.py`, `.ps1` or Makefile layer.
 - **Packages** [author]: `os pkg` adds, locks and publishes libraries straight from GitHub tags; no separate package tool (§19).
 - **Speed** [author; Nov 2026 run, i7-1165G7, Windows 10]: geomean slowdown vs C is 1.20x (AOT) and 1.21x (JIT); Rust is 1.21x in the same run. Treat OmniScript as comparable to Rust on this suite, not faster. Beats Rust on nbody and spectral; sieve and fannkuch are faster than C. `trees` is slower than the GC languages (malloc/free, expected). An earlier run also listed Go 1.28x, Java 1.16x, .NET 1.18x, Node 1.85x; its setup was not recorded (P1). Weak case: `fib` (call-heavy recursion) at about 2.2-2.45x C. Harness: `benchmarks/`, run `run_bench.ps1` (§12). Do not quote these figures without the setup.
-- Syntax is close to TypeScript with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
+- Syntax is close to C++ and JavaScript, with C-like semantics: explicit types, pointers, manual memory with `defer`, `arena` and destructors.
 
 Not production-stable: narrowing wraps with a warning (§4), classes are being finished (§7), and several gaps below are open. Windows is the primary tested platform.
 
@@ -57,7 +59,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 
 ## 2. Running the engine
 
-Engine: `.\bin\Release-windows-x86_64\Osengine.exe` (below: `os`). Run from the project root; paths are relative to the launch folder (a leading `/` means the drive root).
+Engine: `.\bin\Release-windows-x86_64\Osengine.exe` (below: `os`; the Windows installer puts an `os.cmd` wrapper on PATH). Run from the project root. A path given on the command line is relative to the launch folder (a leading `/` means the drive root); how `import` and `include` paths inside source resolve is in §3.
 ```
 os file.os                      // run (JIT is the default)       os - < file.os   // source from stdin
 os file.os --watch              // restart on change (also imports); use for servers. --watch-interval <ms>, --watch-no-clear
@@ -72,7 +74,9 @@ os pkg <command> | os i github:user/repo[@tag]   // package manager, see §19 (`
 - Parse errors stop everything ("nothing was compiled or executed"). Misspelled options get a "Did you mean" hint.
 - `os --help` also lists `--target-os <os>`, `--target-arch <arch>` and `--target-triple <triple>` [test: seen in `--help`]. Use `--target`; whether `--target-os` behaves identically is P3.
 - JIT needs host OS = target OS; AOT can cross-compile but may fail on platform-specific symbols (e.g. `CreateThread` on Linux) [old-doc].
-- The compiler keeps a global file-hash cache that skips recompiling unchanged files by default; the cache can be cleared [author].
+- The compiler keeps a global file-hash cache that skips recompiling unchanged files by default [author]. `--no-cache` always recompiles, `--clear-cache` deletes cached builds (with or without a source file), `--cache-dir <dir>` sets the folder [code, from `--help`].
+- Other options in `--help` [code, not run]: `--max-errors <n>`, `--error-log <file>`, `-g` / `--debug-info` (§17), `--native` (AOT: tune for this CPU), `--setup <android|linux>`, `--incremental`, `--parallel-jobs <n>`, `--emit-object`, `--emit-bitcode`, `--emit-wasm`. The lint and quick-fix options (`--safety-check`, `--safety-warnings`, `--no-bounds-warnings`, `--fix`, `--diag-json`) are in §18.
+- **Accepted but currently without effect** [code: no consumer found in `src/`]: `--gc`, `--heap-size`, `--stack-size`, `--enable-lto`, `--enable-pgo`, `--enable-inlining`, `--enable-tail-calls`, `--enable-ubsan`, `--enable-msan`, `--enable-tsan`, `--enable-parallel-gc`, `--enable-concurrent-gc`. `--safety <level>` is only recorded as a constant in the generated IR. Memory is manual (see `defer`, `arena`), so do not rely on `--gc`. Options with a backend consumer: `--enable-asan` (AOT), `--enable-stack-protection`, `--enable-cfi`, `--enable-vectorization` (-O2 and up), `--fast-math`, `-O`, `--parallel-jobs`.
 
 ## 3. Layout, imports, modules
 
@@ -87,14 +91,14 @@ function main() => int { return 0; }               // optional; runs automatical
 - **No hoisting**: declare types, then functions, then calling code. A plain forward call is `Callable 'b' not found`; a bodiless prototype `function b() => int;` before the call makes it work [test].
 - Block `module Name { ... }` must be last in the file; the alias form `module X = import "..."` has no such limit. `include` is allowed in any block, including struct/class bodies.
 - Comments `//` and nestable `/* /* */ */`. `///` is a doc comment shown by the `--doc*` tools (leading `///` lines at file top describe the module). Bare `{ }` is a scope block (§5).
-- Relative paths resolve from the launch dir, not the `.os` file.
+- Relative `import` and `include` paths: see Imports below.
 - Module aliases for clashing names: `HC` = Http (client), `HS` = HttpServer (both define `Response`).
 
 **Imports**
 ```
 import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x.os";   // * flattens
 ```
-- Paths in `import` and `include` resolve from the launch dir, not from the importing `.os` file; from a subfolder use project-root paths (nested-import behaviour: P4). Package imports are the exception: a bare name or `"owner/repo"` resolves through `omni.json` (§19).
+- **Path resolution** [code: `ModuleResolver.cpp`, `ModuleAndImportStatements.cpp`; not run. BUG-014 probes X01-X05 for both forms matched]. `import "x.os"` tries, in order: the path as given (relative to the launch folder; skipped for files inside a package), then the importing file's folder, then each parent folder of it (stopping at the package root inside a package). A path with no extension also tries `.os`. First hit wins, so a file in the launch folder shadows one next to the importer. `include "x.os"` tries the path as given, then the importing file's folder; it does not walk up. `standard/...` and `std/...` resolve under the toolchain root. Package imports are the exception: a bare name or `"owner/repo"` resolves through `omni.json` (§19).
 - Use string paths. Dotted `import std.console;` means the literal path "std.console". A bare `import json` is the package form [author] (§19); how it is told apart from a literal path is P26. `import "*.h"` alone silently becomes `include`; add `as` or a list to force an import.
 - Inside `module {}` bodies use `module X = import "..."` (plain `import` there: P5). Members may take `public`/`private`.
 - Package imports [author, P26]: `module Json = import "json";` (preferred), `import json`, or `module A = import "alice/chemistry";` when two packages share a name (§19).
@@ -118,7 +122,7 @@ import "x.os" as X;   import { foo, bar as baz } from "x.os";   import * from "x
 - Implicit conversions: int to wider int, int to float, float to wider float, `char` as small int, `T[N]` to `T*`, `T` to `T?`. Narrowing is also accepted, with a warning (callout above).
 - Literals: `0xFF`, `"a\nb"`, `r"raw"`, `'&'`. Bare int is `int`, bare float is `double`. An int literal starts as `i8` and is retyped by context (`let x: i8 = 200` is -56; use `int`), while `let y = 200;` infers `int`. **Two untyped literals in one expression**: if either is outside the `int` range the expression is `i64` [test: `3217031168 + 512` prints 3217031680]. Safest form for a large constant: `const K: i64 = 3217031168;` then `K + 512` [test, no warning]; `let b: i64 = ...` and `let c: u32 = ...` also compile without warning [test].
 - Interpolation: backticks only, `` `n = ${n}` `` (`${n + 1}`, `${"str"}` work; `\${` prints a literal `${`). `"{n}"` does not interpolate. `"a" + "b"` concatenates literals and `==` compares contents [test]. Join text with `+` or a template: `"Hello " + name`, `name + "!"`, `a + b`, `"[" + a + "] " + b` and `` `Hello ${name}` `` all work with `Str.String` values [test]; a `+` with a text literal on either side becomes one template. Join numbers with a template (`` `n = ${n}` ``). `+` on two `char*` values is pointer arithmetic [test]: use a template. A text literal plus a number (`"n = " + 5`, `5 + "n"`) is a compile error, because `"text" + 5` would move the pointer 5 bytes into the literal and read past its end; write `` `n = ${5}` `` instead. A `char*` variable plus a number is still pointer arithmetic.
-  - **[bug] footgun**: a backtick template writes into one of 8 rotating 512-byte buffers, so copy the result (into a `Str.String`) if you keep it past several more templates; an older result is silently overwritten.
+  - **[bug] footgun (partly fixed)**: a template used inline (as a call argument or inside a larger expression) still writes into one of 8 rotating 512-byte buffers, so print it at once or copy it into a `Str.String`; an older result is silently overwritten and long text is cut off. A template stored directly in a variable (`let s = `...`;`) or returned (`return `...`;`) is instead built in a heap block of exactly the right size [code: `createStringTemplate`, not run]: no cut-off and no overwrite, but it is never freed (call `free` on it if it matters), and it is still a `char*`, not a `Str.String`.
   - A backtick string works inferred and as `char*` [test: `let t: char* = `n = ${n}`;` prints `n = 7`]. `let x: string = "Bo"` fails [test]; use `char*`.
 - Casts `x as T`, `sizeof(T)`. No heterogeneous arrays.
 - Globals: zero-initialised; initialisers widen (`let G: i64 = BASE + 4;`), may call functions, run in file order. Arrays are zero-initialised and out-of-bounds access is unguarded (no bounds check): a constant index past the end compiles without a warning (an error inside `safe`, §18), and a variable or negative index silently reads stack contents [test, S03a-c]; a write past the end of a global array also compiles and runs silently [test, S03d]. `Str.String` indexing IS checked: an out-of-range index returns 0 [test, S03f]. `List<T>` indexing: P-pending. Locals are zero-initialised too [test, S02a].
@@ -167,7 +171,7 @@ Control flow: `if/else while for(let i: int = 0; i < n; i = i + 1) do{}while swi
   - A throw may come from any depth of calls. With no matching clause the error goes to the next enclosing `try`, in the same function or in a caller.
   - A throw inside a catch block goes to the next `try` out. `defer` actions and destructors of the scopes it leaves run, in order (LIFO), on the way out. A thrown local is moved into the error, so its destructor does not run.
   - `try` and `throw` are contextual keywords: `throw = 1` and `throw[i]` stay ordinary names, and `try` is a keyword only before `{`.
-  - **Limits** [test]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is caught as `int`. A string literal matches `catch (e: char*)`; `catch (e: string)` does NOT match a thrown string literal (it falls to the catch-all): write `char*`. `catch (e)` with no type is a parse error; use `catch { }`. Probe coverage: 9 cases pass (string, struct and int payloads, clause order, catch-all, propagation through an unmatched inner `try`, a throw inside a catch, `defer` order on unwind). `try` inside threads and a throw across an `extern` callback: P18.
+  - **Limits** [test]: the thrown value must fit in 64 bytes (larger is a compile error). Throw a typed variable or a string literal; `throw 42;` is caught as `int`. A string literal matches `catch (e: char*)`; `catch (e: string)` does NOT match a thrown string literal (it falls to the catch-all): write `char*`. A newer probe, `tests/probes/closures/try01_catch_string_type.os`, expects `catch (e: string)` to take a thrown string literal, a `char*` and a `string` variable; it has not been run here, so treat this sentence as possibly outdated until it is. `catch (e)` with no type is a parse error; use `catch { }`. Probe coverage: 9 cases pass (string, struct and int payloads, clause order, catch-all, propagation through an unmatched inner `try`, a throw inside a catch, `defer` order on unwind). `try` inside threads and a throw across an `extern` callback: P18.
   - **Uncaught throw**: a user `main` that lets a throw escape prints `error: uncaught exception (a throw had no matching catch)` to stderr, and the process exit code is 1 [test, S01b]. `main`'s return value is the exit code (`return 7;` gives exit code 7) [test, S01a]. A script with no `main` exits 0 [test, S01c]. All three observed under the JIT; AOT is not probed yet.
   - The error state (`__omni_err_flag`, `_type`, `_buf`, `_chain`) is `thread_local` in native AOT builds (`--make`), so threads can use `try` independently there [code, untested]. Under the JIT, `--target uefi` and wasm it is one plain global and `try` is not thread-safe. A throw must be caught inside the thread entry function: one that escapes it is not reported. Every call to a non-intrinsic function checks the error flag afterwards (small cost).
   - Test script: `tests/misc/try_test.os` (15 cases; expected output is in its comments).
@@ -218,7 +222,7 @@ intrinsic fn rsqrt(x: f32) => f32 { }
       return addK;
   }
   ```
-  A plain capturing function still cannot be returned (`Cannot return a closure that captures variables ... by reference`). Captured variables are copied bit for bit, so a captured struct with a destructor is not destroyed twice but is not destroyed by the closure either. A `move(a)` closure cannot yet be stored in a struct field or a global (those errors remain); declare the arena so it outlives every use. Only the statement form `move(a) function name(...)` exists; `let c = move(a) function(...)` is not parsed yet. Probes: `tests/probes/closures/move01..03`.
+  A plain capturing function still cannot be returned (`Cannot return a closure that captures variables ... by reference`). Captured variables are copied bit for bit, so a captured struct with a destructor is not destroyed twice but is not destroyed by the closure either. A `move(a)` closure cannot yet be stored in a struct field or a global (those errors remain); declare the arena so it outlives every use. Both the statement form `move(a) function name(...)` and the expression form `let c: closure(int) => int = move(a) function(x: int) => int { ... };` parse (also with an inferred `let`, or returned through a local) [code: `Parser::factor`; probe `move08_expression_form` expects 15, 25, 7; not run]. `move` is a keyword only in the shape `move ( <identifier> ) function (`; elsewhere it is an ordinary name. Probes: `tests/probes/closures/move01..08` (`move04..07`: a throw out of a closure, `try` inside one, a throw through a caller, independent environments).
 - **Compile errors** [test]:
   - Escaping a capturing function: `Closure 'addk' captures variables of '...' and cannot escape it`.
   - A closure type as a struct field: `Field 'f' of 'S' cannot have a closure type` (use a plain `fn` field). A closure-typed class field has no field span yet and falls back to the class.
@@ -414,7 +418,7 @@ extern "dependencies/glad/gl/bin/glad_gl.dll", "dependencies/glad/gl/bin/libglad
 - Non-system dynamic libraries that the program needs are copied beside the output; system libraries (`kernel32`, `user32`, `msvcrt`, `ntdll`, `/lib`, `/usr/lib`, `libc`, `libm`, `libpthread`) are not. A copy is deleted again if static resolution succeeded, or dynamic resolution or resolver creation failed.
 - A symbol table (globals, functions, aliases, with types and argument lists) is written to a file during AOT, which helps verify FFI declarations. Executable permissions are set on non-Windows.
 
-**Bundled dependencies** (`dependencies/`, listed in `deps.json`): ffmpeg, glad, glfw, libcurl, llvm, lunasvg, miniaudio, omivideo, openal-soft, openssl, quest, sqlite, stb, toolchain, vk, webp. Std wrappers: glfw=`CGlfw`, glad/OpenGL=`COpenGL`, vk=`CVulkan`, libcurl=`CCurl`, sqlite=`CSqlite`, openssl=`CSsl`, openal=`COpenAL`, ffmpeg=`CFfmpeg`. Wrappers for stb, lunasvg, webp and miniaudio: P15.
+**Bundled dependencies** [code, checked against the repository 2026-12-13]: `dependencies/` holds glad, glfw, libcurl, lunasvg, miniaudio, openal-soft, quest, sqlite, stb, webp and zlib. `deps.json` lists only the native shims built per target (stb, miniaudio, glfw). `THIRD_PARTY.md` also names ffmpeg, llvm, omivideo, openssl, toolchain and vk, which are not in the repository: `llvm`, `ffmpeg`, `openssl`, `toolchain` and `vk` are git-ignored (`.gitignore`) and `omivideo` is simply absent. `THIRD_PARTY.md` does not list zlib. Std wrappers: glfw=`CGlfw`, glad/OpenGL=`COpenGL`, vk=`CVulkan`, libcurl=`CCurl`, sqlite=`CSqlite`, openssl=`CSsl`, openal=`COpenAL`, ffmpeg=`CFfmpeg`. Wrappers for stb, lunasvg, webp and miniaudio: P15.
 
 **C++ libraries**: templates and overloaded functions in imported C++ headers work [test]. Exceptions and non-trivial classes: P16; do not promise them until probed. A public list of libraries known to work is still to be written.
 
@@ -433,6 +437,8 @@ extern "dependencies/glad/gl/bin/glad_gl.dll", "dependencies/glad/gl/bin/libglad
 - T6: Crypto Compress Db Uuid DateTime Config
 - T7: Window Input OpenGL Vk(Vulkan.os) Canvas Image Font Audio Video Gui
 - T8: Ffi Reflect Test Bench Debug
+- T0 files are lowercase in `standard/1/c/` [code]: console curl dl ffmpeg file font fs glfw headless image math mem miniaudio net omvideo openal opengl os shaderc sink sqlite ssl stdio stdio_extra string svg thread time tls vulkan webp zlib (each `.os`); the capitalised names above are module aliases.
+- Also in `standard/1/` but not in the tiers above [code]: `Result` (generic struct `Result<T, E>` with `Result.ok<T, E>(v)`, `Result.err<T, E>(e)`, `isOk()`, `isErr()`, `unwrap()`, `unwrapErr()`; `E` cannot be inferred, so instantiate explicitly), `Vec`, `Spatial`, `Color`, `FileIo`, `FilePicker`, `Dialogs`, `Svg`, `TitleBar`, `StdExtra`, `ListF32` / `ListI64` / `ListU32` (the author plans to merge these into `List<T>` [author]), and the `Shaders/`, `Ui/` and `platform/` folders. Use `--doc-search` (§13) for signatures.
 - Benchmarks (cited in §0): harness in `benchmarks/`, run `run_bench.ps1`.
 
 Import pattern: `module X = import "standard/1/<File>.os";` then `X.Type`, `X.fn()`; method-style calls on structs (`db.open(..)`, `srv.get(..)`). Not yet: smart pointer library types. Signatures are NOT listed here; use `--doc-show` (§13).
@@ -533,7 +539,7 @@ let w: u64 = asm { code: "mov $0, cr3"; out r: u64; };
 - In PowerShell test runners, `RemoteException` is just PowerShell wrapping stderr, not a crash.
 - Probes that print need `module Console = import "standard/1/Console.os";`.
 
-**Proven working: Game Boy core** (`examples/programs/gb/gb.os`, `test_gb.os` passes: loadRom, LD/LDH/ADD/CALL/RET, serial capture, frame loop reaching VBlank). It relies on: global fixed storage `let ROM: u8[2097152];` and `let HEXD: char* = "...";`; one struct with ~70 scalar fields and ~70 methods calling each other as `this.m(..)`; `let gb: Mod.GameBoy;` default-constructing from another file; `switch (int)` with hex cases; ternaries in bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` fields; `char*` `==`. Whether `import "gb.os"` resolves from the launch dir or from the importing file: P4; if it fails use the project-root path.
+**Proven working: Game Boy core** (`examples/programs/gb/gb.os`, `test_gb.os` passes: loadRom, LD/LDH/ADD/CALL/RET, serial capture, frame loop reaching VBlank). It relies on: global fixed storage `let ROM: u8[2097152];` and `let HEXD: char* = "...";`; one struct with ~70 scalar fields and ~70 methods calling each other as `this.m(..)`; `let gb: Mod.GameBoy;` default-constructing from another file; `switch (int)` with hex cases; ternaries in bit expressions; `x as u8`; `!(a && b)`; `~`; `i64` fields; `char*` `==`. `import "gb.os"` resolves from the launch folder first, then from the importing file's folder (§3).
 
 **Showcase** [author-reported, not reproduced here]: a grep clone; a browser that renders the godotengine.org homepage and runs some JS and extensive CSS through the CSS-based UI library; emulators (GB, GBC, GBA, PS1, N64); a UEFI "OS" with mouse, GUI, terminal, text editor, file explorer and window management (kernel work in progress). Only the Game Boy core above is reproduced and documented; the other projects should get entries like it (P22 covers recording how each avoids unbuilt features).
 
@@ -547,9 +553,11 @@ Bugs (details in `OMNISCRIPT_BUGS_AND_LIMITATIONS.md`):
 - Open safety-related defects (no BUG ids yet; tracked in `OMNISCRIPT_SAFETY_CONTEXT.txt`): `let o: int? = null;` types `o` as `Int32` [test, S04c]; `.value` on an empty `T?` returns 0 silently [test, S04g]; no escape check for pointers to locals (§4, S10); constant UB folds silently outside `safe` (§4, S08).
 - Interface diagnostics (no BUG ids yet): literal `%s` in the "Type mismatch" help text; follow-on errors after the first error (§7).
 - AOT exit codes (`main`'s return value, an uncaught throw) are not probed yet; under the JIT both reach the exit code (§5).
+- Linux [author, release handoff 2026-12-13]: `standard/1/c/console.os` calls the Windows `__acrt_iob_func`, so Console (and anything that imports `Core`) fails on Linux today; `standard/1/platform/linux/console.os` exists but is not picked up. Time, OS, Net, dialogs, Canvas and most native-library wrappers are Windows-only until Linux bindings are added under `platform/linux/`.
+- Owning values [author, release handoff 2026-12-13]: `let other = bag;` for a struct that holds a `List` shares the inner list (double free; generated copy constructors are not built); overwriting an owning field or element leaks the old value; `List<T>` does not destroy or deep-copy owning elements; a global initialised from another list is not copied.
 
 **In progress [author]** (these are being worked on; use the workaround meanwhile, and do not report them as new bugs):
-- Templates: `` `...` `` and every `"text" + x` work, but the result lives in one of 8 rotating 512-byte buffers (longer text is cut off, and a stored result is overwritten after a few more templates). Workaround: print it at once, or copy it into a `Str.String`. Planned: a stored template becomes an owned `String`.
+- Templates: `` `...` `` and every `"text" + x` work. A template stored with `let` or returned is now a heap block of exact size (no cut-off, no overwrite, never freed; §4). One used inline still lives in one of 8 rotating 512-byte buffers (longer text is cut off, and the result is overwritten after a few more templates). Workaround: print it at once, store it with `let`, or copy it into a `Str.String`. Planned: a stored template becomes an owned `String`.
 - Error messages: the first error is correct. Follow-on errors (`Argument count mismatch`, `Failed to generate code for argument`; 107 from three bad lines once) and the spelling `* Char` / `Int64` (source spelling is `char*` / `i64`) are known; the help text ``value.to_* Char()`` names a method that does not exist. Read the first error only. Planned: no follow-on errors for an argument that already failed; source spelling.
 - Text joining: `a + b`, `s + "x"`, `"x" + s` and `"a" + x + "b"` work. Not yet: `a + b + c` of three Strings with no literal (a method or operator cannot be called on a temporary, `Cannot take a reference to expression: Call`), a `char*` variable `+` a `String`, `"x" + 1.5` and `"ok: " + true` (these, and `"n = " + 5`, are now a compile error with a hint). Workaround: a template (`` `${a}${b}${c}` ``).
 
@@ -574,7 +582,7 @@ One extension (plain JavaScript, `package.json` v0.6.0), language id `omniscript
 - Include fragments: a file that only works inside an entry file (e.g. `uefi.os` in `main.os`) is linted by compiling the single sibling `.os` that `include`s it. Override with `// @entry <path>` in the fragment; pass flags with `// @lint-args --target uefi` in the entry file (first 40 lines).
 - Code lenses above `function main(`: Run, Run with --debug, Check (`--dry`), Debug; above `efi_main`: Build UEFI and boot / Build only. Setting `omniscript.codeLens`.
 - Known limits: member lookup on an unknown receiver type can over-match on rename; references do not see files that merely include the current file. The local checks are token based: pointer and array checks look at names declared in the same file only.
-- **Provisional `safe` support** [proposal, partly superseded: written before the engine implemented part of `safe` on 2026-12-08. §18 is authoritative; where it differs from these editor rules, §18 wins]: the server recognises `safe;`, `safe { }` and `safe function`, and inside them reports `asm`/`volatile`/`packed`/`interrupt`/`naked`, raw `malloc`/`free`, pointer casts, pointer arithmetic on declared pointers and a non-exhaustive enum `match` as errors, and upgrades narrowing warnings from the engine to errors. Division by constant 0 and a constant index outside a fixed array are warnings everywhere. Expect this to change when the design is decided.
+- **`safe` in the editor** [author]: the language server also recognises `safe;`, `safe { }` and `safe function` and applies its own approximate checks. Where they differ from the engine, §18 is authoritative.
 
 **Formatter** [author: built and in daily use for a long time, no breakage reported]
 ```
@@ -625,7 +633,12 @@ Valid constant and variable indexes in `safe` produce no error [test, s13]. `CMe
 - Narrowing is NOT yet an error in call arguments, `return`, array elements, ternaries and struct-field initialisers; those still warn and wrap.
 - `match`: bare patterns (`Red =>`) are skipped silently, range patterns do not count as covering, `switch` is not checked.
 
-**Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds, null dereference (including a call through a null `I*`), divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
+**Not checked in `safe` yet** (each is undefined or silently wrong, see §4 and §16): pointer-to-local escapes, constant `/ 0`, `% 0`, `INT_MIN / -1` and over-wide shifts, `.value` on an empty `T?`, variable-index array bounds (only the `--safety-check` lint below looks at these), null dereference (including a call through a null `I*`), divide/shift traps, integer overflow, `double` to int range, `packed`, a backtick result stored in a `char*`, an unsigned `n - 1` range bound, `List<T>` and `Str.String` bad indexes, arena-pointer escapes.
+
+**Static lint: `--safety-check`** [code: `--help`, `IndexAccessStatement.cpp`, `SafeRanges.h`; not run, no probe ids yet]. A separate compile-time pass, independent of the `safe` rules above:
+- `--safety-check` warns about likely mistakes: null checks, `match` cases and array bounds. `--safety-warnings` runs the same check, but findings inside `safe` are errors (meant for use with `--diag-json`). `--no-bounds-warnings` skips the "might be out of bounds" warnings. `--fix` is a dry run that applies the available quick fixes to your files. `--diag-json` prints each diagnostic as one JSON object per line, for tools.
+- Bounds: for a fixed-size array `T[N]` it reports a constant index outside `0..N-1` (`Index 5 is out of bounds for an array of 4 elements`) and an index that might be outside. It tracks ranges through a guard such as `if (i >= n) { return; }`, the true branch of `i < n ? a[i] : 0`, counted loops, and parameter ranges settled from the callers. Only fixed-size arrays are covered; pointers, `List<T>` and `Str.String` are not.
+- Quick fixes it can generate: an `if` guard around a write or statement, a `cond ? a[i] : 0` guard on a numeric read, and an index-wrap fix. What the null and `match` checks cover is not documented here yet.
 
 **Planned, not decided or built** (details in the context file): abort protocol for failed checks (flush stdout, message, nonzero exit); runtime bounds/null/divide/shift checks; a library `Slice<T>` with checked indexing; audit mode `--safe-audit` that treats all code as `safe`, logs would-be errors and would-be runtime-check sites as warnings, and changes no code generation.
 
@@ -669,10 +682,10 @@ os pkg publish 0.1.0                         // tags v0.1.0 and pushes to GitHub
 | `add <alias> --path <folder>` | use a local folder |
 | `add <alias> github:user/repo[@tag]` | use a GitHub tag |
 | `add <alias> --url <https .tar.gz>` | use any archive |
-| `remove <alias>` | drop a dependency |
+| `remove <alias>` (alias `rm`) | drop a dependency |
 | `update [alias] [tag or range]` | no alias = every ranged one; a range such as `"^2"` = new range |
 | `install [--locked]` | fetch and lock; `--locked` only checks the lock |
-| `tree` | show dependencies |
+| `tree` (alias `list`) | show dependencies |
 | `publish [version]` | bump, tag, push |
 
 **Not supported yet**: see §16 (Not yet built, packages).

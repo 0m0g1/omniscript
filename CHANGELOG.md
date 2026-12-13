@@ -2,6 +2,11 @@
 
 Newest first. Extracted unchanged from the v0 syntax guide; probe ids (T01, C25b, ...) refer to `tests/probes`.
 
+**Changed 2026-12-13** (documentation, tooling and repository fixes; no compiler behaviour changed)
+- Version is now 0.0.1 everywhere (`Engine::VERSION`, the installer scripts, README). It was 1.0.0 in the engine and 0.1.0 in the README and installer.
+- Fixed: `tools/installer/build-installer.ps1` passed ISCC a path that does not exist (the installer script path with an extra `tools` folder in front). A bad search-and-replace had put that extra `tools` folder in front of the words "scripts", "installer" and "resources" in 27 files (docs, comments, strings in `examples/graphics/osbrowser`); `tools/scripts/fix-mangled-paths.py` repairs them.
+- Docs: the syntax guide now matches the source on import path resolution (launch folder, then the importing file's folder and its parents), stored templates (heap block, not the rotating buffers), the `move(a) function(...)` expression form, the bundled dependencies, and the `--safety-check` lint; the bug list statuses were reconciled; the README was brought up to date.
+
 **Changed 2026-12-11**
 - `opt ?? fallback` now compiles for `T?` (it lowers to `.valueOr`); it used to fail with "The object having members should be named" and a cascade of follow-up errors. A non-optional left side is a type error. [test 2026-12-11]
 - Fixed: `MemberAccess` no longer reports "The object having members should be named" (with no file span) for an object that is an expression, such as the chained `"[" + a + "] [" + b + "]"`.

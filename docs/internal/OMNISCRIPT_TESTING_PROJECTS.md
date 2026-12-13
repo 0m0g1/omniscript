@@ -225,7 +225,7 @@ Each program is something a beginner writes in the first week. Write it, run it,
 | B6 | One call with a wrong argument type, count the errors printed | 1 or 2 [known: 107 errors from three lines on 2026-12-10] | Follow-on errors bury the real one. Fix idea: do not report `Argument count mismatch` for an argument that already failed |
 | B7 | Any type error; read the text | Types spelled as written in source (`char*`, `i64`) and no invented methods [known: `* Char`, `Int64`, ``value.to_* Char()``] | Messages must match what the beginner typed |
 | B8 | `Console.readInt` in a loop, run with empty piped input (an empty `.txt` file as stdin) | Program ends [risk: `readInt` returns 0 forever if the loop waits for non-zero] | Hangs look like crashes |
-| B9 | `import "utils.os";` from a file in a subfolder | Resolves next to the importing file [known: resolves from the launch folder, §3] | Beginners reorganise folders and imports break |
+| B9 | `import "utils.os";` from a file in a subfolder | Resolves next to the importing file [code: tries the launch folder first, then the importing file's folder and its parents, §3] | Beginners reorganise folders and imports break |
 | B10 | `let x: string = "hi";` | Helpful message [known: fails; `string` is scaffolding, §4] | `string` is the first type beginners try |
 | B11 | `let b: i8 = 200;` then print `b` | A warning with a caret [known: wraps to -56 with a warning] | Fine if the warning is clear; check the wording |
 | B12 | `Console.println(someStruct)` and `Console.println(someEnum)` | A readable error or output | Beginners print everything they declare |

@@ -1,13 +1,13 @@
-; tools/tools\installer/omniscript.iss  -  Inno Setup 6 script for OmniScript (Windows x64)
+; tools/installer/omniscript.iss  -  Inno Setup 6 script for OmniScript (Windows x64)
 ;
-; Build:  .\build-installer.ps1 -Version 0.1.0      (from the repo root)
-;   or:   ISCC.exe /DAppVersion=0.1.0 tools/tools\installer\omniscript.iss
+; Build:  .\build-installer.ps1 -Version 0.0.1      (from the repo root)
+;   or:   ISCC.exe /DAppVersion=0.0.1 tools/installer/omniscript.iss
 ;
 ; Input:  bin\Release-windows-x86_64   (the folder `make config=release` produces)
 ; Output: dist\OmniScript-<version>-windows-x64-setup.exe
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.0.1"
 #endif
 #define BuildDir "..\..\bin\Release-windows-x86_64"
 

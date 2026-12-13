@@ -16,7 +16,7 @@ namespace Omniscript {
 
 class Engine final {
 public:
-    static constexpr std::string_view VERSION = "1.0.0";
+    static constexpr std::string_view VERSION = "0.0.1";
     static constexpr size_t MAX_ARGS = 1024;
     static constexpr size_t DEFAULT_THREAD_COUNT = 0;
 

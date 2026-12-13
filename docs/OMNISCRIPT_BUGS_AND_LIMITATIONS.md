@@ -1,7 +1,7 @@
 # OmniScript: bugs and limitations to fix
 
-Engine 1.0.0 · last updated 2026-12-04 (after patches 1–10) · evidence: probe rounds 1–4 (`T`/`C`, `S N L I G U P M E O V`, `Q W K X Z`; round 4 re-ran round 3 after fixes)
-Companion to `OMNISCRIPT_SYNTAX_GUIDE.md`. Claude keeps this file current as probes run; the guide only carries workarounds.
+Engine 0.0.1 · statuses reconciled with the source and the syntax guide on 2026-12-13 (probe evidence below is from 2026-12-04 unless dated) · evidence: probe rounds 1–4 (`T`/`C`, `S N L I G U P M E O V`, `Q W K X Z`; round 4 re-ran round 3 after fixes)
+Companion to `OMNISCRIPT_SYNTAX_GUIDE.md`. The prioritised to-do list (bugs, gaps, release blockers) is `docs/internal/OMNISCRIPT_GAPS_AND_FIXES.md`. Claude keeps this file current as probes run; the guide only carries workarounds.
 
 **How to read it**
 - `BUG-n` = the compiler does the wrong thing. `LIM-n` = a missing feature (usually fails loudly). `DIAG-n` = a poor error message. `DSG` = by design, not a defect.
@@ -17,22 +17,22 @@ Companion to `OMNISCRIPT_SYNTAX_GUIDE.md`. Claude keeps this file current as pro
 | BUG-001 | Implicit widening of unsigned locals/params sign-extends | critical | fixed 2026-12-04 (verify Z03/T-series) |
 | BUG-002 | Narrow-integer arithmetic has no promotion (wraps at 8/16 bits) | critical | fixed 2026-12-04 (C-style promotion approved) |
 | BUG-003 | Literal operand truncated to the narrow variable's width | critical | fixed 2026-12-04 (patch 11; L01 L03 L07 T38 MATCH) |
-| BUG-004 | Out-of-range literals wrap silently | medium | needs decision |
-| BUG-005 | Implicit narrowing of variables is silent | medium | needs decision |
+| BUG-004 | Out-of-range literals wrap silently | medium | needs decision (today: a warning, an error inside `safe`; still wraps) |
+| BUG-005 | Implicit narrowing of variables is silent | medium | needs decision (today: a warning, an error inside `safe` at covered sites) |
 | BUG-006 | `let c: char = -3;` is an internal compiler error | high | fixed 2026-12-04 (N10 MATCH, patch 16)
 | BUG-007 | int literal assigned to `char` becomes a UTF-8 lead byte | medium | needs decision |
 | BUG-008 | Constrained generics cannot infer type arguments | medium | fixed 2026-12-04 (C08 G02 G04 G05 MATCH, patch 14)
 | BUG-009 | `packed` is ignored for generic struct instances | medium | fixed 2026-12-04 (C20 P04 P05 MATCH, patch 17)
-| BUG-010 | A class does not inherit its base's members | medium | open (low priority) |
-| BUG-011 | A class ignores field default initializers | medium | partly fixed: struct ctor defaults K02 MATCH, class literal K18/Y06 MATCH; `let x: T;` of a class or of a ctor struct still 0 (K04 K07 I01 K14 K15 Y07)
+| BUG-010 | A class does not inherit its base's members | medium | fixed 2026-12-08 (probes P25; guide §7) |
+| BUG-011 | A class ignores field default initializers | medium | fixed (patch 23; guide §7)
 | BUG-012 | Return-type-only overloads are accepted; last declared wins | medium | open |
 | BUG-013 | Module-qualified function used as a value fails | medium | fixed 2026-12-04 (C23 C23b M04 MATCH, patch 21)
 | BUG-014 | `include` and `import` resolve the same relative path differently | low | closed: X01–X05 all MATCH, original failure was the probe's cwd |
 | BUG-015 | Class with constructor / `new C()` crashed the compiler | high | fixed 2026-12-04 (K03, K05, K09 MATCH) |
 | DIAG-001 | Several error messages are wrong or unhelpful | low | open |
-| LIM-001 | Closures cannot escape their creator (no heap environment yet) | medium | partly done: by-reference capture works (see guide §6) |
+| LIM-001 | Closures cannot escape their creator (no heap environment yet) | medium | partly done: by-reference capture works (see guide §6) `move(a)` closures (statement and expression form, guide §6) can be returned. |
 | LIM-002 | `try/catch`: error state is not thread-safe under the JIT; 64-byte payload limit | medium | partly done: implemented; thread-local on native AOT builds |
-| LIM-003 | No `for-in`, ranges or `match` | low | planned |
+| LIM-003 | No `for-in`, ranges or `match` | low | done (guide §5) |
 | LIM-004 | Smart pointers parse only | low | planned |
 | LIM-005 | User-defined variadics rejected | low | open |
 | LIM-006 | Enum values must be integer literals | low | open |
@@ -68,7 +68,7 @@ Also `u8` 200 + literal 100 → 44, `u16` 40000 + 30000 → 4464, `u8` 20 * 20 �
 **Done when** S12 S13 S15 S17 S18 T22 W09–W14 W16–W18 report MATCH and T21 stays 4.
 
 ## BUG-003: a literal operand is truncated to the narrow variable's width
-**Severity** critical · **Status** open. Arithmetic is fixed (L02 MATCH). Comparisons still wrap (L01 L03 L07 T38): the frontend retypes the literal to the narrow operand's type before codegen (comment in IRGeneratorCodegen.cpp ~l.1099). Need the binary-expression typing file.
+**Severity** critical · **Status** fixed 2026-12-04 (patch 11; L01 L03 L07 T38 MATCH). Before the fix, arithmetic was fixed (L02 MATCH) and comparisons still wrapped (L01 L03 L07 T38): the frontend retypes the literal to the narrow operand's type before codegen (comment in IRGeneratorCodegen.cpp ~l.1099). Need the binary-expression typing file.
 ```
 let x: i8 = 100;
 if (x < 200) { }       // false: 200 becomes -56
@@ -95,7 +95,7 @@ Correct against an `int`/`i64` variable (L04–L06) and for literals above `int`
 **Suggestion** warn, with `as` as the explicit form. Same compatibility concern as BUG-004.
 
 ## BUG-006: `let c: char = -3;` is an internal compiler error
-**Severity** high · **Status** open
+**Severity** high · **Status** fixed 2026-12-04 (N10 MATCH, patch 16)
 Output: `internal error: Internal compiler error: Invalid UTF-32 codepoint: exceeds maximum value 0x10FFFF`. Whatever BUG-007 decides, a user mistake must not reach an internal error.
 **Evidence** N10. **Done when** N10 gives a normal diagnostic or the chosen value.
 
@@ -106,7 +106,7 @@ Output: `internal error: Internal compiler error: Invalid UTF-32 codepoint: exce
 **Decision needed** should a numeric literal into `char` be a byte (like the variable path) or a code point?
 
 ## BUG-008: constrained generics cannot infer type arguments
-**Severity** medium · **Status** open
+**Severity** medium · **Status** fixed 2026-12-04 (C08 G02 G04 G05 MATCH, patch 14)
 ```
 function add<T extends i32 | i64 | f32>(a: T, b: T) => T { return a + b; }
 add(5, 6);        // semantic error: Callable 'add' not found
@@ -118,19 +118,19 @@ Fails for literals, `int` variables, `i64` variables and single-parameter functi
 **Done when** C08 G02 G04 G05 report MATCH.
 
 ## BUG-009: `packed` is ignored for generic struct instances
-**Severity** medium · **Status** open
+**Severity** medium · **Status** fixed 2026-12-04 (C20 P04 P05 MATCH, patch 17)
 `packed struct Box<T> { a: u8; b: T; }`: `sizeof(Box<u32>)` is 8 (want 5), `Box<u64>` is 16 (want 9), `offsetof(Box<u32>, b)` is 4 (want 1), and `static_assert(sizeof(Box<u32>) == 5, ..)` fails. Non-generic `packed` is correct (P01–P03).
 **Evidence** C20, P04, P05, P06. **Where to look** where a generic struct is instantiated: the packed flag is probably not copied to the instance.
 **Done when** C20 P04 P05 report MATCH and P06 compiles.
 
 ## BUG-010: a class does not inherit its base's members
-**Severity** medium · **Status** open (class inheritance is low priority per the author)
+**Severity** medium · **Status** fixed 2026-12-08 (probes P25; guide §7)
 `class B { public n: int = 7; }`, `class D : B { }`, `d.n` → `type error: Type 'D' has no member 'n'. Members:` (empty list), also with `: public B`.
 **Evidence** C06, I04, I05. Inherited methods and virtual dispatch: K06, K07, K11, K12 (round 3).
 **Done when** I04 I05 K06 report MATCH (K07, K11, K12 as inheritance grows).
 
 ## BUG-011: a class ignores field default initializers
-**Severity** medium · **Status** investigate
+**Severity** medium · **Status** fixed (patch 23; guide §7)
 `class B01 { public n: int = 7; }`, `let b: B01; b.n` → 0, also without `public`. Whether a `struct` applies defaults on `let s: S;` is tested by K01 and K16. The guide says structs keep defaults.
 **Evidence** I01, I02. **Round 3** K01–K05, K14, K16, K17 separate struct from class, default construction from `new`, and a constructor from `= default`.
 
@@ -141,7 +141,7 @@ Two `f()` that differ only in return type compile. The last declared wins and th
 **Done when** C07 reports MATCH (error); O01 and O02 then fail to compile, so I will re-point them.
 
 ## BUG-013: a module-qualified function used as a value fails
-**Severity** medium · **Status** open
+**Severity** medium · **Status** fixed 2026-12-04 (C23 C23b M04 MATCH, patch 21)
 ```
 module M = import "f.os";
 apply(M.twice, 4);                       // type error: Type '<null>' is not a user-defined type.
@@ -171,7 +171,7 @@ let fp: fn(int) => int = M.twice;        // same
 |---|---|---|
 | LIM-001 | Closures cannot escape the function that creates them | Nested functions DO capture enclosing locals now (by reference, environment on the creator's stack; `closure(T) => R` is a `{code, env}` pair). Still errors: returning a capturing closure, storing it in a struct field or global, passing it to a thread. Also open: capturing a method's `this`; a nested function calling a later-declared sibling. First cut written (untested): `move(a) function f(...) { ... }` copies the captured variables into arena `a`, and such a closure may be returned (probes `move01`..`move03`). Still open: struct fields and globals of closure type, the `let c = move(a) function(...)` form, a heap variant without an arena, capturing `this`. Workaround: pass values as parameters or use a plain `fn` plus a `void*` argument. |
 | LIM-002 | `try/catch` gaps | `try`/`catch`/`throw` are implemented (guide §5, `tests/misc/try_test.os`). Open: (1) the error state (`__omni_err_*`) is `thread_local` only in native AOT builds; under the JIT, UEFI and wasm it is a plain global, so `try` is not thread-safe there. (2) A thrown value must fit in 64 bytes. (3) A throw that escapes a thread entry function is not reported (the thread just returns). (4) `catch (e)` without a type is a parse error; `catch (e: string)` does not match a thrown string literal. |
-| LIM-003 | `for (n in list)`, ranges `0..3`, `match` | Not implemented. |
+| LIM-003 | `for (n in list)`, ranges `0..3`, `match` | Built (guide §5). |
 | LIM-004 | `unique_ptr/shared_ptr/weak_ptr` | Parse only. |
 | LIM-005 | User-defined variadics | Rejected; only `extern "C"` variadics work. |
 | LIM-006 | Enum values are integer literals only | `1 << 2` and `A = K` (const) give `Enum values must be compile-time integers` (C02, E05). Negative and hex literals work (E01–E04). Flag enums need literal values. |
@@ -193,6 +193,7 @@ let fp: fn(int) => int = M.twice;        // same
 `T`/`C` (round 1), `S N L I G U P M E O V` (round 2), `Q W K X Z` (round 3). Keep all three folders and re-run them after each compiler change: each probe's `// EXPECT:` line is the intended behaviour, so a fixed bug flips its probes to MATCH and a regression shows up as DIFFERENT. A few round 1 and 2 expectations were my guesses that the compiler disproved (for example T28–T30, expecting an error); I will correct those once BUG-004 and BUG-005 are decided.
 
 ## Changelog
+- 2026-12-13: reconciled index and section statuses (BUG-003/006/008/009/010/011/013 fixed; LIM-003 done; BUG-014 closed) with the source and the syntax guide; engine version set to 0.0.1. The consolidated to-do list is `docs/internal/OMNISCRIPT_GAPS_AND_FIXES.md`.
 - 2026-12-04: created from rounds 1–2 (BUG-001..014, DIAG-001, LIM-001..008). Moved struct inheritance and struct modifiers to "by design" after the author confirmed structs are simple public classes. Round 3 pack written (64 probes).
 
 ## BUG-015: class constructors crashed the compiler
