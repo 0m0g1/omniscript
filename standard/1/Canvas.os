@@ -31,6 +31,7 @@ module VK = import "standard/1/Vulkan.os";
 module VKC = import "standard/1/c/vulkan.os";
 module CMem = import "standard/1/c/mem.os";
 module Console = import "standard/1/Console.os";
+module SoftKb = import "standard/1/SoftKeyboard.os";
 module SVG = import "standard/1/c/svg.os";
 module SPV = import "standard/1/Canvas/SpvData.os";   // embedded canvas2d SPIR-V (Android); empty on desktop
 

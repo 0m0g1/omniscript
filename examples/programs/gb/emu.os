@@ -51,6 +51,9 @@ module Fs = import "standard/1/Fs.os";
 module L = import "standard/1/List.os";
 module Sys = import "standard/1/Sys.os";
 module Path = import "standard/1/Path.os";
+module Zip = import "standard/1/Zip.os";
+module CMem = import "standard/1/c/mem.os";
+module Perm = import "standard/1/Permissions.os";
 module Thr = import "standard/1/Thread.os";
 
 
@@ -62,6 +65,7 @@ include "examples/programs/gb/emu/core_gb.os";      // new
 include "examples/programs/gb/emu/core_gba.os";     // new
 include "examples/programs/gb/emu/core_ps1.os";     // new
 include "examples/programs/gb/emu/core_n64.os"; 
+include "examples/programs/gb/emu/archive.os";
 include "examples/programs/gb/emu/game_load.os";
 include "examples/programs/gb/emu/library_data.os";
 include "examples/programs/gb/emu/keybinds.os";
@@ -344,6 +348,10 @@ function main(argc: int, argv: char**) => int {
     let brAppB: UI.Node* = mkBtn(brQuick, "App folder");
     let brDlB: UI.Node* = mkBtn(brQuick, "Downloads");
     let brRootB: UI.Node* = mkBtn(brQuick, "Phone storage");
+    let brAllowB: UI.Node* = mkBtn(brQuick, "Allow file access");
+    let brHadAccess: bool = false;
+    let brAsked: bool = false;
+    let brAccessTick: int = 0;
     let brPathL: UI.Node* = brScr.label("");
     brPathL.setStyle("padding: 4px 16px;");
     brPathL.setAttr("class", "tx");
@@ -838,11 +846,13 @@ function main(argc: int, argv: char**) => int {
                     brScr.removeAttr("hidden");
                     let bc0: int = BR_PATH[0] as int;
                     if (bc0 == 0) { brSetPath("/sdcard"); }
+                    brHadAccess = Perm.hasStorage();
+                    if (!brHadAccess && !brAsked) { brAsked = true; Perm.requestStorage(); }   // ask once per run
                     brLoad(brPathC());
                     brDirty = true;
                 }
                 if (addB.clicked && !droid) {
-                    let pick: char* = D.openFile("Open ROM", "Games", "*.gb;*.gbc;*.gba;*.exe;*.psexe;*.psx;*.bin");
+                    let pick: char* = D.openFile("Open ROM", "Games", "*.gb;*.gbc;*.gba;*.zip;*.exe;*.psexe;*.psx;*.bin");
                     let pc: int = pick[0];
                     if (pc != 0) {
                         launchSlot = libAdd(pick);
@@ -1138,6 +1148,16 @@ function main(argc: int, argv: char**) => int {
                 // ================= FILE BROWSER (Android) =================
                 let brLeave: bool = false;
                 if (win.keyPressed(256) || brBack.clicked) { brLeave = true; }
+                if (brAllowB.clicked) { Perm.requestStorage(); }
+                // the answer arrives while the system page is open: reload the folder when access changes
+                if (!brHadAccess) {
+                    brAccessTick = brAccessTick + 1;
+                    if (brAccessTick >= 30) {
+                        brAccessTick = 0;
+                        if (Perm.hasStorage()) { brHadAccess = true; brLoad(brPathC()); brDirty = true; }
+                    }
+                }
+                if (brHadAccess) { brAllowB.setAttr("hidden", "hidden"); } else { brAllowB.removeAttr("hidden"); }
                 if (brUpB.clicked) { brGoUp(); brLoad(brPathC()); brDirty = true; }
                 if (brAppB.clicked) { brLoad("/sdcard/Android/data/com.omniscript.emu/files"); brDirty = true; }
                 if (brDlB.clicked) { brLoad("/sdcard/Download"); brDirty = true; }
@@ -1167,6 +1187,8 @@ function main(argc: int, argv: char**) => int {
                     if ((BR_ISDIR[bord] as int) != 0) {
                         brLoad(bfull.cstr());
                         brDirty = true;
+                    } else if (isZipPath(bfull.cstr()) && zipPlat(bfull.cstr()) < 0) {
+                        brMsg.setText("No .gb, .gbc or .gba file in this zip.");
                     } else {
                         launchSlot = libAdd(bfull.cstr());
                         libSave();
@@ -1186,7 +1208,7 @@ function main(argc: int, argv: char**) => int {
                 if (brDirty && !brLeave) {
                     brPathL.setText(brPathC());
                     if (!BR_OK) {
-                        brMsg.setText("Can't open this folder. For /sdcard turn on All files access for this app in Android Settings.");
+                        brMsg.setText("Can't open this folder. Tap Allow file access, turn it on, then come back.");
                     } else if (BR_N == 0 && BR_MODE == 0) {
                         brMsg.setText("No games or folders here.");
                     } else if (BR_N == 0) {

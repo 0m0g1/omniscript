@@ -20,6 +20,7 @@ extern "C" fn AMotionEvent_getY(e: void*, idx: u64) => float;
 extern "C" fn AMotionEvent_getAxisValue(e: void*, axis: int, idx: u64) => float;
 extern "C" fn AKeyEvent_getAction(e: void*) => int;
 extern "C" fn AKeyEvent_getKeyCode(e: void*) => int;
+extern "C" fn AKeyEvent_getMetaState(e: void*) => int;
 
 let lockWord: i64 = 0;
 
@@ -40,6 +41,13 @@ let focusFlag: int = 0;
 let resumedFlag: int = 0;
 let finishing: int = 0;           // the activity is being destroyed for good
 let running: int = 0;             // the program thread is alive
+
+// ---- Java side, for JNI (Permissions.os, SoftKeyboard.os) ----
+let vmPtr: void* = nullptr;       // JavaVM*
+let actObj: void* = nullptr;      // global reference to the NativeActivity object
+function setJava(vm: void*, activity: void*) => void { lock(); vmPtr = vm; actObj = activity; unlock(); }
+function javaVm() => void* { lock(); let v: void* = vmPtr; unlock(); return v; }
+function activityObject() => void* { lock(); let a: void* = actObj; unlock(); return a; }
 
 // ---- UI scale ----
 // The window is drawn at (screen size / RENDER_SCALE) and Android stretches it to the screen, so every widget, font
@@ -150,8 +158,15 @@ function mapKey(c: int) => int {
     else if (c == 75) r = 39;                           // '
     else if (c == 76) r = 47;                           // /
     else if (c == 68) r = 96;                           // `
+    else if (c == 77) r = 50;                           // @  (sent with shift, see impliedShift)
+    else if (c == 18) r = 51;                           // #
+    else if (c == 17) r = 56;                           // *
+    else if (c == 81) r = 61;                           // +
     return r;
 }
+
+// On-screen keyboards have their own key codes for some shifted characters.
+function impliedShift(c: int) => bool { return c == 77 || c == 18 || c == 17 || c == 81; }
 
 // Decodes one AInputEvent. Returns 1 when the event was used (finish it as handled), 0 to let the system have it
 // (Back must stay unhandled so it still closes the activity).
@@ -175,10 +190,13 @@ function handleInput(e: void*) => int {
         handled = 1;
     } else if (t == 1) {                                            // key
         let act: int = AKeyEvent_getAction(e);
-        let g: int = mapKey(AKeyEvent_getKeyCode(e));
+        let code: int = AKeyEvent_getKeyCode(e);
+        let g: int = mapKey(code);
+        // an on-screen keyboard may report shift only as a modifier, without a shift key event
+        let shifted: bool = (AKeyEvent_getMetaState(e) & 1) != 0 || impliedShift(code);
         if (g > 0 && g < 512) {
             lock();
-            if (act == 0) { kDown[g] = 1 as u8; kLatch[g] = 1 as u8; }
+            if (act == 0) { kDown[g] = 1 as u8; kLatch[g] = 1 as u8; if (shifted) kLatch[340] = 1 as u8; }
             else if (act == 1) { kDown[g] = 0 as u8; }
             unlock();
             handled = 1;

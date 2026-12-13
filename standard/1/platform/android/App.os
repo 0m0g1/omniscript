@@ -8,6 +8,7 @@
 //   module App = import "standard/1/App.os";   // in the entry file of an Android app
 
 module H = import "standard/1/Host.os";
+module J = import "standard/1/c/jni.os";
 
 extern "C" fn pthread_create(thread: u64*, attr: void*, start: void*, arg: void*) => int;
 extern "C" fn pthread_detach(thread: u64) => int;
@@ -52,6 +53,7 @@ struct Activity {
 
 function runProgram(arg: void*) => void* {
     __omni_run_program();
+    J.detach(H.javaVm());             // a thread attached for JNI must detach before it ends
     H.programFinished();
     return nullptr;
 }
@@ -103,6 +105,7 @@ export "C" function ANativeActivity_onCreate(activity: Activity*, savedState: vo
     activity.callbacks.onPause = cbPaused as void*;
     activity.callbacks.onDestroy = cbDestroyed as void*;
     H.activityCreated();
+    H.setJava(activity.vm, activity.clazz);
 
     // The process starts in "/" which is read-only: move into the app's private folder so relative paths
     // (Fs, FileIo, save files, profiles) work the same as on desktop.

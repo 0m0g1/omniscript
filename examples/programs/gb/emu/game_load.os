@@ -12,6 +12,28 @@ function loadGame(gb: GB.GameBoy*, adv: GBA.GameBoyAdvance*, path: char*, savePa
             kind = 4;
             loadN64Save(savePath.cstr());
         }
+    } else if (isZipPath(path)) {
+        let zn: u64 = 0;
+        let plat: int = -1;
+        let rom: u8* = zipRom(path, &zn, &plat);
+        if (rom != nullptr) {
+            if (plat == 2) {
+                CMem.memcpy(adv.romPtr() as void*, rom as void*, zn);
+                if (adv.romReady(zn as int)) {
+                    loadGbaSave(adv, savePath.cstr());
+                    kind = 2;
+                }
+            } else if (zn <= (2097152 as u64)) {
+                CMem.memcpy(RBUF as void*, rom as void*, zn);
+                if (gb.loadRom(RBUF, zn as int)) {
+                    let p: u8* = gb.ramPtr();
+                    for (let i: int = 0; i < gb.ramBytes; i = i + 1) { p[i] = 0 as u8; }
+                    loadSave(gb, savePath.cstr());
+                    kind = 1;
+                }
+            }
+            CMem.free(rom as void*);
+        }
     } else if (isGbaPath(path)) {
         let n: int = loadGbaFile(adv, path);
         if (n > 0) {

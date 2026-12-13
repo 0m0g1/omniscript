@@ -681,7 +681,7 @@ std::string packageAndroidApk(const Config& config) {
              "    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n"
              "    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"29\" />\n"
              "    <application android:label=\"" << config.androidAppName << "\" android:hasCode=\"false\"\n"
-             "        android:debuggable=\"true\" android:extractNativeLibs=\"true\">\n"
+             "        android:debuggable=\"true\" android:extractNativeLibs=\"true\" android:requestLegacyExternalStorage=\"true\">\n"
              "        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\" android:screenOrientation=\"fullSensor\"\n"
              "            android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density\">\n"
              "            <meta-data android:name=\"android.app.lib_name\" android:value=\"main\" />\n"

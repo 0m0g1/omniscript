@@ -21,6 +21,7 @@ function hasPsxHeader(path: char*) => bool {
 function scanAccepts(full: char*) => bool {
     let ok: bool = isRomName(full);
     if (ok && isPs1Path(full)) { ok = hasPsxHeader(full); }
+    if (ok && isZipPath(full)) { ok = zipPlat(full) >= 0; }
     return ok;
 }
 

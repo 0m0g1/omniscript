@@ -47,6 +47,7 @@ struct Win {
     rdown: bool = false; rprev: bool = false;
     // keyboard
     keyNow: u8* = nullptr; keyPrev: u8* = nullptr;
+    kbShown: bool = false;                        // on-screen keyboard requested
     typed: char* = nullptr; ntyped: int = 0;     // characters typed this frame (NUL-terminated)
     keyEv: u8* = nullptr;               // per key: 1 on the frame it is pressed and on each auto-repeat while held
     keyNext: double* = nullptr;         // per key: time of the next auto-repeat
@@ -264,7 +265,16 @@ struct Win {
         this.scene.size(w, hh);
     }
 
+    // On-screen keyboard: up while a text box has focus, and again when one is tapped (the user may have closed it).
+    syncKeyboard() => void {
+        let f = this.pen.focusW;
+        let want: bool = f != nullptr && f.kind == WK_TEXTBOX && f.visible && f.enabled;
+        if (want && (!this.kbShown || (this.mouseReleased() && this.pen.widgetHit(f)))) { SoftKb.show(); this.kbShown = true; }
+        else if (!want && this.kbShown) { SoftKb.hide(); this.kbShown = false; }
+    }
+
     endFrame() => void {
+        this.syncKeyboard();
         this.pen.drawWidgets();                 // widgets land on top of everything drawn this frame
         if (this.api == API_VULKAN) { this.pen.flush(); return; }       // flush records, submits and presents
         this.win.makeCurrent();

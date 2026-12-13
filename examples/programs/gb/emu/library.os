@@ -13,44 +13,59 @@ function idCompute(slot: int) => bool {
     let ok: bool = false;
     let o: int = slot * 20;
     LID[o] = 0 as u8;
-    let f: IO.File;
-    if (f.open(pathAt(slot), IO.MODE_READ)) {
-        let sz: i64 = f.size();
-        let want: i64 = 16384 as i64;
-        if (sz < want) { want = sz; }
-        let n: int = 0;
-        if (want > 0) {
-            let got: u64 = f.readBytes(IDBUF as void*, want as u64);
-            n = got as int;
+    let sz: i64 = 0 as i64;
+    let n: int = 0;
+    // A zipped game gets the id of the ROM inside, so its saves match the unzipped file.
+    if (isZipPath(pathAt(slot))) {
+        let zn: u64 = 0;
+        let plat: int = -1;
+        let rom: u8* = zipRom(pathAt(slot), &zn, &plat);
+        if (rom != nullptr) {
+            sz = zn as i64;
+            n = 16384;
+            if (zn < (16384 as u64)) { n = zn as int; }
+            CMem.memcpy(IDBUF as void*, rom as void*, n as u64);
+            CMem.free(rom as void*);
         }
-        f.close();
-        if (n > 0) {
-            let h1: u32 = 0x811C9DC5;
-            let h2: u32 = 0x1B873593;
-            let m1: u32 = 16777619;
-            let m2: u32 = 0x2545F491;
-            h1 = h1 ^ (sz as u32);
-            h2 = h2 + (sz as u32);
-            for (let i: int = 0; i < n; i = i + 1) {
-                let c: u32 = IDBUF[i] as u32;
-                h1 = (h1 ^ c) * m1;
-                h2 = (h2 ^ c) * m2;
-                h2 = h2 ^ (h2 >> (15 as u32));
+    } else {
+        let f: IO.File;
+        if (f.open(pathAt(slot), IO.MODE_READ)) {
+            sz = f.size();
+            let want: i64 = 16384 as i64;
+            if (sz < want) { want = sz; }
+            if (want > 0) {
+                let got: u64 = f.readBytes(IDBUF as void*, want as u64);
+                n = got as int;
             }
-            for (let k: int = 0; k < 8; k = k + 1) {
-                let sh: u32 = (28 - k * 4) as u32;
-                let d1: int = ((h1 >> sh) & (15 as u32)) as int;
-                let d2: int = ((h2 >> sh) & (15 as u32)) as int;
-                let c1: int = 48 + d1;
-                if (d1 > 9) { c1 = 87 + d1; }
-                let c2: int = 48 + d2;
-                if (d2 > 9) { c2 = 87 + d2; }
-                LID[o + k] = c1 as u8;
-                LID[o + 8 + k] = c2 as u8;
-            }
-            LID[o + 16] = 0 as u8;
-            ok = true;
+            f.close();
         }
+    }
+    if (n > 0) {
+        let h1: u32 = 0x811C9DC5;
+        let h2: u32 = 0x1B873593;
+        let m1: u32 = 16777619;
+        let m2: u32 = 0x2545F491;
+        h1 = h1 ^ (sz as u32);
+        h2 = h2 + (sz as u32);
+        for (let i: int = 0; i < n; i = i + 1) {
+            let c: u32 = IDBUF[i] as u32;
+            h1 = (h1 ^ c) * m1;
+            h2 = (h2 ^ c) * m2;
+            h2 = h2 ^ (h2 >> (15 as u32));
+        }
+        for (let k: int = 0; k < 8; k = k + 1) {
+            let sh: u32 = (28 - k * 4) as u32;
+            let d1: int = ((h1 >> sh) & (15 as u32)) as int;
+            let d2: int = ((h2 >> sh) & (15 as u32)) as int;
+            let c1: int = 48 + d1;
+            if (d1 > 9) { c1 = 87 + d1; }
+            let c2: int = 48 + d2;
+            if (d2 > 9) { c2 = 87 + d2; }
+            LID[o + k] = c1 as u8;
+            LID[o + 8 + k] = c2 as u8;
+        }
+        LID[o + 16] = 0 as u8;
+        ok = true;
     }
     return ok;
 }
@@ -85,7 +100,8 @@ function hasExt2(path: char*, a: int, b: int) => bool {
 // True for what a folder scan adds: .gb, .gbc, .gba, .psexe, .psx, .exe (PlayStation programs; checked on load).
 function isRomName(path: char*) => bool {
     return hasExt2(path, 103, 98) || hasExt(path, 103, 98, 99) || hasExt(path, 103, 98, 97)
-        || isPsexeName(path) || hasExt(path, 112, 115, 120) || hasExt(path, 101, 120, 101) || isN64Path(path);
+        || isPsexeName(path) || hasExt(path, 112, 115, 120) || hasExt(path, 101, 120, 101) || isN64Path(path)
+        || isZipPath(path);
 }
 
 function lc(c: int) => int {
@@ -101,6 +117,7 @@ function setPlat(slot: int) => void {
     else if (isN64Path(p)) { v = 4; }
     else if (hasExt(p, 103, 98, 97)) { v = 2; }
     else if (hasExt(p, 103, 98, 99)) { v = 1; }
+    else if (isZipPath(p)) { let z: int = zipPlat(p); if (z > 0) { v = z; } }
     LPLAT[slot] = v;
 }
 
