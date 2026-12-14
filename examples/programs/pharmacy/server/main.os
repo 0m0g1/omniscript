@@ -18,10 +18,17 @@ module PU = import "pharmacy/server/pages_users.os";
 module PSU = import "pharmacy/server/pages_suppliers.os";
 module PAC = import "pharmacy/server/pages_account.os";
 module PP = import "pharmacy/server/pages_public.os";
+module PO = import "pharmacy/server/pages_orders.os";
 
 // Route handlers must be passed as local function names, so each page function gets a one-line wrapper here.
 function h_registerPage(req: HS.Request*, res: HS.Response*) => void { PP.registerPage(req, res); }
 function h_registerPost(req: HS.Request*, res: HS.Response*) => void { PP.registerPost(req, res); }
+function h_c_cartPage(req: HS.Request*, res: HS.Response*) => void { PO.cartPage(req, res); }
+function h_c_cartAddPost(req: HS.Request*, res: HS.Response*) => void { PO.cartAddPost(req, res); }
+function h_c_cartRemovePost(req: HS.Request*, res: HS.Response*) => void { PO.cartRemovePost(req, res); }
+function h_c_orderPost(req: HS.Request*, res: HS.Response*) => void { PO.orderPost(req, res); }
+function h_c_ordersPage(req: HS.Request*, res: HS.Response*) => void { PO.ordersPage(req, res); }
+function h_c_orderStatusPost(req: HS.Request*, res: HS.Response*) => void { PO.orderStatusPost(req, res); }
 function h_loginPage(req: HS.Request*, res: HS.Response*) => void { PA.loginPage(req, res); }
 function h_loginPost(req: HS.Request*, res: HS.Response*) => void { PA.loginPost(req, res); }
 function h_logoutPost(req: HS.Request*, res: HS.Response*) => void { PA.logoutPost(req, res); }
@@ -70,6 +77,12 @@ function main() => int {
     let srv: HS.HttpServer;
     srv.get("/register", h_registerPage);
     srv.post("/register", h_registerPost);
+    srv.get("/cart", h_c_cartPage);
+    srv.post("/cart/add", h_c_cartAddPost);
+    srv.post("/cart/remove", h_c_cartRemovePost);
+    srv.post("/order", h_c_orderPost);
+    srv.get("/orders", h_c_ordersPage);
+    srv.post("/orders/:id", h_c_orderStatusPost);
     srv.get("/login", h_loginPage);
     srv.post("/login", h_loginPost);
     srv.post("/logout", h_logoutPost);

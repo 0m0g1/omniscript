@@ -22,6 +22,8 @@ function schema() => void {
     db.exec("CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), customer TEXT NOT NULL DEFAULT '', total_cents INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))");
     db.exec("CREATE TABLE IF NOT EXISTS sale_items(id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), batch_id INTEGER NOT NULL REFERENCES batches(id), drug_id INTEGER NOT NULL REFERENCES drugs(id), qty INTEGER NOT NULL, unit_cents INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS cart(user_id INTEGER NOT NULL, drug_id INTEGER NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY(user_id, drug_id))");
+    db.exec("CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), total_cents INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))");
+    db.exec("CREATE TABLE IF NOT EXISTS order_items(order_id INTEGER NOT NULL REFERENCES orders(id), drug_id INTEGER NOT NULL REFERENCES drugs(id), qty INTEGER NOT NULL, unit_cents INTEGER NOT NULL)");
     db.exec("CREATE INDEX IF NOT EXISTS ix_drugs_name ON drugs(name)");
     db.exec("CREATE INDEX IF NOT EXISTS ix_batches_drug ON batches(drug_id, expiry_date)");
     db.exec("CREATE INDEX IF NOT EXISTS ix_moves_drug ON stock_movements(drug_id)");

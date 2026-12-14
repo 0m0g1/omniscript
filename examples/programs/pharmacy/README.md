@@ -22,7 +22,8 @@ Change these from **Users** (admin) or **Account** (click your name, top right).
 ## Public pages
 
 No login: `/` (medicine search, prices, availability) and `/register`. Self-registered accounts get the
-`customer` role, which can only log in, log out, view the public page and change its password.
+`customer` role, which can only log in, log out, view the public page change its password, add to a cart and place orders.
+Staff handle orders at `/orders`. Orders take no payment and do not move stock; ring them up under New sale.
 
 ## Pages
 

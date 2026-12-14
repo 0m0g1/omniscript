@@ -26,6 +26,7 @@ function home(req: HS.Request*, res: HS.Response*, c: A.Ctx*) => void {
     out.append("<div class=\"top\"><span class=\"brand\">Pharmacy</span><span class=\"nav\"></span>");
     if (c.ok) {
         out.append("<form class=\"who\" method=\"post\" action=\"/logout\">");
+        out.append("<a href=\"/cart\">Cart</a>");
         H.link(&out, "/account", c.username.cstr());
         H.csrf(&out, c.csrf.cstr());
         out.append("<button type=\"submit\">Log out</button></form>");
@@ -38,11 +39,11 @@ function home(req: HS.Request*, res: HS.Response*, c: A.Ctx*) => void {
     out.append("<form class=\"bar\" method=\"get\" action=\"/\"><input type=\"text\" name=\"q\" placeholder=\"Medicine name\" value=\"");
     H.esc(q.cstr(), &out);
     out.append("\"><button type=\"submit\">Search</button></form>");
-    out.append("<table><tr><th>Medicine</th><th>Form</th><th class=\"num\">Price per unit</th><th>Availability</th></tr>");
+    out.append("<table><tr><th>Medicine</th><th>Form</th><th class=\"num\">Price per unit</th><th>Availability</th><th>Order</th></tr>");
     let sql: Str.String;
     sql.append("SELECT d.name, d.strength, d.form, d.price_cents, ");
     sql.append(D.ONHAND);
-    sql.append(" FROM drugs d WHERE d.active = 1 AND (d.name LIKE '%' || ?1 || '%' OR d.generic_name LIKE '%' || ?1 || '%') ORDER BY d.name");
+    sql.append(", d.id FROM drugs d WHERE d.active = 1 AND (d.name LIKE '%' || ?1 || '%' OR d.generic_name LIKE '%' || ?1 || '%') ORDER BY d.name");
     let n: int = 0;
     db.lock();
     if (db.prepare(sql.cstr(), &st)) {
@@ -56,6 +57,14 @@ function home(req: HS.Request*, res: HS.Response*, c: A.Ctx*) => void {
             H.tdM(&out, st.colInt(3));
             out.append("<td>");
             if (st.colInt(4) > 0) H.badge(&out, "ok", "In stock"); else H.badge(&out, "out", "Out of stock");
+            out.append("</td><td>");
+            if (!c.ok) out.append("<a href=\"/login\">Log in to order</a>");
+            else if (st.colInt(4) > 0) {
+                out.append("<form class=\"bar\" method=\"post\" action=\"/cart/add\">");
+                H.csrf(&out, c.csrf.cstr());
+                out.append("<input type=\"hidden\" name=\"drug\" value=\""); out.appendInt(st.colInt(5));
+                out.append("\"><input type=\"text\" name=\"qty\" value=\"1\" size=\"3\"><button type=\"submit\">Add to cart</button></form>");
+            }
             out.append("</td></tr>");
         }
         st.finalize();
