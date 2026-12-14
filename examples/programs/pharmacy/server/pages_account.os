@@ -11,7 +11,7 @@ module FM = import "pharmacy/server/forms.os";
 
 function accountPage(req: HS.Request*, res: HS.Response*) => void {
     let c: A.Ctx;
-    if (!A.need(req, res, &c, 1)) return;
+    if (!A.need(req, res, &c, 0)) return;
     let db: SQ.Db* = D.handle();
     let st: SQ.Stmt;
     let out: Str.String;
@@ -39,7 +39,7 @@ function accountPage(req: HS.Request*, res: HS.Response*) => void {
 function passwordPost(req: HS.Request*, res: HS.Response*) => void {
     let c: A.Ctx;
     let f: FM.Form;
-    if (!A.needPost(req, res, &c, &f, 1)) return;
+    if (!A.needPost(req, res, &c, &f, 0)) return;
     let db: SQ.Db* = D.handle();
     let err: char* = nullptr;
     if (CStr.strlen(f.get("new1")) < 8) err = "The new password must be at least 8 characters.";

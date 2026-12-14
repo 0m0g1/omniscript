@@ -138,10 +138,9 @@ function start(out: Str.String*, req: HS.Request*, title: char*, rank: int, user
     out.append("<div class=\"top\"><span class=\"brand\">");
     img(out, "img/logo.png", "logo", "");
     out.append("Pharmacy Manager</span><span class=\"nav\">");
-    navLink(out, "/", "Dashboard", group);
+    if (rank >= 1) navLink(out, "/", "Dashboard", group); else navLink(out, "/", "Home", group);
     if (rank >= 2) { navLink(out, "/drugs", "Drugs", group); navLink(out, "/stock/receive", "Receive stock", group); navLink(out, "/stock/movements", "Stock movements", group); }
-    navLink(out, "/sales/new", "New sale", group);
-    navLink(out, "/sales", "Sales", group);
+    if (rank >= 1) { navLink(out, "/sales/new", "New sale", group); navLink(out, "/sales", "Sales", group); }
     if (rank >= 2) { navLink(out, "/suppliers", "Suppliers", group); navLink(out, "/reports", "Reports", group); }
     if (rank >= 3) navLink(out, "/users", "Users", group);
     out.append("</span><form class=\"who\" method=\"post\" action=\"/logout\">");

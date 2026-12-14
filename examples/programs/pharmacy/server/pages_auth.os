@@ -9,6 +9,7 @@ module A = import "pharmacy/server/auth.os";
 module D = import "pharmacy/server/db.os";
 module FM = import "pharmacy/server/forms.os";
 module F = import "pharmacy/server/fmt.os";
+module P = import "pharmacy/server/pages_public.os";
 
 function loginPage(req: HS.Request*, res: HS.Response*) => void {
     let c: A.Ctx;
@@ -17,9 +18,9 @@ function loginPage(req: HS.Request*, res: HS.Response*) => void {
     let out: Str.String;
     out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\">");
     H.img(&out, "img/login-banner.jpg", "banner", "Pharmacy");
-    out.append("<h1>Pharmacy Manager</h1>");
+    out.append("<h1>Log in</h1>");
     H.flashOf(&out, req);
-    out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form></div></body></html>");
+    out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form><p>New here? <a href=\"/register\">Create an account</a></p><p><a href=\"/\">Back to home</a></p></div></body></html>");
     res.html(out.cstr());
     out.free();
 }
@@ -30,6 +31,7 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
     let db: SQ.Db* = D.handle();
     let st: SQ.Stmt;
     let good: bool = false;
+    let customer: bool = false;
     let uid: i64 = 0;
     let rank: int = 0;
     let uname: Str.String;
@@ -41,13 +43,14 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
                 good = true;
                 uid = st.colInt(0);
                 rank = A.rankOf(st.colText(2));
+                customer = CStr.strcmp(st.colText(2), "customer") == 0;
                 uname.set(st.colText(3));
             }
         }
         st.finalize();
     }
     db.unlock();
-    if (good && rank > 0 && A.startSession(res, uid, rank, uname.cstr())) {
+    if (good && (rank > 0 || customer) && A.startSession(res, uid, rank, uname.cstr())) {
         res.redirect("/", 303);
     } else {
         H.redirectMsg(res, "/login", "err", "Invalid username or password.");
@@ -59,15 +62,20 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
 function logoutPost(req: HS.Request*, res: HS.Response*) => void {
     let c: A.Ctx;
     let f: FM.Form;
-    if (!A.needPost(req, res, &c, &f, 1)) return;
+    if (!A.needPost(req, res, &c, &f, 0)) return;
     A.endSession(req, res);
     A.release(&c, &f);
-    res.redirect("/login", 303);
+    res.redirect("/", 303);
 }
 
 function dashboard(req: HS.Request*, res: HS.Response*) => void {
     let c: A.Ctx;
-    if (!A.need(req, res, &c, 1)) return;
+    // visitors and customers get the public page; staff get the dashboard
+    if (!A.loadCtx(req, &c) || c.rank < 1) {
+        P.home(req, res, &c);
+        A.ctxFree(&c);
+        return;
+    }
     let db: SQ.Db* = D.handle();
     let out: Str.String;
     H.start(&out, req, "Dashboard", c.rank, c.username.cstr(), c.csrf.cstr());

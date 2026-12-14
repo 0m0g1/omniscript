@@ -17,8 +17,11 @@ module PR = import "pharmacy/server/pages_reports.os";
 module PU = import "pharmacy/server/pages_users.os";
 module PSU = import "pharmacy/server/pages_suppliers.os";
 module PAC = import "pharmacy/server/pages_account.os";
+module PP = import "pharmacy/server/pages_public.os";
 
 // Route handlers must be passed as local function names, so each page function gets a one-line wrapper here.
+function h_registerPage(req: HS.Request*, res: HS.Response*) => void { PP.registerPage(req, res); }
+function h_registerPost(req: HS.Request*, res: HS.Response*) => void { PP.registerPost(req, res); }
 function h_loginPage(req: HS.Request*, res: HS.Response*) => void { PA.loginPage(req, res); }
 function h_loginPost(req: HS.Request*, res: HS.Response*) => void { PA.loginPost(req, res); }
 function h_logoutPost(req: HS.Request*, res: HS.Response*) => void { PA.logoutPost(req, res); }
@@ -65,6 +68,8 @@ function main() => int {
     A.seedUsers();
 
     let srv: HS.HttpServer;
+    srv.get("/register", h_registerPage);
+    srv.post("/register", h_registerPost);
     srv.get("/login", h_loginPage);
     srv.post("/login", h_loginPost);
     srv.post("/logout", h_logoutPost);

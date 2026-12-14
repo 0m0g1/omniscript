@@ -19,6 +19,11 @@ First run creates `data/pharmacy.db` with sample drugs and three accounts:
 
 Change these from **Users** (admin) or **Account** (click your name, top right).
 
+## Public pages
+
+No login: `/` (medicine search, prices, availability) and `/register`. Self-registered accounts get the
+`customer` role, which can only log in, log out, view the public page and change its password.
+
 ## Pages
 
 Dashboard (counts, needs-attention list, top sellers), Drugs (search, category filter, stock status), Receive stock,

@@ -1,0 +1,287 @@
+diff --git a/examples/programs/pharmacy/README.md b/examples/programs/pharmacy/README.md
+index c69a5b6b..07bccfbe 100644
+--- a/examples/programs/pharmacy/README.md
++++ b/examples/programs/pharmacy/README.md
+@@ -19,6 +19,11 @@ First run creates `data/pharmacy.db` with sample drugs and three accounts:
+ 
+ Change these from **Users** (admin) or **Account** (click your name, top right).
+ 
++## Public pages
++
++No login: `/` (medicine search, prices, availability) and `/register`. Self-registered accounts get the
++`customer` role, which can only log in, log out, view the public page and change its password.
++
+ ## Pages
+ 
+ Dashboard (counts, needs-attention list, top sellers), Drugs (search, category filter, stock status), Receive stock,
+diff --git a/examples/programs/pharmacy/server/html.os b/examples/programs/pharmacy/server/html.os
+index 5b941b7a..5fe91ed3 100644
+--- a/examples/programs/pharmacy/server/html.os
++++ b/examples/programs/pharmacy/server/html.os
+@@ -138,10 +138,9 @@ function start(out: Str.String*, req: HS.Request*, title: char*, rank: int, user
+     out.append("<div class=\"top\"><span class=\"brand\">");
+     img(out, "img/logo.png", "logo", "");
+     out.append("Pharmacy Manager</span><span class=\"nav\">");
+-    navLink(out, "/", "Dashboard", group);
++    if (rank >= 1) navLink(out, "/", "Dashboard", group); else navLink(out, "/", "Home", group);
+     if (rank >= 2) { navLink(out, "/drugs", "Drugs", group); navLink(out, "/stock/receive", "Receive stock", group); navLink(out, "/stock/movements", "Stock movements", group); }
+-    navLink(out, "/sales/new", "New sale", group);
+-    navLink(out, "/sales", "Sales", group);
++    if (rank >= 1) { navLink(out, "/sales/new", "New sale", group); navLink(out, "/sales", "Sales", group); }
+     if (rank >= 2) { navLink(out, "/suppliers", "Suppliers", group); navLink(out, "/reports", "Reports", group); }
+     if (rank >= 3) navLink(out, "/users", "Users", group);
+     out.append("</span><form class=\"who\" method=\"post\" action=\"/logout\">");
+diff --git a/examples/programs/pharmacy/server/main.os b/examples/programs/pharmacy/server/main.os
+index 82696b12..3b63e607 100644
+--- a/examples/programs/pharmacy/server/main.os
++++ b/examples/programs/pharmacy/server/main.os
+@@ -17,8 +17,11 @@ module PR = import "pharmacy/server/pages_reports.os";
+ module PU = import "pharmacy/server/pages_users.os";
+ module PSU = import "pharmacy/server/pages_suppliers.os";
+ module PAC = import "pharmacy/server/pages_account.os";
++module PP = import "pharmacy/server/pages_public.os";
+ 
+ // Route handlers must be passed as local function names, so each page function gets a one-line wrapper here.
++function h_registerPage(req: HS.Request*, res: HS.Response*) => void { PP.registerPage(req, res); }
++function h_registerPost(req: HS.Request*, res: HS.Response*) => void { PP.registerPost(req, res); }
+ function h_loginPage(req: HS.Request*, res: HS.Response*) => void { PA.loginPage(req, res); }
+ function h_loginPost(req: HS.Request*, res: HS.Response*) => void { PA.loginPost(req, res); }
+ function h_logoutPost(req: HS.Request*, res: HS.Response*) => void { PA.logoutPost(req, res); }
+@@ -65,6 +68,8 @@ function main() => int {
+     A.seedUsers();
+ 
+     let srv: HS.HttpServer;
++    srv.get("/register", h_registerPage);
++    srv.post("/register", h_registerPost);
+     srv.get("/login", h_loginPage);
+     srv.post("/login", h_loginPost);
+     srv.post("/logout", h_logoutPost);
+diff --git a/examples/programs/pharmacy/server/pages_account.os b/examples/programs/pharmacy/server/pages_account.os
+index 60509e05..91e94466 100644
+--- a/examples/programs/pharmacy/server/pages_account.os
++++ b/examples/programs/pharmacy/server/pages_account.os
+@@ -11,7 +11,7 @@ module FM = import "pharmacy/server/forms.os";
+ 
+ function accountPage(req: HS.Request*, res: HS.Response*) => void {
+     let c: A.Ctx;
+-    if (!A.need(req, res, &c, 1)) return;
++    if (!A.need(req, res, &c, 0)) return;
+     let db: SQ.Db* = D.handle();
+     let st: SQ.Stmt;
+     let out: Str.String;
+@@ -39,7 +39,7 @@ function accountPage(req: HS.Request*, res: HS.Response*) => void {
+ function passwordPost(req: HS.Request*, res: HS.Response*) => void {
+     let c: A.Ctx;
+     let f: FM.Form;
+-    if (!A.needPost(req, res, &c, &f, 1)) return;
++    if (!A.needPost(req, res, &c, &f, 0)) return;
+     let db: SQ.Db* = D.handle();
+     let err: char* = nullptr;
+     if (CStr.strlen(f.get("new1")) < 8) err = "The new password must be at least 8 characters.";
+diff --git a/examples/programs/pharmacy/server/pages_auth.os b/examples/programs/pharmacy/server/pages_auth.os
+index 4ff6bd22..dd37a5ee 100644
+--- a/examples/programs/pharmacy/server/pages_auth.os
++++ b/examples/programs/pharmacy/server/pages_auth.os
+@@ -9,6 +9,7 @@ module A = import "pharmacy/server/auth.os";
+ module D = import "pharmacy/server/db.os";
+ module FM = import "pharmacy/server/forms.os";
+ module F = import "pharmacy/server/fmt.os";
++module P = import "pharmacy/server/pages_public.os";
+ 
+ function loginPage(req: HS.Request*, res: HS.Response*) => void {
+     let c: A.Ctx;
+@@ -17,9 +18,9 @@ function loginPage(req: HS.Request*, res: HS.Response*) => void {
+     let out: Str.String;
+     out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\">");
+     H.img(&out, "img/login-banner.jpg", "banner", "Pharmacy");
+-    out.append("<h1>Pharmacy Manager</h1>");
++    out.append("<h1>Log in</h1>");
+     H.flashOf(&out, req);
+-    out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form></div></body></html>");
++    out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form><p>New here? <a href=\"/register\">Create an account</a></p><p><a href=\"/\">Back to home</a></p></div></body></html>");
+     res.html(out.cstr());
+     out.free();
+ }
+@@ -30,6 +31,7 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
+     let db: SQ.Db* = D.handle();
+     let st: SQ.Stmt;
+     let good: bool = false;
++    let customer: bool = false;
+     let uid: i64 = 0;
+     let rank: int = 0;
+     let uname: Str.String;
+@@ -41,13 +43,14 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
+                 good = true;
+                 uid = st.colInt(0);
+                 rank = A.rankOf(st.colText(2));
++                customer = CStr.strcmp(st.colText(2), "customer") == 0;
+                 uname.set(st.colText(3));
+             }
+         }
+         st.finalize();
+     }
+     db.unlock();
+-    if (good && rank > 0 && A.startSession(res, uid, rank, uname.cstr())) {
++    if (good && (rank > 0 || customer) && A.startSession(res, uid, rank, uname.cstr())) {
+         res.redirect("/", 303);
+     } else {
+         H.redirectMsg(res, "/login", "err", "Invalid username or password.");
+@@ -59,15 +62,20 @@ function loginPost(req: HS.Request*, res: HS.Response*) => void {
+ function logoutPost(req: HS.Request*, res: HS.Response*) => void {
+     let c: A.Ctx;
+     let f: FM.Form;
+-    if (!A.needPost(req, res, &c, &f, 1)) return;
++    if (!A.needPost(req, res, &c, &f, 0)) return;
+     A.endSession(req, res);
+     A.release(&c, &f);
+-    res.redirect("/login", 303);
++    res.redirect("/", 303);
+ }
+ 
+ function dashboard(req: HS.Request*, res: HS.Response*) => void {
+     let c: A.Ctx;
+-    if (!A.need(req, res, &c, 1)) return;
++    // visitors and customers get the public page; staff get the dashboard
++    if (!A.loadCtx(req, &c) || c.rank < 1) {
++        P.home(req, res, &c);
++        A.ctxFree(&c);
++        return;
++    }
+     let db: SQ.Db* = D.handle();
+     let out: Str.String;
+     H.start(&out, req, "Dashboard", c.rank, c.username.cstr(), c.csrf.cstr());
+diff --git a/examples/programs/pharmacy/server/pages_public.os b/examples/programs/pharmacy/server/pages_public.os
+new file mode 100644
+index 00000000..09f34101
+--- /dev/null
++++ b/examples/programs/pharmacy/server/pages_public.os
+@@ -0,0 +1,129 @@
++// pharmacy/server/pages_public.os -- the public front page and customer sign-up. No login needed.
++module Str = import "standard/1/String.os";
++module SQ = import "standard/1/Sqlite.os";
++module HS = import "standard/1/HttpServer.os";
++module CStr = import "standard/1/c/string.os";
++module H = import "pharmacy/server/html.os";
++module A = import "pharmacy/server/auth.os";
++module D = import "pharmacy/server/db.os";
++module FM = import "pharmacy/server/forms.os";
++module F = import "pharmacy/server/fmt.os";
++
++function head(out: Str.String*, title: char*) => void {
++    out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
++    H.esc(title, out);
++    out.append(" - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body>");
++}
++
++// front page: header (signed out or customer), medicine search and price list
++function home(req: HS.Request*, res: HS.Response*, c: A.Ctx*) => void {
++    let db: SQ.Db* = D.handle();
++    let st: SQ.Stmt;
++    let out: Str.String;
++    let q: Str.String;
++    req.queryParam("q", &q);
++    head(&out, "Home");
++    out.append("<div class=\"top\"><span class=\"brand\">Pharmacy</span><span class=\"nav\"></span>");
++    if (c.ok) {
++        out.append("<form class=\"who\" method=\"post\" action=\"/logout\">");
++        H.link(&out, "/account", c.username.cstr());
++        H.csrf(&out, c.csrf.cstr());
++        out.append("<button type=\"submit\">Log out</button></form>");
++    } else {
++        out.append("<span class=\"who\"><a href=\"/login\">Log in</a><a href=\"/register\">Create account</a></span>");
++    }
++    out.append("</div><div class=\"page\">");
++    H.flashOf(&out, req);
++    out.append("<h1>Check a medicine before you visit</h1><p>See our prices and what is in stock. Some medicines need a prescription, so please ask our pharmacist.</p>");
++    out.append("<form class=\"bar\" method=\"get\" action=\"/\"><input type=\"text\" name=\"q\" placeholder=\"Medicine name\" value=\"");
++    H.esc(q.cstr(), &out);
++    out.append("\"><button type=\"submit\">Search</button></form>");
++    out.append("<table><tr><th>Medicine</th><th>Form</th><th class=\"num\">Price per unit</th><th>Availability</th></tr>");
++    let sql: Str.String;
++    sql.append("SELECT d.name, d.strength, d.form, d.price_cents, ");
++    sql.append(D.ONHAND);
++    sql.append(" FROM drugs d WHERE d.active = 1 AND (d.name LIKE '%' || ?1 || '%' OR d.generic_name LIKE '%' || ?1 || '%') ORDER BY d.name");
++    let n: int = 0;
++    db.lock();
++    if (db.prepare(sql.cstr(), &st)) {
++        st.bindText(1, q.cstr());
++        while (st.step() == SQ.ROW) {
++            n = n + 1;
++            out.append("<tr><td>");
++            H.esc(st.colText(0), &out); out.append(" "); H.esc(st.colText(1), &out);
++            out.append("</td>");
++            H.td(&out, st.colText(2));
++            H.tdM(&out, st.colInt(3));
++            out.append("<td>");
++            if (st.colInt(4) > 0) H.badge(&out, "ok", "In stock"); else H.badge(&out, "out", "Out of stock");
++            out.append("</td></tr>");
++        }
++        st.finalize();
++    }
++    db.unlock();
++    out.append("</table>");
++    if (n == 0) out.append("<p>No medicine matches that name. Try a shorter name or ask at the counter.</p>");
++    H.finish(&out);
++    res.html(out.cstr());
++    sql.free(); q.free(); out.free();
++}
++
++function registerPage(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    if (A.loadCtx(req, &c)) { A.ctxFree(&c); res.redirect("/", 303); return; }
++    A.ctxFree(&c);
++    let out: Str.String;
++    head(&out, "Create account");
++    out.append("<div class=\"login\"><h1>Create account</h1>");
++    H.flashOf(&out, req);
++    out.append("<form method=\"post\" action=\"/register\"><label>Full name<input type=\"text\" name=\"full\"></label><label>Username (3 to 40 letters, numbers, . _ -)<input type=\"text\" name=\"username\"></label>");
++    out.append("<label>Password (at least 8 characters)<input type=\"password\" name=\"password\"></label><label>Password again<input type=\"password\" name=\"password2\"></label>");
++    out.append("<button type=\"submit\">Create account</button></form><p>Have an account? <a href=\"/login\">Log in</a></p><p><a href=\"/\">Back to home</a></p></div></body></html>");
++    res.html(out.cstr());
++    out.free();
++}
++
++function validName(s: char*) => bool {
++    let n: u64 = CStr.strlen(s);
++    if (n < 3 || n > 40) return false;
++    let i: u64 = 0;
++    while (i < n) {
++        let ch: int = s[i] as int;
++        if (!((ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || (ch >= 48 && ch <= 57) || ch == 46 || ch == 95 || ch == 45)) return false;
++        i = i + 1;
++    }
++    return true;
++}
++
++function taken(name: char*) => bool {
++    let db: SQ.Db* = D.handle();
++    let st: SQ.Stmt;
++    let found: bool = false;
++    if (db.prepare("SELECT 1 FROM users WHERE lower(username) = lower(?)", &st)) {
++        st.bindText(1, name);
++        found = st.step() == SQ.ROW;
++        st.finalize();
++    }
++    return found;
++}
++
++function registerPost(req: HS.Request*, res: HS.Response*) => void {
++    let f: FM.Form;
++    FM.parse(req.body.cstr(), &f);
++    let db: SQ.Db* = D.handle();
++    let err: char* = nullptr;
++    if (!H.has(f.get("full")) || CStr.strlen(f.get("full")) > 80) err = "Enter your full name (80 characters at most).";
++    else if (!validName(f.get("username"))) err = "Username must be 3 to 40 letters, numbers, dots, dashes or underscores.";
++    else if (CStr.strlen(f.get("password")) < 8 || CStr.strlen(f.get("password")) > 200) err = "Password must be 8 to 200 characters.";
++    else if (CStr.strcmp(f.get("password"), f.get("password2")) != 0) err = "The two passwords do not match.";
++    if (err == nullptr) {
++        db.lock();
++        // the role is fixed here: nothing in the request can choose it
++        if (taken(f.get("username"))) err = "That username is taken. Choose another.";
++        else if (!A.addUser(f.get("username"), f.get("full"), f.get("password"), "customer")) err = "Could not create the account. Try again.";
++        db.unlock();
++    }
++    if (err != nullptr) H.redirectMsg(res, "/register", "err", err);
++    else H.redirectMsg(res, "/login", "ok", "Account created. Log in to continue.");
++    f.free();
++}
