@@ -48,7 +48,7 @@ Not production-stable: narrowing wraps with a warning (§4), classes are being f
 - Tell the user how to run what you wrote (§2), including `--watch` for servers.
 - C libraries: import the C header with `extern "lib.h", "lib.dll" { }`. Hand-write `extern` declarations only when no header exists. Do not retype prototypes from documentation (§11).
 - `safe` blocks and functions exist but are only partly implemented (§18). Never tell the user that code inside `safe` is memory-safe; check the §18 lists before claiming a check exists.
-- Interfaces and `can as` v1 are built (§7). Use only the forms listed there. Interface inheritance, generic interfaces, statics, default bodies and generic bounds (`T can I`) are NOT built; say so instead of guessing. A downcast `I*` to `T*` is unchecked.
+- Interfaces and `can as` v1 are built (§7). Use only the forms listed there. Interface inheritance is built (`interface B : A, C`, declared parents first) [test, `conv/p_iface_inherit`]: B has its parents' methods and `can B` also satisfies `A*`; converting a `B*` value to an `A*` is not built. Generic interfaces, statics, default bodies and generic bounds (`T can I`) are NOT built; say so instead of guessing. A downcast `I*` to `T*` is unchecked.
 - Packages (§19): use only the `os pkg` commands listed there. Do not invent package names, versions or registry URLs; ask the user for the `github:owner/repo` they mean. To learn a package's API, give the user the `--doc-show` command on its `src/mod.os` (§13), do not guess. Tell the user to commit `omni.json` and `omni.lock.json` and to ignore `.omni/`.
 - Text and input: read with `Console.input` / `readInt` / `readDouble` / `readChar` / `readYesNo` (§10); join text with `"Hello " + name` or a backtick template (§4); print a `Str.String` with `.cstr()` or `&s`. Do not write buffers by hand or `let x: string`.
 - Closures: a nested function may use enclosing locals, and `closure(T) => R` is the callable type that carries them (§6) [test]. They capture by reference and cannot escape the creating function.
@@ -281,6 +281,7 @@ let arr: Res* = new Res[2]("z");  delete[] arr;
   - Constructors: a derived constructor calls the base constructor first (default ctor implicitly). An explicit parent call passes arguments to the base ctor. Destructors run derived first, then the embedded base.
   - Access: members are `private` unless marked `public`, `private` or `protected`. `protected` through a base pointer is deliberately not enforced.
   - `struct D : Base` stays an error by design.
+  - **`super`** [test, `conv/p_super`, JIT and AOT]: `super.method(args)` calls the base class's version directly (no virtual dispatch), found up the whole base chain; `super.field` reads a base field. Only meaningful inside a class that has a base.
 - **Modifiers go before the member**: `public private protected override virtual static final abstract`.
 ```
 class Shape {
@@ -306,7 +307,6 @@ class Counter {
   - **Known gaps, wrong or missing today**:
     - a `private` constructor is rejected for `P()` and `new P()` (the `new` message is poor);
     - `class B : private A` / `protected A` is parsed and ignored (everything is public inheritance);
-    - a bare `area()` inside a method (no `this.`) is not dispatched virtually: write `this.area()`;
     - a virtual call does not run a by-value struct copy constructor for its arguments, and does not handle closure environments;
     - top-level objects are not destroyed after an uncaught throw.
   - **Untested**:
@@ -314,7 +314,7 @@ class Counter {
     - function-pointer fields called as methods (unchecked);
     - destruction order of top-level objects at program end: verified under the JIT with no `main`; with `main` and under AOT not yet run;
     - classes in imported modules (vtables, generics across modules).
-- Traits are untested. Smart pointer library types are planned, not built.
+- `trait` does not parse today [test]; use `interface`. Smart pointer library types are planned, not built.
 
 **Operator overloading**: `can <op> (params) => ret { }` inside the struct or free-form (`Num can * (o: Num*) => int {}`; for generics spell `T` as declared). Ops: `+ - * / %` `== != < > <= >=` `& | ^ << >>` `! ~` `++ --` `+= -= *= /= %=` `[]` `[]=`. `!=` derives from `==`; unary vs binary is by param count. Pass operands as pointers (`a + &b`). `can []= (i: int, v: int)` supports `a[i] += v`. `a + b` with `b` a value needs a by-value overload `can + (o: T)`; with only `T*` overloads write `a + &b`.
 

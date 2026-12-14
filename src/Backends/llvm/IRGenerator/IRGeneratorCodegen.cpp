@@ -1651,7 +1651,7 @@ llvm::Value* IRGenerator::codegenImpl(std::shared_ptr<Expression> value, SymbolT
         // of a polymorphic class called with a pointer receiver goes through the vtable unless it is final / not virtual.
         std::string vcls;
         int vslot = -1;
-        if (vslot < 0 && call->instanceName.empty() && !args.empty()) {
+        if (!call->staticDispatch && vslot < 0 && call->instanceName.empty() && !args.empty()) {
             int virtualDispatchSlotByName(const std::string&, const std::string&, size_t);
             const std::string& cn = call->calleeName;
             const size_t paren = cn.find('(');

@@ -550,6 +550,10 @@ std::shared_ptr<Expression> MemberAccess::express(SymbolTableType scope) {
             auto methodCall = std::make_shared<Call>(methodName, methodArgs);
             // methodCall->setAccessContext(accessContext); // Remove this line!
             methodCall->setSpan(this->getSpan());
+            // `super.f()` (receiver `this.__base`) must not dispatch virtually, or it would reach the override again.
+            if (auto recv = std::dynamic_pointer_cast<MemberAccess>(object)) {
+                methodCall->staticDispatch = recv->memberName == "__base";
+            }
             
             auto result = methodCall->express(scope);
             if (result && result->getType()) {

@@ -66,7 +66,7 @@ const std::unordered_set<std::string> Lexer::reservedWords_ = {
     "public", "private", "protected", "static", "virtual", "override",
     "final", "extern", "intrinsic", "volatile", "new", "delete",
     // "this", todo: handle this differently 
-    "super", "extends", "implements", "import",
+    "extends", "implements", "import",
     "module", "async", "await", "yield", "typeof", "instanceof"
 };
 

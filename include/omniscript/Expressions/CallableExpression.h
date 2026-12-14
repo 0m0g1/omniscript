@@ -74,6 +74,7 @@ struct CallExpression : public Expression {
     // Codegen loads the slot from the receiver's __vptr and calls indirectly.
     std::string virtualClass;
     int virtualSlot = -1;
+    bool staticDispatch = false;   // `super.f()`: codegen must not turn this into a virtual call
 
     // Mangled name of the constructor overload the call was bound to (`Str.String.constructor(Str.String*,Char*)`).
     // With opaque pointers `Arena*`, `char*` and `T&` are all `ptr`, so codegen cannot tell constructor overloads

@@ -340,6 +340,20 @@ std::shared_ptr<Statement> Parser::parseIdentifier() {
     std::vector<std::string> accessContext = { rootIdentifier };
     std::string currentMember = rootIdentifier;
 
+    // `super.x` is `this.__base.x`: the embedded base of this class. A method called through it is called directly,
+    // never through the vtable (see MemberAccess::express), so an override can call the version it replaces.
+    if (rootIdentifier == "super" && currentToken.getType() == TokenTypes::Dot) {
+        auto self = std::make_shared<GetVariable>("this");
+        self->setPosition(startToken, currentToken);
+        auto base = std::make_shared<MemberAccess>(std::static_pointer_cast<Statement>(self), "__base");
+        base->setPosition(startToken, currentToken);
+        base->setSpan(span);
+        base->setAccessContext({ "this" });
+        expr = base;
+        accessContext = { "this", "__base" };
+        currentMember = "__base";
+    }
+
     // `<` Type (',' Type)* `>` immediately followed by `{`  ->  generic struct literal.
     // Scans only type-ish tokens, so comparisons like `a < b` never match.
     auto isGenericBraceLiteral = [&]() -> bool {

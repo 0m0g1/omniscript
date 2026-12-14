@@ -1,4 +1,5 @@
 // src\Parser\ParseObjects.cpp
+#include <set>
 #include <algorithm>
 #include <omniscript/Statements/Statement.h>
 #include <omniscript/Statements/CallableStatement.h>
@@ -91,11 +92,34 @@ extern bool g_canAsNoParams;                       // ParseFunctions.cpp (full f
 std::map<std::string, InterfaceInfo>& interfaceRegistry() { static std::map<std::string, InterfaceInfo> m; return m; }
 std::map<std::string, std::vector<std::string>>& typeInterfaces() { static std::map<std::string, std::vector<std::string>> m; return m; }
 // ---- Stage C2a accessors (used by the IR generator and the conformance pass) ----
+// `interface B : A`: every interface B extends (direct and indirect), and each interface's method parameters.
+static std::map<std::string, std::vector<std::string>>& interfaceParents() { static std::map<std::string, std::vector<std::string>> m; return m; }
+static std::map<std::string, std::vector<std::vector<std::shared_ptr<Statement>>>>& interfaceParams() {
+    static std::map<std::string, std::vector<std::vector<std::shared_ptr<Statement>>>> m; return m;
+}
+// Records `type can A, B`. An interface also promises everything it extends; those implied names are added once, and
+// naming one of them explicitly as well is fine (naming the same interface twice yourself is still an error).
+static std::set<std::string>& impliedPromises() { static std::set<std::string> s; return s; }
+static void addPromises(const std::string& type, const std::vector<std::string>& names) {
+    auto& list = typeInterfaces()[type];
+    for (const auto& n : names) {
+        if (!impliedPromises().erase(type + "|" + n)) list.push_back(n);
+        for (const auto& up : interfaceParents()[n]) {
+            if (std::find(list.begin(), list.end(), up) != list.end()) continue;
+            if (std::find(names.begin(), names.end(), up) != names.end()) continue;
+            list.push_back(up);
+            impliedPromises().insert(type + "|" + up);
+        }
+    }
+}
 std::map<std::string, std::string>& interfaceSlotImpl() { static std::map<std::string, std::string> m; return m; }   // "Type|Iface|slot" -> mangled implementation
 void resetInterfaceRegistries() {
     interfaceRegistry().clear();
     typeInterfaces().clear();
     interfaceSlotImpl().clear();
+    interfaceParents().clear();
+    interfaceParams().clear();
+    impliedPromises().clear();
 }
 bool isInterfaceName(const std::string& n) { return interfaceRegistry().count(n) != 0; }
 size_t interfaceMethodCount(const std::string& n) {
@@ -153,8 +177,7 @@ std::shared_ptr<Statement> Parser::parseClass() {
 
     {   // `class C : Base can A, B {`
         const auto promised = parseCanInterfaceList();
-        auto& list = typeInterfaces()[className];
-        list.insert(list.end(), promised.begin(), promised.end());
+        addPromises(className, promised);
     }
 
     std::shared_ptr<Type> thisType = Type::createUserDefinedType(className, Kind::Class);
@@ -581,7 +604,7 @@ std::shared_ptr<Statement> Parser::parseOutOfStructOperator() {
 bool Parser::isInterfaceAhead() {
     return currentToken.getType() == TokenTypes::Identifier && currentToken.getValue() == "interface" &&
            lexer.peekToken(1).getType() == TokenTypes::Identifier &&
-           lexer.peekToken(2).getType() == TokenTypes::LeftBrace;
+           (lexer.peekToken(2).getType() == TokenTypes::LeftBrace || lexer.peekToken(2).getType() == TokenTypes::Colon);
 }
 
 // interface Shape { area() => f64; scale(f: f64) => void; }
@@ -592,6 +615,40 @@ std::shared_ptr<Statement> Parser::parseInterface() {
     std::vector<std::vector<std::shared_ptr<Statement>>> methodParams;   // C2a: parameters per method, for the dispatch thunks
     info.name = currentToken.getValue();
     eat(TokenTypes::Identifier);
+
+    // `interface B : A, C`: B starts with the methods of its parents (in order), so a type that `can B` implements them too.
+    std::vector<std::string> parents;
+    if (currentToken.getType() == TokenTypes::Colon) {
+        eat(TokenTypes::Colon);
+        while (true) {
+            std::string parent = currentToken.getValue();
+            eat(TokenTypes::Identifier, "Expected an interface name after ':'.");
+            while (currentToken.getValue() == ".") {
+                eat(currentToken.getType());
+                parent += "." + currentToken.getValue();
+                eat(TokenTypes::Identifier);
+            }
+            auto found = interfaceRegistry().find(parent);
+            if (found == interfaceRegistry().end()) {
+                console.reportError(Console::SYNTAX_ERROR, "Interface '" + info.name + "' extends unknown interface '" + parent + "'.",
+                    "To resolve this:\n1. Declare '" + parent + "' before '" + info.name + "'", errorSpanAtCurrentToken());
+                return nullptr;
+            }
+            const auto inherited = interfaceParams()[parent];
+            for (size_t i = 0; i < found->second.methods.size() && i < inherited.size(); ++i) {
+                bool have = false;
+                for (const auto& m : info.methods) have = have || m.name == found->second.methods[i].name;
+                if (have) continue;
+                info.methods.push_back(found->second.methods[i]);
+                methodParams.push_back(inherited[i]);
+            }
+            for (const auto& up : interfaceParents()[parent]) parents.push_back(up);
+            parents.push_back(parent);
+            if (currentToken.getType() != TokenTypes::Comma) break;
+            eat(TokenTypes::Comma);
+        }
+    }
+
     eat(TokenTypes::LeftBrace);
     while (currentToken.getType() != TokenTypes::RightBrace && currentToken.getType() != TokenTypes::EOI) {
         if (currentToken.getType() != TokenTypes::Identifier) {
@@ -632,6 +689,8 @@ std::shared_ptr<Statement> Parser::parseInterface() {
         return nullptr;
     }
     reg[info.name] = info;
+    interfaceParents()[info.name] = parents;
+    interfaceParams()[info.name] = methodParams;
 
     // C2a: one dispatch thunk per method, `intrinsic fn Shape.area(this: Shape*, ...) => R`. The body is built in IR
     // (defineAtomicIntrinsic, "iface_dispatch:<slot>"): load the slot of the method table and call it with the object.
@@ -643,7 +702,7 @@ std::shared_ptr<Statement> Parser::parseInterface() {
         self->setType(Type::createPointerType(resolveType({info.name})));
         self->setSpan(thunkSpan);
         ps.push_back(self);
-        for (const auto& q : methodParams[slot]) ps.push_back(q);
+        for (const auto& q : methodParams[slot]) ps.push_back(q->clone());
         auto decl = std::make_shared<FunctionDeclaration>(info.name + "." + info.methods[slot].name, ps,
                                                           BlockStatement::create(), info.methods[slot].returnType);
         decl->isIntrinsic = true;
@@ -703,8 +762,7 @@ std::shared_ptr<Statement> Parser::parseCanInterface() {
     }
     const auto promised = parseCanInterfaceList();
     if (promised.empty()) return nullptr;
-    auto& list = typeInterfaces()[typeName];
-    list.insert(list.end(), promised.begin(), promised.end());
+    addPromises(typeName, promised);
     return BlockStatement::create();
 }
 
@@ -721,8 +779,7 @@ std::shared_ptr<Statement> Parser::parseStruct() {
 
     {   // `struct S can A, B {`
         const auto promised = parseCanInterfaceList();
-        auto& list = typeInterfaces()[structName];
-        list.insert(list.end(), promised.begin(), promised.end());
+        addPromises(structName, promised);
     }
 
     std::shared_ptr<Type> thisType = Type::createUserDefinedType(structName, Kind::Struct);

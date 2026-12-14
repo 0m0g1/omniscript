@@ -29,6 +29,7 @@ std::shared_ptr<Expression> Call::createCallExpression(
         DEBUG_LOG("[Call] Returning CallExpression for '" + evaluatedCallee + "' with " + 
                   std::to_string(finalArgs.size()) + " args");
         auto callExpr = std::make_shared<CallExpression>(evaluatedCallee, finalArgs, type);
+        callExpr->staticDispatch = staticDispatch;
         callExpr->setSpan(this->getSpan());
         return callExpr;
     }

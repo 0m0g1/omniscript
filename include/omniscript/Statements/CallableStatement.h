@@ -146,6 +146,7 @@ public:
     }
 
     bool isFromAssignment = false;
+    bool staticDispatch = false;   // call the named method itself, never through the vtable (`super.f()`)
 
 private:
     bool isFromConstantAssignment = false;

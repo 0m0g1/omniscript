@@ -2,6 +2,11 @@
 
 Newest first. Extracted unchanged from the v0 syntax guide; probe ids (T01, C25b, ...) refer to `tests/probes`.
 
+**Changed 2026-12-14**
+- Classes: `super.method()` and `super.field`. `super` is no longer a reserved word at the lexer.
+- Interfaces: `interface B : A, C`.
+- Verified on Linux (JIT and AOT for the new probes); 3 `safe` probes (s12e, s16k, s16l) do not match their expectations.
+
 **Changed 2026-12-13, later**
 - Android: apps are now compiled for API 29 (was 24), fixing `unable to find library -laaudio`.
 - `standard/1/Test.os`: removed a stray copy of the Text base64 helpers that failed with `Callable 'isSpace' not found`.
