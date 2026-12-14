@@ -32,9 +32,23 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
     H.start(&out, req, "Drugs", c.rank, c.username.cstr(), c.csrf.cstr());
     out.append("<form class=\"bar\" method=\"get\" action=\"/drugs\"><input type=\"text\" name=\"q\" placeholder=\"Search name or generic\" value=\"");
     H.esc(q.cstr(), &out);
-    out.append("\"><input type=\"text\" name=\"cat\" placeholder=\"Category\" value=\"");
-    H.esc(cat.cstr(), &out);
-    out.append("\"><button type=\"submit\">Search</button> ");
+    out.append("\"><select name=\"cat\"><option value=\"\">All categories</option>");
+    let cs: SQ.Stmt;
+    db.lock();
+    if (db.prepare("SELECT DISTINCT category FROM drugs WHERE active = 1 AND category <> '' ORDER BY category", &cs)) {
+        while (cs.step() == SQ.ROW) {
+            out.append("<option value=\"");
+            H.esc(cs.colText(0), &out);
+            out.append("\"");
+            if (cat.equalsC(cs.colText(0))) out.append(" selected");
+            out.append(">");
+            H.esc(cs.colText(0), &out);
+            out.append("</option>");
+        }
+        cs.finalize();
+    }
+    db.unlock();
+    out.append("</select><button type=\"submit\">Search</button> ");
     H.link(&out, "/drugs/new", "+ Add drug");
     out.append("</form>");
 
@@ -55,7 +69,7 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
     sql.append(D.ONHAND);
     sql.append(where);
     sql.append(" ORDER BY d.name LIMIT ?3 OFFSET ?4");
-    out.append("<table><tr><th>Name</th><th>Generic</th><th>Category</th><th>Strength</th><th class=\"num\">Price</th><th class=\"num\">In stock</th><th></th></tr>");
+    out.append("<table><tr><th></th><th>Name</th><th>Generic</th><th>Category</th><th>Strength</th><th class=\"num\">Price</th><th class=\"num\">In stock</th><th>Status</th><th></th></tr>");
     if (db.prepare(sql.cstr(), &st)) {
         st.bindText(1, pat.cstr()); st.bindText(2, cat.cstr());
         st.bindInt(3, CFG.PAGE_SIZE as i64); st.bindInt(4, (page - 1) * (CFG.PAGE_SIZE as i64));
@@ -64,6 +78,8 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
             let low: bool = onhand <= st.colInt(6);
             if (low) out.append("<tr class=\"low\">"); else out.append("<tr>");
             out.append("<td>");
+            H.drugThumb(&out, st.colText(3), "thumb");
+            out.append("</td><td>");
             let href: Str.String;
             href.append("/drugs/");
             href.appendInt(st.colInt(0));
@@ -72,7 +88,7 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
             out.append("</td>");
             H.td(&out, st.colText(2)); H.td(&out, st.colText(3)); H.td(&out, st.colText(4));
             H.tdM(&out, st.colInt(5));
-            out.append("<td class=\"num\">"); out.appendInt(onhand); out.append("</td><td>");
+            out.append("<td class=\"num\">"); out.appendInt(onhand); out.append("</td><td>"); H.stockBadge(&out, onhand, st.colInt(6)); out.append("</td><td>");
             let e: Str.String;
             e.append("/drugs/"); e.appendInt(st.colInt(0)); e.append("/edit");
             H.link(&out, e.cstr(), "Edit");
@@ -252,11 +268,13 @@ function drugDetail(req: HS.Request*, res: HS.Response*) => void {
         if (st.step() == SQ.ROW) {
             found = true;
             H.start(&out, req, st.colText(0), c.rank, c.username.cstr(), c.csrf.cstr());
+            out.append("<div class=\"detail\">");
+            H.drugThumb(&out, st.colText(2), "photo");
             out.append("<p>");
             H.esc(st.colText(1), &out); out.append(" | "); H.esc(st.colText(2), &out); out.append(" | ");
             H.esc(st.colText(3), &out); out.append(" "); H.esc(st.colText(4), &out); out.append(" | ");
             F.money(st.colInt(5), &out); out.append(" | reorder at "); out.appendInt(st.colInt(6));
-            out.append("</p>");
+            out.append("</p></div>");
         }
         st.finalize();
     }

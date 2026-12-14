@@ -1,36 +1,97 @@
-/* Pharmacy Manager: plain CSS, only features OmniBrowser's Ui supports (flex, block, tables, forms). */
-body { min-height: 100vh; margin: 0; font-family: sans-serif; background: #f4f6f8; color: #1d2733; }
-.top { display: flex; flex-direction: row; align-items: center; gap: 16px; padding: 10px 16px; background: #0f5c4d; color: #ffffff; }
-.top a { color: #ffffff; }
-.brand { font-weight: bold; font-size: 18px; margin-right: 12px; }
-.nav { flex: 1; display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px 18px; }
-.nav a { white-space: nowrap; }
-.who { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
-.page { padding: 16px 24px; }
-h1 { font-size: 24px; margin: 8px 0 14px 0; }
-h2 { font-size: 18px; margin: 18px 0 8px 0; }
-a { color: #0b5cad; }
-table { border-collapse: collapse; background: #ffffff; margin: 8px 0; }
-th { background: #e3ebe9; text-align: left; padding: 6px 10px; border: 1px solid #c9d3d1; }
-td { padding: 6px 10px; border: 1px solid #dde4e3; }
+/* Pharmacy Manager stylesheet.
+   Written for OmniBrowser's Ui engine: flex, block, tables, forms only.
+   No border-collapse, text-transform, letter-spacing, ::before/::after, :nth-child or :not().
+   Checked by tools/check_css.py against the engine's property list. Keep text ASCII (bitmap font). */
+
+body { margin: 0; background: #f3f6f5; color: #14262b; font-size: 16px; }
+
+/* ---- top bar ---- */
+.top { display: flex; flex-direction: row; align-items: center; column-gap: 18px; row-gap: 6px; flex-wrap: wrap; padding: 10px 20px; background: #0b4f49; color: #ffffff; border-bottom: 3px solid #17a589; }
+.top a { color: #d9f1ec; text-decoration: none; }
+.top a:hover { color: #ffffff; text-decoration: underline; }
+.brand { font-weight: bold; font-size: 20px; color: #ffffff; margin-right: 10px; }
+.nav { flex-grow: 1; display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 6px; row-gap: 4px; }
+.nav a { white-space: nowrap; padding: 5px 10px; border-radius: 6px; }
+.nav a.on { background: #17a589; color: #ffffff; font-weight: bold; }
+.who { display: flex; flex-direction: row; align-items: center; column-gap: 10px; margin: 0; color: #d9f1ec; }
+.who a { padding: 0px 2px; }
+
+/* ---- page ---- */
+.page { padding: 18px 24px 8px 24px; max-width: 1100px; }
+h1 { font-size: 28px; margin: 6px 0 14px 0; color: #0b3d38; }
+h2 { font-size: 20px; margin: 22px 0 8px 0; color: #0b3d38; }
+p { margin: 8px 0; }
+a { color: #0a6a8a; }
+.muted { color: #5b6f73; }
+.foot { padding: 14px 24px 22px 24px; color: #5b6f73; font-size: 14px; }
+
+/* ---- tables ---- */
+table { background: #ffffff; margin: 8px 0; border: 1px solid #cfdad7; }
+th { background: #dcebe8; color: #0b3d38; text-align: left; padding: 8px 12px; border-bottom: 2px solid #17a589; }
+td { padding: 7px 12px; border-bottom: 1px solid #e2eae8; }
 .num { text-align: right; }
-tr.low td { background: #fff6dd; }
-tr.expired td { background: #fde3e3; }
-tr.total td { font-weight: bold; background: #eef3f2; }
-.flash { padding: 8px 12px; margin: 8px 0; border-radius: 4px; }
-.flash.ok { background: #dff3e4; color: #14532d; }
-.flash.err { background: #fde3e3; color: #7f1d1d; }
-.cards { display: flex; flex-direction: row; gap: 12px; margin: 10px 0; }
-.card { background: #ffffff; padding: 14px 20px; border-radius: 6px; border: 1px solid #dde4e3; }
-.card b { display: block; font-size: 24px; }
-.card.warn { background: #fff6dd; }
-.card.bad { background: #fde3e3; }
-.bar { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 8px 0; }
-.form { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 10px 0; }
-.form label { display: flex; flex-direction: column; gap: 4px; }
-.login { max-width: 340px; margin: 80px auto; background: #ffffff; padding: 24px; border-radius: 8px; border: 1px solid #dde4e3; }
-.login form { display: flex; flex-direction: column; gap: 10px; }
-.login label { display: flex; flex-direction: column; gap: 4px; }
-button { padding: 6px 14px; }
-button.danger { background: #b91c1c; color: #ffffff; }
-.pager { margin: 8px 0; }
+tr.low td { background: #fff4d6; }
+tr.expired td { background: #fde8e6; }
+tr.total td { font-weight: bold; background: #eaf3f1; border-top: 2px solid #17a589; }
+
+/* ---- status badges: <span class="badge ok">In stock</span> ---- */
+.badge { padding: 2px 8px; border-radius: 10px; font-size: 13px; font-weight: bold; white-space: nowrap; }
+.badge.ok { background: #d8f0e2; color: #14532d; }
+.badge.low { background: #fde9b8; color: #7a4a00; }
+.badge.out { background: #fbd5d0; color: #8a1c12; }
+.badge.info { background: #d6e8f5; color: #0b4a6e; }
+
+/* ---- flash messages ---- */
+.flash { padding: 10px 14px; margin: 8px 0; border-radius: 6px; border-left: 5px solid #17a589; }
+.flash.ok { background: #d8f0e2; color: #14532d; border-left: 5px solid #1e9e5a; }
+.flash.err { background: #fde8e6; color: #7f1d1d; border-left: 5px solid #c0392b; }
+
+/* ---- dashboard cards ---- */
+.cards { display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 14px; row-gap: 14px; margin: 10px 0 18px 0; }
+.card { background: #ffffff; padding: 14px 20px; border-radius: 8px; border: 1px solid #cfdad7; border-top: 4px solid #17a589; min-width: 150px; }
+.card b { display: block; font-size: 26px; color: #0b3d38; }
+.card span { color: #5b6f73; font-size: 14px; }
+.card.warn { border-top: 4px solid #e0a100; background: #fffaea; }
+.card.bad { border-top: 4px solid #c0392b; background: #fff3f1; }
+.card.money { border-top: 4px solid #0a6a8a; }
+
+/* two panels side by side on wide windows, stacked on narrow ones */
+.cols { display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 24px; row-gap: 8px; }
+.col { flex-grow: 1; flex-basis: 380px; }
+
+/* ---- forms ---- */
+.bar { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 8px; margin: 8px 0 12px 0; }
+.form { display: flex; flex-direction: column; row-gap: 12px; max-width: 440px; margin: 10px 0; background: #ffffff; padding: 16px 18px; border: 1px solid #cfdad7; border-radius: 8px; }
+.form label { display: flex; flex-direction: column; row-gap: 4px; color: #2b4348; }
+.login { max-width: 360px; margin: 70px auto; background: #ffffff; padding: 26px; border-radius: 10px; border: 1px solid #cfdad7; border-top: 5px solid #17a589; }
+.login h1 { margin-top: 0; }
+.login form { display: flex; flex-direction: column; row-gap: 12px; }
+.login label { display: flex; flex-direction: column; row-gap: 4px; }
+
+button { padding: 7px 16px; background: #0b4f49; color: #ffffff; border: 1px solid #083e3a; border-radius: 6px; cursor: pointer; }
+button:hover { background: #17a589; border-color: #17a589; }
+button.danger { background: #b42318; border-color: #8a1c12; }
+button.danger:hover { background: #d92d20; }
+button.quiet { background: #e8f0ee; color: #0b3d38; border-color: #bccfcb; }
+button.quiet:hover { background: #d3e5e1; }
+.top button { background: #17a589; border-color: #17a589; padding: 4px 12px; }
+.top button:hover { background: #1fbf9f; }
+
+.pager { margin: 10px 0; color: #5b6f73; }
+
+/* ---- images (all optional; see README for the list) ---- */
+.logo { width: 36px; height: 36px; margin-right: 10px; }
+.banner { width: 308px; height: 82px; border-radius: 8px; margin-bottom: 14px; }
+.thumb { width: 40px; height: 40px; border-radius: 6px; }
+.photo { width: 96px; height: 96px; border-radius: 10px; border: 1px solid #cfdad7; }
+.detail { display: flex; flex-direction: row; align-items: center; column-gap: 16px; margin: 6px 0 10px 0; }
+.brand { display: flex; flex-direction: row; align-items: center; }
+
+/* ---- narrow windows ---- */
+@media (max-width: 760px) {
+  .page { padding: 12px 10px; }
+  .top { padding: 8px 10px; }
+  h1 { font-size: 24px; }
+  .card { min-width: 120px; padding: 10px 12px; }
+  .login { margin: 24px 10px; }
+}

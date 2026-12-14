@@ -15,7 +15,9 @@ function loginPage(req: HS.Request*, res: HS.Response*) => void {
     if (A.loadCtx(req, &c)) { A.ctxFree(&c); res.redirect("/", 303); return; }
     A.ctxFree(&c);
     let out: Str.String;
-    out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\"><h1>Pharmacy Manager</h1>");
+    out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\">");
+    H.img(&out, "img/login-banner.jpg", "banner", "Pharmacy");
+    out.append("<h1>Pharmacy Manager</h1>");
     H.flashOf(&out, req);
     out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form></div></body></html>");
     res.html(out.cstr());
@@ -90,17 +92,58 @@ function dashboard(req: HS.Request*, res: HS.Response*) => void {
     out.appendInt(nExp);
     out.append("</b><span>batches expiring in 30 days</span></div><div class=\"card bad\"><b>");
     out.appendInt(nExpired);
-    out.append("</b><span>expired batches with stock</span></div><div class=\"card\"><b>");
+    out.append("</b><span>expired batches with stock</span></div><div class=\"card money\"><b>");
     F.money(salesToday, &out);
     out.append("</b><span>sales today (");
     out.appendInt(nSalesToday);
     out.append(")</span></div></div>");
     if (c.rank >= 2) {
-        out.append("<p>");
-        H.link(&out, "/reports/low-stock", "Low-stock report");
+        let st: SQ.Stmt;
+        let sql: Str.String;
+        out.append("<div class=\"cols\"><div class=\"col\"><h2>Needs attention</h2>");
+        sql.append("SELECT id, name, oh, rl FROM (SELECT d.id AS id, d.name AS name, ");
+        sql.append(D.ONHAND);
+        sql.append(" AS oh, d.reorder_level AS rl FROM drugs d WHERE d.active = 1) WHERE oh <= rl ORDER BY oh, name LIMIT 8");
+        out.append("<table><tr><th>Drug</th><th class=\"num\">On hand</th><th class=\"num\">Reorder at</th><th>Status</th></tr>");
+        db.lock();
+        if (db.prepare(sql.cstr(), &st)) {
+            while (st.step() == SQ.ROW) {
+                out.append("<tr><td>");
+                let href: Str.String;
+                href.append("/drugs/");
+                href.appendInt(st.colInt(0));
+                H.link(&out, href.cstr(), st.colText(1));
+                href.free();
+                out.append("</td>");
+                H.tdI(&out, st.colInt(2));
+                H.tdI(&out, st.colInt(3));
+                out.append("<td>");
+                H.stockBadge(&out, st.colInt(2), st.colInt(3));
+                out.append("</td></tr>");
+            }
+            st.finalize();
+        }
+        db.unlock();
+        out.append("</table><p>");
+        H.link(&out, "/reports/low-stock", "Full low-stock report");
         out.append(" | ");
         H.link(&out, "/reports/expiring", "Expiring soon");
-        out.append("</p>");
+        out.append("</p></div><div class=\"col\"><h2>Top sellers, last 30 days</h2>");
+        out.append("<table><tr><th>Drug</th><th class=\"num\">Units</th><th class=\"num\">Revenue</th></tr>");
+        db.lock();
+        if (db.prepare("SELECT d.name, SUM(si.qty), SUM(si.qty * si.unit_cents) FROM sale_items si JOIN sales s ON s.id = si.sale_id JOIN drugs d ON d.id = si.drug_id WHERE s.created_at >= datetime('now', 'localtime', '-30 days') GROUP BY d.id ORDER BY SUM(si.qty) DESC LIMIT 8", &st)) {
+            while (st.step() == SQ.ROW) {
+                out.append("<tr>");
+                H.td(&out, st.colText(0));
+                H.tdI(&out, st.colInt(1));
+                H.tdM(&out, st.colInt(2));
+                out.append("</tr>");
+            }
+            st.finalize();
+        }
+        db.unlock();
+        out.append("</table><p class=\"muted\">Based on completed sales.</p></div></div>");
+        sql.free();
     }
     H.finish(&out);
     res.html(out.cstr());

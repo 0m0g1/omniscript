@@ -1,6 +1,7 @@
 // pharmacy/server/main.os -- start the pharmacy site. Run from the project root:
-//   .\bin\Release-windows-x86_64\Osengine.exe examples\programs\pharmacy\server\main.os  (from the project root)
-// then open http://localhost:8080 in a browser (OmniBrowser: set START or type the address).
+//   os examples/programs/pharmacy/server/main.os --watch
+// then open http://localhost:8090 (the port is PORT in config.os) in any browser, including OmniBrowser
+// (examples/graphics/osbrowser/browser/main.os: type the address in its address bar).
 // First run creates pharmacy/data/pharmacy.db with sample drugs and three accounts:
 //   admin / admin123    pharmacist / pharm123    cashier / cashier123   (change them from Users > Add user)
 module Console = import "standard/1/Console.os";
@@ -14,6 +15,8 @@ module PS = import "pharmacy/server/pages_stock.os";
 module PL = import "pharmacy/server/pages_sales.os";
 module PR = import "pharmacy/server/pages_reports.os";
 module PU = import "pharmacy/server/pages_users.os";
+module PSU = import "pharmacy/server/pages_suppliers.os";
+module PAC = import "pharmacy/server/pages_account.os";
 
 // Route handlers must be passed as local function names, so each page function gets a one-line wrapper here.
 function h_loginPage(req: HS.Request*, res: HS.Response*) => void { PA.loginPage(req, res); }
@@ -46,6 +49,12 @@ function h_salesReport(req: HS.Request*, res: HS.Response*) => void { PR.salesRe
 function h_usersPage(req: HS.Request*, res: HS.Response*) => void { PU.usersPage(req, res); }
 function h_userNewPost(req: HS.Request*, res: HS.Response*) => void { PU.userNewPost(req, res); }
 function h_userTogglePost(req: HS.Request*, res: HS.Response*) => void { PU.userTogglePost(req, res); }
+function h_suppliersPage(req: HS.Request*, res: HS.Response*) => void { PSU.suppliersPage(req, res); }
+function h_supplierNewPost(req: HS.Request*, res: HS.Response*) => void { PSU.supplierNewPost(req, res); }
+function h_supplierEditPage(req: HS.Request*, res: HS.Response*) => void { PSU.supplierEditPage(req, res); }
+function h_supplierEditPost(req: HS.Request*, res: HS.Response*) => void { PSU.supplierEditPost(req, res); }
+function h_accountPage(req: HS.Request*, res: HS.Response*) => void { PAC.accountPage(req, res); }
+function h_passwordPost(req: HS.Request*, res: HS.Response*) => void { PAC.passwordPost(req, res); }
 
 function main() => int {
     if (!D.init()) {
@@ -87,9 +96,16 @@ function main() => int {
     srv.post("/users/new", h_userNewPost);
     srv.post("/users/:id/toggle", h_userTogglePost);
 
+    srv.get("/suppliers", h_suppliersPage);
+    srv.post("/suppliers/new", h_supplierNewPost);
+    srv.get("/suppliers/:id/edit", h_supplierEditPage);
+    srv.post("/suppliers/:id/edit", h_supplierEditPost);
+    srv.get("/account", h_accountPage);
+    srv.post("/account/password", h_passwordPost);
+
     srv.serveStatic("/static", CFG.STATIC_DIR);
 
-    Console.println("Pharmacy site running at http://localhost:8090  (Ctrl+C to stop)");
+    Console.println(`Pharmacy site running at http://localhost:${CFG.PORT as int}  (Ctrl+C to stop)`);
     if (!srv.listen(CFG.PORT)) {
         Console.error("Could not listen on the port (already in use?).");
         return 1;

@@ -1,0 +1,832 @@
+diff --git a/examples/programs/pharmacy/README.md b/examples/programs/pharmacy/README.md
+new file mode 100644
+index 00000000..c69a5b6b
+--- /dev/null
++++ b/examples/programs/pharmacy/README.md
+@@ -0,0 +1,68 @@
++# Pharmacy Manager
++
++A pharmacy stock and sales site written in OmniScript, served by OmniScript's own `HttpServer.os`, stored in SQLite.
++
++## Run
++
++From the repository root:
++
++    os examples/programs/pharmacy/server/main.os --watch
++
++Open `http://localhost:8090` in any browser (change `PORT` in `server/config.os`).
++First run creates `data/pharmacy.db` with sample drugs and three accounts:
++
++| Username | Password | Role |
++|---|---|---|
++| admin | admin123 | everything, including Users |
++| pharmacist | pharm123 | drugs, stock, suppliers, reports, sales |
++| cashier | cashier123 | New sale and Sales only |
++
++Change these from **Users** (admin) or **Account** (click your name, top right).
++
++## Pages
++
++Dashboard (counts, needs-attention list, top sellers), Drugs (search, category filter, stock status), Receive stock,
++Stock movements, New sale and receipts, Sales, Suppliers, Reports (low stock with CSV, expiring, sales summary),
++Users, Account (change password).
++
++## OmniBrowser compatibility
++
++The site is written for the OmniScript browser (`examples/graphics/osbrowser/browser/main.os`) as well as normal browsers:
++
++- Plain server-rendered HTML and forms; no JavaScript is needed. POST forms, redirects (303) and the session cookie are
++  all handled by the browser's loader.
++- `static/app.css` only uses properties in the engine's supported list
++  (`standard/1/Ui/Css/Properties/Property.os`). Check after editing the CSS:
++
++      python3 examples/programs/pharmacy/tools/check_css.py
++
++- Not available in that engine, so not used: `border-collapse`, `text-transform`, `letter-spacing`, `::before`/`::after`,
++  `:nth-child`, `:not()`, `position: sticky`, multi-line `<textarea>`, date pickers (dates are typed as `YYYY-MM-DD`).
++- The browser draws one bitmap font and decodes UTF-8 poorly, so page text is kept to ASCII.
++- Submit buttons are not sent with a form, so every action is its own form with hidden fields (as the existing pages do).
++
++## Images
++
++All pictures are optional: a missing file is simply not shown. Put them in `static/` exactly as named
++(OmniBrowser decodes PNG, JPG, GIF, BMP and WebP; use PNG/JPG).
++
++| File | Size to save at | Shown where |
++|---|---|---|
++| `static/img/logo.png` | 64 x 64 (square) | top bar, next to the name |
++| `static/img/login-banner.jpg` | 616 x 164 | login card |
++| `static/img/cat/default.jpg` | 96 x 96 (square) | any drug whose category has no picture |
++| `static/img/cat/analgesic.jpg` | 96 x 96 | Drugs list and drug page |
++| `static/img/cat/antibiotic.jpg` | 96 x 96 | same |
++| `static/img/cat/antidiabetic.jpg` | 96 x 96 | same |
++| `static/img/cat/cardiovascular.jpg` | 96 x 96 | same |
++| `static/img/cat/gastrointestinal.jpg` | 96 x 96 | same |
++| `static/img/cat/antihistamine.jpg` | 96 x 96 | same |
++| `static/img/cat/respiratory.jpg` | 96 x 96 | same |
++| `static/img/cat/rehydration.jpg` | 96 x 96 | same |
++| `static/img/cat/supplement.jpg` | 96 x 96 | same |
++| `static/img/cat/antimalarial.jpg` | 96 x 96 | same |
++
++A category picture is named after the category in lowercase letters and digits only
++("Cold & Flu" -> `coldflu.jpg`), so a new category can get its own picture the same way.
++Keep the exact pixel sizes (the browser has no `object-fit`, so it stretches to the box).
++Resize/crop with ImageMagick: `magick in.jpg -resize 96x96^ -gravity center -extent 96x96 out.jpg`.
+diff --git a/examples/programs/pharmacy/server/html.os b/examples/programs/pharmacy/server/html.os
+index ae888a65..5b941b7a 100644
+--- a/examples/programs/pharmacy/server/html.os
++++ b/examples/programs/pharmacy/server/html.os
+@@ -3,6 +3,9 @@ module Str = import "standard/1/String.os";
+ module HS = import "standard/1/HttpServer.os";
+ module Text = import "standard/1/Text.os";
+ module F = import "pharmacy/server/fmt.os";
++module CStr = import "standard/1/c/string.os";
++module Fs = import "standard/1/fs.os";
++module CFG = import "pharmacy/server/config.os";
+ 
+ function esc(s: char*, out: Str.String*) => void {
+     let i: u64 = 0;
+@@ -34,8 +37,88 @@ function link(out: Str.String*, href: char*, label: char*) => void {
+     out.append("</a>");
+ }
+ 
++// ---- images: every picture is optional. A missing file is skipped, so the site works before the images are added. ----
++// true when static/<rel> exists on disk
++function staticExists(rel: char*) => bool {
++    let p: Str.String;
++    p.append(CFG.STATIC_DIR);
++    p.append("/");
++    p.append(rel);
++    let size: u64 = 0;
++    let ok: bool = Fs.fileSize(p.cstr(), &size);
++    p.free();
++    return ok;
++}
++
++// <img> for static/<rel> when the file exists; returns false (and prints nothing) when it does not
++function img(out: Str.String*, rel: char*, cls: char*, alt: char*) => bool {
++    if (!staticExists(rel)) return false;
++    out.append("<img class=\"");
++    out.append(cls);
++    out.append("\" src=\"/static/");
++    out.append(rel);
++    out.append("\" alt=\"");
++    esc(alt, out);
++    out.append("\">");
++    return true;
++}
++
++// "Gastrointestinal" -> "gastrointestinal": lowercase letters and digits only
++function catSlug(cat: char*, out: Str.String*) => void {
++    let i: u64 = 0;
++    while ((cat[i] as int) != 0) {
++        let c: int = cat[i] as int;
++        if (c >= 65 && c <= 90) out.appendChar((c + 32) as char);
++        else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) out.appendChar(cat[i]);
++        i = i + 1;
++    }
++}
++
++// picture for a drug category: img/cat/<category>.jpg, else img/cat/default.jpg, else nothing
++function drugThumb(out: Str.String*, category: char*, cls: char*) => void {
++    let rel: Str.String;
++    rel.append("img/cat/");
++    catSlug(category, &rel);
++    rel.append(".jpg");
++    if (!img(out, rel.cstr(), cls, category)) img(out, "img/cat/default.jpg", cls, "Drug");
++    rel.free();
++}
++
++// <span class="badge KIND">text</span>   KIND: ok | low | out | info
++function badge(out: Str.String*, kind: char*, text: char*) => void {
++    out.append("<span class=\"badge ");
++    out.append(kind);
++    out.append("\">");
++    esc(text, out);
++    out.append("</span>");
++}
++
++// stock badge for a drug: out of stock, at/below its reorder level, or fine
++function stockBadge(out: Str.String*, onhand: i64, reorder: i64) => void {
++    if (onhand <= 0) badge(out, "out", "Out of stock");
++    else if (onhand <= reorder) badge(out, "low", "Low");
++    else badge(out, "ok", "In stock");
++}
++
++// which nav entry a page title belongs to (report sub-pages light up Reports)
++function navGroup(title: char*) => char* {
++    if (CStr.strcmp(title, "Low stock") == 0 || CStr.strcmp(title, "Expiring stock") == 0 || CStr.strcmp(title, "Sales summary") == 0) return "Reports";
++    if (CStr.strcmp(title, "Adjust stock") == 0) return "Stock movements";
++    return title;
++}
++
++function navLink(out: Str.String*, href: char*, label: char*, group: char*) => void {
++    out.append("<a");
++    if (CStr.strcmp(label, group) == 0) out.append(" class=\"on\"");
++    out.append(" href=\"");
++    esc(href, out);
++    out.append("\">");
++    esc(label, out);
++    out.append("</a>");
++}
++
+ function td(out: Str.String*, s: char*) => void { out.append("<td>"); esc(s, out); out.append("</td>"); }
+-function tdI(out: Str.String*, v: i64) => void { out.append("<td>"); out.appendInt(v); out.append("</td>"); }
++function tdI(out: Str.String*, v: i64) => void { out.append("<td class=\"num\">"); out.appendInt(v); out.append("</td>"); }
+ function tdM(out: Str.String*, cents: i64) => void { out.append("<td class=\"num\">"); F.money(cents, out); out.append("</td>"); }
+ 
+ function flashOf(out: Str.String*, req: HS.Request*) => void {
+@@ -51,15 +134,18 @@ function start(out: Str.String*, req: HS.Request*, title: char*, rank: int, user
+     out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>");
+     esc(title, out);
+     out.append(" - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body>");
+-    out.append("<div class=\"top\"><span class=\"brand\">Pharmacy Manager</span><span class=\"nav\">");
+-    link(out, "/", "Dashboard");
+-    if (rank >= 2) { link(out, "/drugs", "Drugs"); link(out, "/stock/receive", "Receive stock"); link(out, "/stock/movements", "Movements"); }
+-    link(out, "/sales/new", "New sale");
+-    link(out, "/sales", "Sales");
+-    if (rank >= 2) link(out, "/reports", "Reports");
+-    if (rank >= 3) link(out, "/users", "Users");
++    let group: char* = navGroup(title);
++    out.append("<div class=\"top\"><span class=\"brand\">");
++    img(out, "img/logo.png", "logo", "");
++    out.append("Pharmacy Manager</span><span class=\"nav\">");
++    navLink(out, "/", "Dashboard", group);
++    if (rank >= 2) { navLink(out, "/drugs", "Drugs", group); navLink(out, "/stock/receive", "Receive stock", group); navLink(out, "/stock/movements", "Stock movements", group); }
++    navLink(out, "/sales/new", "New sale", group);
++    navLink(out, "/sales", "Sales", group);
++    if (rank >= 2) { navLink(out, "/suppliers", "Suppliers", group); navLink(out, "/reports", "Reports", group); }
++    if (rank >= 3) navLink(out, "/users", "Users", group);
+     out.append("</span><form class=\"who\" method=\"post\" action=\"/logout\">");
+-    esc(username, out);
++    navLink(out, "/account", username, group);
+     out.append(" ");
+     csrf(out, token);
+     out.append("<button type=\"submit\">Log out</button></form></div><div class=\"page\"><h1>");
+@@ -68,7 +154,7 @@ function start(out: Str.String*, req: HS.Request*, title: char*, rank: int, user
+     flashOf(out, req);
+ }
+ 
+-function finish(out: Str.String*) => void { out.append("</div></body></html>"); }
++function finish(out: Str.String*) => void { out.append("</div><div class=\"foot\">Pharmacy Manager</div></body></html>"); }
+ 
+ // 303 redirect to path?key=message
+ function redirectMsg(res: HS.Response*, path: char*, key: char*, msg: char*) => void {
+diff --git a/examples/programs/pharmacy/server/main.os b/examples/programs/pharmacy/server/main.os
+index 616b7fe9..82696b12 100644
+--- a/examples/programs/pharmacy/server/main.os
++++ b/examples/programs/pharmacy/server/main.os
+@@ -1,6 +1,7 @@
+ // pharmacy/server/main.os -- start the pharmacy site. Run from the project root:
+-//   .\bin\Release-windows-x86_64\Osengine.exe examples\programs\pharmacy\server\main.os  (from the project root)
+-// then open http://localhost:8080 in a browser (OmniBrowser: set START or type the address).
++//   os examples/programs/pharmacy/server/main.os --watch
++// then open http://localhost:8090 (the port is PORT in config.os) in any browser, including OmniBrowser
++// (examples/graphics/osbrowser/browser/main.os: type the address in its address bar).
+ // First run creates pharmacy/data/pharmacy.db with sample drugs and three accounts:
+ //   admin / admin123    pharmacist / pharm123    cashier / cashier123   (change them from Users > Add user)
+ module Console = import "standard/1/Console.os";
+@@ -14,6 +15,8 @@ module PS = import "pharmacy/server/pages_stock.os";
+ module PL = import "pharmacy/server/pages_sales.os";
+ module PR = import "pharmacy/server/pages_reports.os";
+ module PU = import "pharmacy/server/pages_users.os";
++module PSU = import "pharmacy/server/pages_suppliers.os";
++module PAC = import "pharmacy/server/pages_account.os";
+ 
+ // Route handlers must be passed as local function names, so each page function gets a one-line wrapper here.
+ function h_loginPage(req: HS.Request*, res: HS.Response*) => void { PA.loginPage(req, res); }
+@@ -46,6 +49,12 @@ function h_salesReport(req: HS.Request*, res: HS.Response*) => void { PR.salesRe
+ function h_usersPage(req: HS.Request*, res: HS.Response*) => void { PU.usersPage(req, res); }
+ function h_userNewPost(req: HS.Request*, res: HS.Response*) => void { PU.userNewPost(req, res); }
+ function h_userTogglePost(req: HS.Request*, res: HS.Response*) => void { PU.userTogglePost(req, res); }
++function h_suppliersPage(req: HS.Request*, res: HS.Response*) => void { PSU.suppliersPage(req, res); }
++function h_supplierNewPost(req: HS.Request*, res: HS.Response*) => void { PSU.supplierNewPost(req, res); }
++function h_supplierEditPage(req: HS.Request*, res: HS.Response*) => void { PSU.supplierEditPage(req, res); }
++function h_supplierEditPost(req: HS.Request*, res: HS.Response*) => void { PSU.supplierEditPost(req, res); }
++function h_accountPage(req: HS.Request*, res: HS.Response*) => void { PAC.accountPage(req, res); }
++function h_passwordPost(req: HS.Request*, res: HS.Response*) => void { PAC.passwordPost(req, res); }
+ 
+ function main() => int {
+     if (!D.init()) {
+@@ -87,9 +96,16 @@ function main() => int {
+     srv.post("/users/new", h_userNewPost);
+     srv.post("/users/:id/toggle", h_userTogglePost);
+ 
++    srv.get("/suppliers", h_suppliersPage);
++    srv.post("/suppliers/new", h_supplierNewPost);
++    srv.get("/suppliers/:id/edit", h_supplierEditPage);
++    srv.post("/suppliers/:id/edit", h_supplierEditPost);
++    srv.get("/account", h_accountPage);
++    srv.post("/account/password", h_passwordPost);
++
+     srv.serveStatic("/static", CFG.STATIC_DIR);
+ 
+-    Console.println("Pharmacy site running at http://localhost:8090  (Ctrl+C to stop)");
++    Console.println(`Pharmacy site running at http://localhost:${CFG.PORT as int}  (Ctrl+C to stop)`);
+     if (!srv.listen(CFG.PORT)) {
+         Console.error("Could not listen on the port (already in use?).");
+         return 1;
+diff --git a/examples/programs/pharmacy/server/pages_account.os b/examples/programs/pharmacy/server/pages_account.os
+new file mode 100644
+index 00000000..60509e05
+--- /dev/null
++++ b/examples/programs/pharmacy/server/pages_account.os
+@@ -0,0 +1,80 @@
++// pharmacy/server/pages_account.os -- the signed-in user's own account: details and change password.
++module Str = import "standard/1/String.os";
++module SQ = import "standard/1/Sqlite.os";
++module HS = import "standard/1/HttpServer.os";
++module CR = import "standard/1/Crypto.os";
++module CStr = import "standard/1/c/string.os";
++module H = import "pharmacy/server/html.os";
++module A = import "pharmacy/server/auth.os";
++module D = import "pharmacy/server/db.os";
++module FM = import "pharmacy/server/forms.os";
++
++function accountPage(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    if (!A.need(req, res, &c, 1)) return;
++    let db: SQ.Db* = D.handle();
++    let st: SQ.Stmt;
++    let out: Str.String;
++    H.start(&out, req, "Account", c.rank, c.username.cstr(), c.csrf.cstr());
++    out.append("<table><tr><th>Username</th><th>Name</th><th>Role</th><th>Member since</th></tr><tr>");
++    db.lock();
++    if (db.prepare("SELECT username, full_name, role, created_at FROM users WHERE id = ?", &st)) {
++        st.bindInt(1, c.userId);
++        if (st.step() == SQ.ROW) { H.td(&out, st.colText(0)); H.td(&out, st.colText(1)); H.td(&out, st.colText(2)); H.td(&out, st.colText(3)); }
++        st.finalize();
++    }
++    db.unlock();
++    out.append("</tr></table><h2>Change password</h2><form class=\"form\" method=\"post\" action=\"/account/password\">");
++    H.csrf(&out, c.csrf.cstr());
++    out.append("<label>Current password<input type=\"password\" name=\"current\"></label>");
++    out.append("<label>New password (at least 8 characters)<input type=\"password\" name=\"new1\"></label>");
++    out.append("<label>New password again<input type=\"password\" name=\"new2\"></label>");
++    out.append("<button type=\"submit\">Change password</button></form>");
++    H.finish(&out);
++    res.html(out.cstr());
++    out.free();
++    A.ctxFree(&c);
++}
++
++function passwordPost(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    let f: FM.Form;
++    if (!A.needPost(req, res, &c, &f, 1)) return;
++    let db: SQ.Db* = D.handle();
++    let err: char* = nullptr;
++    if (CStr.strlen(f.get("new1")) < 8) err = "The new password must be at least 8 characters.";
++    else if (CStr.strlen(f.get("new1")) > 200) err = "The new password is too long.";
++    else if (CStr.strcmp(f.get("new1"), f.get("new2")) != 0) err = "The two new passwords do not match.";
++    if (err == nullptr) {
++        let st: SQ.Stmt;
++        let good: bool = false;
++        db.lock();
++        if (db.prepare("SELECT pass_hash FROM users WHERE id = ?", &st)) {
++            st.bindInt(1, c.userId);
++            if (st.step() == SQ.ROW) good = CR.verifyPassword(f.get("current"), st.colText(0));
++            st.finalize();
++        }
++        db.unlock();
++        if (!good) err = "The current password is not correct.";
++    }
++    if (err == nullptr) {
++        let h: Str.String;
++        let ok: bool = A.hashPw(f.get("new1"), &h);
++        if (ok) {
++            let st2: SQ.Stmt;
++            ok = false;
++            db.lock();
++            if (db.prepare("UPDATE users SET pass_hash = ? WHERE id = ?", &st2)) {
++                st2.bindText(1, h.cstr()); st2.bindInt(2, c.userId);
++                ok = st2.step() == SQ.DONE;
++                st2.finalize();
++            }
++            db.unlock();
++        }
++        h.free();
++        if (!ok) err = "Could not change the password.";
++    }
++    if (err != nullptr) H.redirectMsg(res, "/account", "err", err);
++    else H.redirectMsg(res, "/account", "ok", "Password changed.");
++    A.release(&c, &f);
++}
+diff --git a/examples/programs/pharmacy/server/pages_auth.os b/examples/programs/pharmacy/server/pages_auth.os
+index fcd44aca..4ff6bd22 100644
+--- a/examples/programs/pharmacy/server/pages_auth.os
++++ b/examples/programs/pharmacy/server/pages_auth.os
+@@ -15,7 +15,9 @@ function loginPage(req: HS.Request*, res: HS.Response*) => void {
+     if (A.loadCtx(req, &c)) { A.ctxFree(&c); res.redirect("/", 303); return; }
+     A.ctxFree(&c);
+     let out: Str.String;
+-    out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\"><h1>Pharmacy Manager</h1>");
++    out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Log in - Pharmacy</title><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body><div class=\"login\">");
++    H.img(&out, "img/login-banner.jpg", "banner", "Pharmacy");
++    out.append("<h1>Pharmacy Manager</h1>");
+     H.flashOf(&out, req);
+     out.append("<form method=\"post\" action=\"/login\"><label>Username<input type=\"text\" name=\"username\"></label><label>Password<input type=\"password\" name=\"password\"></label><button type=\"submit\">Log in</button></form></div></body></html>");
+     res.html(out.cstr());
+@@ -90,17 +92,58 @@ function dashboard(req: HS.Request*, res: HS.Response*) => void {
+     out.appendInt(nExp);
+     out.append("</b><span>batches expiring in 30 days</span></div><div class=\"card bad\"><b>");
+     out.appendInt(nExpired);
+-    out.append("</b><span>expired batches with stock</span></div><div class=\"card\"><b>");
++    out.append("</b><span>expired batches with stock</span></div><div class=\"card money\"><b>");
+     F.money(salesToday, &out);
+     out.append("</b><span>sales today (");
+     out.appendInt(nSalesToday);
+     out.append(")</span></div></div>");
+     if (c.rank >= 2) {
+-        out.append("<p>");
+-        H.link(&out, "/reports/low-stock", "Low-stock report");
++        let st: SQ.Stmt;
++        let sql: Str.String;
++        out.append("<div class=\"cols\"><div class=\"col\"><h2>Needs attention</h2>");
++        sql.append("SELECT id, name, oh, rl FROM (SELECT d.id AS id, d.name AS name, ");
++        sql.append(D.ONHAND);
++        sql.append(" AS oh, d.reorder_level AS rl FROM drugs d WHERE d.active = 1) WHERE oh <= rl ORDER BY oh, name LIMIT 8");
++        out.append("<table><tr><th>Drug</th><th class=\"num\">On hand</th><th class=\"num\">Reorder at</th><th>Status</th></tr>");
++        db.lock();
++        if (db.prepare(sql.cstr(), &st)) {
++            while (st.step() == SQ.ROW) {
++                out.append("<tr><td>");
++                let href: Str.String;
++                href.append("/drugs/");
++                href.appendInt(st.colInt(0));
++                H.link(&out, href.cstr(), st.colText(1));
++                href.free();
++                out.append("</td>");
++                H.tdI(&out, st.colInt(2));
++                H.tdI(&out, st.colInt(3));
++                out.append("<td>");
++                H.stockBadge(&out, st.colInt(2), st.colInt(3));
++                out.append("</td></tr>");
++            }
++            st.finalize();
++        }
++        db.unlock();
++        out.append("</table><p>");
++        H.link(&out, "/reports/low-stock", "Full low-stock report");
+         out.append(" | ");
+         H.link(&out, "/reports/expiring", "Expiring soon");
+-        out.append("</p>");
++        out.append("</p></div><div class=\"col\"><h2>Top sellers, last 30 days</h2>");
++        out.append("<table><tr><th>Drug</th><th class=\"num\">Units</th><th class=\"num\">Revenue</th></tr>");
++        db.lock();
++        if (db.prepare("SELECT d.name, SUM(si.qty), SUM(si.qty * si.unit_cents) FROM sale_items si JOIN sales s ON s.id = si.sale_id JOIN drugs d ON d.id = si.drug_id WHERE s.created_at >= datetime('now', 'localtime', '-30 days') GROUP BY d.id ORDER BY SUM(si.qty) DESC LIMIT 8", &st)) {
++            while (st.step() == SQ.ROW) {
++                out.append("<tr>");
++                H.td(&out, st.colText(0));
++                H.tdI(&out, st.colInt(1));
++                H.tdM(&out, st.colInt(2));
++                out.append("</tr>");
++            }
++            st.finalize();
++        }
++        db.unlock();
++        out.append("</table><p class=\"muted\">Based on completed sales.</p></div></div>");
++        sql.free();
+     }
+     H.finish(&out);
+     res.html(out.cstr());
+diff --git a/examples/programs/pharmacy/server/pages_drugs.os b/examples/programs/pharmacy/server/pages_drugs.os
+index 8a0be3cb..5340f24a 100644
+--- a/examples/programs/pharmacy/server/pages_drugs.os
++++ b/examples/programs/pharmacy/server/pages_drugs.os
+@@ -32,9 +32,23 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
+     H.start(&out, req, "Drugs", c.rank, c.username.cstr(), c.csrf.cstr());
+     out.append("<form class=\"bar\" method=\"get\" action=\"/drugs\"><input type=\"text\" name=\"q\" placeholder=\"Search name or generic\" value=\"");
+     H.esc(q.cstr(), &out);
+-    out.append("\"><input type=\"text\" name=\"cat\" placeholder=\"Category\" value=\"");
+-    H.esc(cat.cstr(), &out);
+-    out.append("\"><button type=\"submit\">Search</button> ");
++    out.append("\"><select name=\"cat\"><option value=\"\">All categories</option>");
++    let cs: SQ.Stmt;
++    db.lock();
++    if (db.prepare("SELECT DISTINCT category FROM drugs WHERE active = 1 AND category <> '' ORDER BY category", &cs)) {
++        while (cs.step() == SQ.ROW) {
++            out.append("<option value=\"");
++            H.esc(cs.colText(0), &out);
++            out.append("\"");
++            if (cat.equalsC(cs.colText(0))) out.append(" selected");
++            out.append(">");
++            H.esc(cs.colText(0), &out);
++            out.append("</option>");
++        }
++        cs.finalize();
++    }
++    db.unlock();
++    out.append("</select><button type=\"submit\">Search</button> ");
+     H.link(&out, "/drugs/new", "+ Add drug");
+     out.append("</form>");
+ 
+@@ -55,7 +69,7 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
+     sql.append(D.ONHAND);
+     sql.append(where);
+     sql.append(" ORDER BY d.name LIMIT ?3 OFFSET ?4");
+-    out.append("<table><tr><th>Name</th><th>Generic</th><th>Category</th><th>Strength</th><th class=\"num\">Price</th><th class=\"num\">In stock</th><th></th></tr>");
++    out.append("<table><tr><th></th><th>Name</th><th>Generic</th><th>Category</th><th>Strength</th><th class=\"num\">Price</th><th class=\"num\">In stock</th><th>Status</th><th></th></tr>");
+     if (db.prepare(sql.cstr(), &st)) {
+         st.bindText(1, pat.cstr()); st.bindText(2, cat.cstr());
+         st.bindInt(3, CFG.PAGE_SIZE as i64); st.bindInt(4, (page - 1) * (CFG.PAGE_SIZE as i64));
+@@ -64,6 +78,8 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
+             let low: bool = onhand <= st.colInt(6);
+             if (low) out.append("<tr class=\"low\">"); else out.append("<tr>");
+             out.append("<td>");
++            H.drugThumb(&out, st.colText(3), "thumb");
++            out.append("</td><td>");
+             let href: Str.String;
+             href.append("/drugs/");
+             href.appendInt(st.colInt(0));
+@@ -72,7 +88,7 @@ function drugsList(req: HS.Request*, res: HS.Response*) => void {
+             out.append("</td>");
+             H.td(&out, st.colText(2)); H.td(&out, st.colText(3)); H.td(&out, st.colText(4));
+             H.tdM(&out, st.colInt(5));
+-            out.append("<td class=\"num\">"); out.appendInt(onhand); out.append("</td><td>");
++            out.append("<td class=\"num\">"); out.appendInt(onhand); out.append("</td><td>"); H.stockBadge(&out, onhand, st.colInt(6)); out.append("</td><td>");
+             let e: Str.String;
+             e.append("/drugs/"); e.appendInt(st.colInt(0)); e.append("/edit");
+             H.link(&out, e.cstr(), "Edit");
+@@ -252,11 +268,13 @@ function drugDetail(req: HS.Request*, res: HS.Response*) => void {
+         if (st.step() == SQ.ROW) {
+             found = true;
+             H.start(&out, req, st.colText(0), c.rank, c.username.cstr(), c.csrf.cstr());
++            out.append("<div class=\"detail\">");
++            H.drugThumb(&out, st.colText(2), "photo");
+             out.append("<p>");
+             H.esc(st.colText(1), &out); out.append(" | "); H.esc(st.colText(2), &out); out.append(" | ");
+             H.esc(st.colText(3), &out); out.append(" "); H.esc(st.colText(4), &out); out.append(" | ");
+             F.money(st.colInt(5), &out); out.append(" | reorder at "); out.appendInt(st.colInt(6));
+-            out.append("</p>");
++            out.append("</p></div>");
+         }
+         st.finalize();
+     }
+diff --git a/examples/programs/pharmacy/server/pages_suppliers.os b/examples/programs/pharmacy/server/pages_suppliers.os
+new file mode 100644
+index 00000000..48b5ac0e
+--- /dev/null
++++ b/examples/programs/pharmacy/server/pages_suppliers.os
+@@ -0,0 +1,148 @@
++// pharmacy/server/pages_suppliers.os -- suppliers: list, add, edit (pharmacist and admin).
++module Str = import "standard/1/String.os";
++module SQ = import "standard/1/Sqlite.os";
++module HS = import "standard/1/HttpServer.os";
++module CStr = import "standard/1/c/string.os";
++module H = import "pharmacy/server/html.os";
++module A = import "pharmacy/server/auth.os";
++module D = import "pharmacy/server/db.os";
++module FM = import "pharmacy/server/forms.os";
++
++// shared form for add / edit. id = 0 for a new supplier; name/phone/email prefill it.
++function supplierFields(out: Str.String*, c: A.Ctx*, action: char*, name: char*, phone: char*, email: char*, button: char*) => void {
++    out.append("<form class=\"form\" method=\"post\" action=\"");
++    H.esc(action, out);
++    out.append("\">");
++    H.csrf(out, c.csrf.cstr());
++    out.append("<label>Name<input type=\"text\" name=\"name\" value=\"");
++    H.esc(name, out);
++    out.append("\"></label><label>Phone<input type=\"text\" name=\"phone\" value=\"");
++    H.esc(phone, out);
++    out.append("\"></label><label>Email<input type=\"text\" name=\"email\" value=\"");
++    H.esc(email, out);
++    out.append("\"></label><button type=\"submit\">");
++    H.esc(button, out);
++    out.append("</button></form>");
++}
++
++function suppliersPage(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    if (!A.need(req, res, &c, 2)) return;
++    let db: SQ.Db* = D.handle();
++    let st: SQ.Stmt;
++    let out: Str.String;
++    H.start(&out, req, "Suppliers", c.rank, c.username.cstr(), c.csrf.cstr());
++    out.append("<table><tr><th>Name</th><th>Phone</th><th>Email</th><th class=\"num\">Batches received</th><th></th></tr>");
++    db.lock();
++    if (db.prepare("SELECT s.id, s.name, s.phone, s.email, (SELECT COUNT(*) FROM batches b WHERE b.supplier_id = s.id) FROM suppliers s ORDER BY s.name", &st)) {
++        while (st.step() == SQ.ROW) {
++            out.append("<tr>");
++            H.td(&out, st.colText(1)); H.td(&out, st.colText(2)); H.td(&out, st.colText(3)); H.tdI(&out, st.colInt(4));
++            out.append("<td>");
++            let e: Str.String;
++            e.append("/suppliers/"); e.appendInt(st.colInt(0)); e.append("/edit");
++            H.link(&out, e.cstr(), "Edit");
++            e.free();
++            out.append("</td></tr>");
++        }
++        st.finalize();
++    }
++    db.unlock();
++    out.append("</table><h2>Add supplier</h2>");
++    supplierFields(&out, &c, "/suppliers/new", "", "", "", "Add supplier");
++    H.finish(&out);
++    res.html(out.cstr());
++    out.free();
++    A.ctxFree(&c);
++}
++
++// returns an error message, or nullptr when the fields are acceptable
++function checkSupplier(f: FM.Form*) => char* {
++    if (!H.has(f.get("name"))) return "Supplier name is required.";
++    if (CStr.strlen(f.get("name")) > 80) return "Name is too long (80 characters at most).";
++    if (CStr.strlen(f.get("phone")) > 30) return "Phone is too long (30 characters at most).";
++    if (CStr.strlen(f.get("email")) > 80) return "Email is too long (80 characters at most).";
++    return nullptr;
++}
++
++function supplierNewPost(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    let f: FM.Form;
++    if (!A.needPost(req, res, &c, &f, 2)) return;
++    let db: SQ.Db* = D.handle();
++    let err: char* = checkSupplier(&f);
++    if (err == nullptr) {
++        let st: SQ.Stmt;
++        let ok: bool = false;
++        db.lock();
++        if (db.prepare("INSERT INTO suppliers(name, phone, email) VALUES(?, ?, ?)", &st)) {
++            st.bindText(1, f.get("name")); st.bindText(2, f.get("phone")); st.bindText(3, f.get("email"));
++            ok = st.step() == SQ.DONE;
++            st.finalize();
++        }
++        db.unlock();
++        if (!ok) err = "Could not save the supplier.";
++    }
++    if (err != nullptr) H.redirectMsg(res, "/suppliers", "err", err);
++    else H.redirectMsg(res, "/suppliers", "ok", "Supplier added.");
++    A.release(&c, &f);
++}
++
++function supplierEditPage(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    if (!A.need(req, res, &c, 2)) return;
++    let db: SQ.Db* = D.handle();
++    let id: i64 = 0;
++    if (!FM.idParam(req, "id", &id)) { H.redirectMsg(res, "/suppliers", "err", "Unknown supplier."); A.ctxFree(&c); return; }
++    let st: SQ.Stmt;
++    let out: Str.String;
++    let found: bool = false;
++    H.start(&out, req, "Edit supplier", c.rank, c.username.cstr(), c.csrf.cstr());
++    db.lock();
++    if (db.prepare("SELECT name, phone, email FROM suppliers WHERE id = ?", &st)) {
++        st.bindInt(1, id);
++        if (st.step() == SQ.ROW) {
++            found = true;
++            let action: Str.String;
++            action.append("/suppliers/"); action.appendInt(id); action.append("/edit");
++            supplierFields(&out, &c, action.cstr(), st.colText(0), st.colText(1), st.colText(2), "Save changes");
++            action.free();
++        }
++        st.finalize();
++    }
++    db.unlock();
++    if (!found) out.append("<p>That supplier does not exist.</p>");
++    out.append("<p>");
++    H.link(&out, "/suppliers", "Back to suppliers");
++    out.append("</p>");
++    H.finish(&out);
++    res.html(out.cstr());
++    out.free();
++    A.ctxFree(&c);
++}
++
++function supplierEditPost(req: HS.Request*, res: HS.Response*) => void {
++    let c: A.Ctx;
++    let f: FM.Form;
++    if (!A.needPost(req, res, &c, &f, 2)) return;
++    let db: SQ.Db* = D.handle();
++    let id: i64 = 0;
++    let err: char* = nullptr;
++    if (!FM.idParam(req, "id", &id)) err = "Unknown supplier.";
++    else err = checkSupplier(&f);
++    if (err == nullptr) {
++        let st: SQ.Stmt;
++        let ok: bool = false;
++        db.lock();
++        if (db.prepare("UPDATE suppliers SET name = ?, phone = ?, email = ? WHERE id = ?", &st)) {
++            st.bindText(1, f.get("name")); st.bindText(2, f.get("phone")); st.bindText(3, f.get("email")); st.bindInt(4, id);
++            ok = st.step() == SQ.DONE;
++            st.finalize();
++        }
++        db.unlock();
++        if (!ok) err = "Could not save the supplier.";
++    }
++    if (err != nullptr) H.redirectMsg(res, "/suppliers", "err", err);
++    else H.redirectMsg(res, "/suppliers", "ok", "Supplier updated.");
++    A.release(&c, &f);
++}
+diff --git a/examples/programs/pharmacy/static/app.css b/examples/programs/pharmacy/static/app.css
+index d4d24be2..96bb7c3d 100644
+--- a/examples/programs/pharmacy/static/app.css
++++ b/examples/programs/pharmacy/static/app.css
+@@ -1,36 +1,97 @@
+-/* Pharmacy Manager: plain CSS, only features OmniBrowser's Ui supports (flex, block, tables, forms). */
+-body { min-height: 100vh; margin: 0; font-family: sans-serif; background: #f4f6f8; color: #1d2733; }
+-.top { display: flex; flex-direction: row; align-items: center; gap: 16px; padding: 10px 16px; background: #0f5c4d; color: #ffffff; }
+-.top a { color: #ffffff; }
+-.brand { font-weight: bold; font-size: 18px; margin-right: 12px; }
+-.nav { flex: 1; display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px 18px; }
+-.nav a { white-space: nowrap; }
+-.who { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
+-.page { padding: 16px 24px; }
+-h1 { font-size: 24px; margin: 8px 0 14px 0; }
+-h2 { font-size: 18px; margin: 18px 0 8px 0; }
+-a { color: #0b5cad; }
+-table { border-collapse: collapse; background: #ffffff; margin: 8px 0; }
+-th { background: #e3ebe9; text-align: left; padding: 6px 10px; border: 1px solid #c9d3d1; }
+-td { padding: 6px 10px; border: 1px solid #dde4e3; }
++/* Pharmacy Manager stylesheet.
++   Written for OmniBrowser's Ui engine: flex, block, tables, forms only.
++   No border-collapse, text-transform, letter-spacing, ::before/::after, :nth-child or :not().
++   Checked by tools/check_css.py against the engine's property list. Keep text ASCII (bitmap font). */
++
++body { margin: 0; background: #f3f6f5; color: #14262b; font-size: 16px; }
++
++/* ---- top bar ---- */
++.top { display: flex; flex-direction: row; align-items: center; column-gap: 18px; row-gap: 6px; flex-wrap: wrap; padding: 10px 20px; background: #0b4f49; color: #ffffff; border-bottom: 3px solid #17a589; }
++.top a { color: #d9f1ec; text-decoration: none; }
++.top a:hover { color: #ffffff; text-decoration: underline; }
++.brand { font-weight: bold; font-size: 20px; color: #ffffff; margin-right: 10px; }
++.nav { flex-grow: 1; display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 6px; row-gap: 4px; }
++.nav a { white-space: nowrap; padding: 5px 10px; border-radius: 6px; }
++.nav a.on { background: #17a589; color: #ffffff; font-weight: bold; }
++.who { display: flex; flex-direction: row; align-items: center; column-gap: 10px; margin: 0; color: #d9f1ec; }
++.who a { padding: 0px 2px; }
++
++/* ---- page ---- */
++.page { padding: 18px 24px 8px 24px; max-width: 1100px; }
++h1 { font-size: 28px; margin: 6px 0 14px 0; color: #0b3d38; }
++h2 { font-size: 20px; margin: 22px 0 8px 0; color: #0b3d38; }
++p { margin: 8px 0; }
++a { color: #0a6a8a; }
++.muted { color: #5b6f73; }
++.foot { padding: 14px 24px 22px 24px; color: #5b6f73; font-size: 14px; }
++
++/* ---- tables ---- */
++table { background: #ffffff; margin: 8px 0; border: 1px solid #cfdad7; }
++th { background: #dcebe8; color: #0b3d38; text-align: left; padding: 8px 12px; border-bottom: 2px solid #17a589; }
++td { padding: 7px 12px; border-bottom: 1px solid #e2eae8; }
+ .num { text-align: right; }
+-tr.low td { background: #fff6dd; }
+-tr.expired td { background: #fde3e3; }
+-tr.total td { font-weight: bold; background: #eef3f2; }
+-.flash { padding: 8px 12px; margin: 8px 0; border-radius: 4px; }
+-.flash.ok { background: #dff3e4; color: #14532d; }
+-.flash.err { background: #fde3e3; color: #7f1d1d; }
+-.cards { display: flex; flex-direction: row; gap: 12px; margin: 10px 0; }
+-.card { background: #ffffff; padding: 14px 20px; border-radius: 6px; border: 1px solid #dde4e3; }
+-.card b { display: block; font-size: 24px; }
+-.card.warn { background: #fff6dd; }
+-.card.bad { background: #fde3e3; }
+-.bar { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 8px 0; }
+-.form { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 10px 0; }
+-.form label { display: flex; flex-direction: column; gap: 4px; }
+-.login { max-width: 340px; margin: 80px auto; background: #ffffff; padding: 24px; border-radius: 8px; border: 1px solid #dde4e3; }
+-.login form { display: flex; flex-direction: column; gap: 10px; }
+-.login label { display: flex; flex-direction: column; gap: 4px; }
+-button { padding: 6px 14px; }
+-button.danger { background: #b91c1c; color: #ffffff; }
+-.pager { margin: 8px 0; }
+\ No newline at end of file
++tr.low td { background: #fff4d6; }
++tr.expired td { background: #fde8e6; }
++tr.total td { font-weight: bold; background: #eaf3f1; border-top: 2px solid #17a589; }
++
++/* ---- status badges: <span class="badge ok">In stock</span> ---- */
++.badge { padding: 2px 8px; border-radius: 10px; font-size: 13px; font-weight: bold; white-space: nowrap; }
++.badge.ok { background: #d8f0e2; color: #14532d; }
++.badge.low { background: #fde9b8; color: #7a4a00; }
++.badge.out { background: #fbd5d0; color: #8a1c12; }
++.badge.info { background: #d6e8f5; color: #0b4a6e; }
++
++/* ---- flash messages ---- */
++.flash { padding: 10px 14px; margin: 8px 0; border-radius: 6px; border-left: 5px solid #17a589; }
++.flash.ok { background: #d8f0e2; color: #14532d; border-left: 5px solid #1e9e5a; }
++.flash.err { background: #fde8e6; color: #7f1d1d; border-left: 5px solid #c0392b; }
++
++/* ---- dashboard cards ---- */
++.cards { display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 14px; row-gap: 14px; margin: 10px 0 18px 0; }
++.card { background: #ffffff; padding: 14px 20px; border-radius: 8px; border: 1px solid #cfdad7; border-top: 4px solid #17a589; min-width: 150px; }
++.card b { display: block; font-size: 26px; color: #0b3d38; }
++.card span { color: #5b6f73; font-size: 14px; }
++.card.warn { border-top: 4px solid #e0a100; background: #fffaea; }
++.card.bad { border-top: 4px solid #c0392b; background: #fff3f1; }
++.card.money { border-top: 4px solid #0a6a8a; }
++
++/* two panels side by side on wide windows, stacked on narrow ones */
++.cols { display: flex; flex-direction: row; flex-wrap: wrap; column-gap: 24px; row-gap: 8px; }
++.col { flex-grow: 1; flex-basis: 380px; }
++
++/* ---- forms ---- */
++.bar { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 8px; margin: 8px 0 12px 0; }
++.form { display: flex; flex-direction: column; row-gap: 12px; max-width: 440px; margin: 10px 0; background: #ffffff; padding: 16px 18px; border: 1px solid #cfdad7; border-radius: 8px; }
++.form label { display: flex; flex-direction: column; row-gap: 4px; color: #2b4348; }
++.login { max-width: 360px; margin: 70px auto; background: #ffffff; padding: 26px; border-radius: 10px; border: 1px solid #cfdad7; border-top: 5px solid #17a589; }
++.login h1 { margin-top: 0; }
++.login form { display: flex; flex-direction: column; row-gap: 12px; }
++.login label { display: flex; flex-direction: column; row-gap: 4px; }
++
++button { padding: 7px 16px; background: #0b4f49; color: #ffffff; border: 1px solid #083e3a; border-radius: 6px; cursor: pointer; }
++button:hover { background: #17a589; border-color: #17a589; }
++button.danger { background: #b42318; border-color: #8a1c12; }
++button.danger:hover { background: #d92d20; }
++button.quiet { background: #e8f0ee; color: #0b3d38; border-color: #bccfcb; }
++button.quiet:hover { background: #d3e5e1; }
++.top button { background: #17a589; border-color: #17a589; padding: 4px 12px; }
++.top button:hover { background: #1fbf9f; }
++
++.pager { margin: 10px 0; color: #5b6f73; }
++
++/* ---- images (all optional; see README for the list) ---- */
++.logo { width: 36px; height: 36px; margin-right: 10px; }
++.banner { width: 308px; height: 82px; border-radius: 8px; margin-bottom: 14px; }
++.thumb { width: 40px; height: 40px; border-radius: 6px; }
++.photo { width: 96px; height: 96px; border-radius: 10px; border: 1px solid #cfdad7; }
++.detail { display: flex; flex-direction: row; align-items: center; column-gap: 16px; margin: 6px 0 10px 0; }
++.brand { display: flex; flex-direction: row; align-items: center; }
++
++/* ---- narrow windows ---- */
++@media (max-width: 760px) {
++  .page { padding: 12px 10px; }
++  .top { padding: 8px 10px; }
++  h1 { font-size: 24px; }
++  .card { min-width: 120px; padding: 10px 12px; }
++  .login { margin: 24px 10px; }
++}
+diff --git a/examples/programs/pharmacy/static/img/.keep b/examples/programs/pharmacy/static/img/.keep
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/examples/programs/pharmacy/static/img/cat/.keep b/examples/programs/pharmacy/static/img/cat/.keep
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/examples/programs/pharmacy/tools/check_css.py b/examples/programs/pharmacy/tools/check_css.py
+new file mode 100644
+index 00000000..dae1993d
+--- /dev/null
++++ b/examples/programs/pharmacy/tools/check_css.py
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python3
++"""Lint pharmacy CSS against OmniBrowser's Ui engine.
++Usage (from repo root): python3 examples/programs/pharmacy/tools/check_css.py
++Reads the supported property list straight from standard/1/Ui/Css/Properties/Property.os."""
++import re, sys, pathlib
++root = pathlib.Path(__file__).resolve().parents[4]
++src = (root / "standard/1/Ui/Css/Properties/Property.os").read_text()
++supported = set(re.search(r'return "([^"]+)";', src[src.index("cssSupportedProps"):]).group(1).split())
++css = (pathlib.Path(__file__).resolve().parents[1] / "static/app.css").read_text()
++css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
++bad = {}
++for m in re.finditer(r"([a-zA-Z-]+)\s*:\s*[^;{}]+;", css):
++    p = m.group(1)
++    if p.startswith("--") or p in supported: continue
++    # selector text like "a:hover {" never ends in ';' so only declarations land here
++    bad.setdefault(p, 0); bad[p] += 1
++for sel in re.findall(r"([^{}]+)\{", css):
++    if re.search(r"::|:not\(|:nth-|:is\(|:where\(|:has\(", sel):
++        print("WARN unsupported selector:", sel.strip()); bad.setdefault("(selector)", 0)
++if bad:
++    for p, n in bad.items(): print("UNSUPPORTED property:", p, "x", n)
++    sys.exit(1)
++print("OK: every property in app.css is supported by OmniBrowser's Ui engine.")
